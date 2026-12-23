@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
 import { Link } from "../../../app/router";
 import {
   type AgentProfile,
@@ -18,7 +18,7 @@ import type { ApprovalItem } from "../model/items";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import { hasSessionOverrides } from "../model/sessionOverrides";
 import { CheckpointPanel } from "./CheckpointPanel";
-import { SessionOverridesFields } from "./SessionOverridesFields";
+import { SessionOverridesFields, type SessionOverridesHandle } from "./SessionOverridesFields";
 import { useSaveFeedback } from "./useSaveFeedback";
 import { WorktreePanel } from "./WorktreePanel";
 
@@ -99,7 +99,7 @@ export const InspectorBody = memo(function InspectorBody({
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
   const doneCount = todos.filter((todo) => todo.status === "completed").length;
 
-  const [resetTick, setResetTick] = useState(0);
+  const fieldsRef = useRef<SessionOverridesHandle>(null);
   const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
 
   const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
@@ -110,6 +110,7 @@ export const InspectorBody = memo(function InspectorBody({
 
   const handleReset = () => {
     if (!session || !onPatchSession || running || feedback.pending.reset) return;
+    const settle = fieldsRef.current?.beginReset();
     void feedback
       .runAction("reset", () =>
         onPatchSession({
@@ -119,9 +120,7 @@ export const InspectorBody = memo(function InspectorBody({
           system_prompt: null,
         }),
       )
-      .then((ok) => {
-        if (ok) setResetTick((n) => n + 1);
-      });
+      .then((ok) => settle?.(ok));
   };
 
   return (
@@ -257,7 +256,7 @@ export const InspectorBody = memo(function InspectorBody({
             agent={agent}
             running={running}
             idPrefix="ws-insp"
-            resetTick={resetTick}
+            ref={fieldsRef}
             onPatch={onPatchSession}
             onSaveStateChange={feedback.notifyExternalState}
           />

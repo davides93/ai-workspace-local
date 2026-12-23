@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { type Dispatch, type Ref, type SetStateAction, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useOptionalApi } from "../../../shared/api/context";
+import type { Transport } from "../../../shared/api/transport";
 import type {
   AgentProfile,
   InferenceOverrides,
@@ -7,7 +9,8 @@ import type {
   SessionPatchInput,
 } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
-import { errorMessage } from "../../../shared/lib/errors";
+import { errorMessage, isNotFound } from "../../../shared/lib/errors";
+import { toast } from "../../../shared/lib/toast";
 import {
   MAX_SYSTEM_PROMPT_CHARS,
   TEMP_MAX,
@@ -23,7 +26,14 @@ import type { SaveFeedbackState } from "./useSaveFeedback";
 
 type FieldKey = "temperature" | "top_p" | "max_tokens" | "context" | "system_prompt";
 type NumericFieldKey = Exclude<FieldKey, "system_prompt">;
+type Draft = Record<FieldKey, string>;
+/** The two values a PATCH replaces as a whole: the four numbers together, and the prompt. */
+type Group = "numeric" | "prompt";
+type OnPatch = (patch: SessionPatchInput) => Promise<unknown> | void;
 
+const NUMERIC_FIELDS = ["temperature", "top_p", "max_tokens", "context"] as const;
+const GROUP_KEY = { numeric: "inference_overrides", prompt: "system_prompt" } as const;
+const EMPTY_DRAFT: Draft = { temperature: "", top_p: "", max_tokens: "", context: "", system_prompt: "" };
 const EMPTY_DIRTY: Record<FieldKey, boolean> = {
   temperature: false,
   top_p: false,
@@ -32,11 +42,97 @@ const EMPTY_DIRTY: Record<FieldKey, boolean> = {
   system_prompt: false,
 };
 
+/** What is known about the chat being edited. A new one per chat, so a late answer never touches the next one. */
+interface Tracker {
+  session: Session;
+  running: boolean;
+  onPatch: OnPatch;
+  draft: Draft;
+  dirty: Record<FieldKey, boolean>;
+  /** Per group: the number of the latest save, its value while unanswered, and the value that failed. */
+  seq: Record<Group, number>;
+  sent: { numeric?: InferenceOverrides | null; prompt?: string | null };
+  failed: { numeric?: InferenceOverrides | null; prompt?: string | null };
+  resetting: boolean;
+  /** The panel showing this chat. Null once it is closed or moved on: failures are then announced with a toast, once. */
+  view: View | null;
+  announced: boolean;
+  /** A loop is waiting for the reply to end (see `hold`); `wake` makes it look again now. */
+  waiting: boolean;
+  wake?: () => void;
+}
+
+interface View {
+  setDraft: (draft: Draft) => void;
+  setServerErrors: Dispatch<SetStateAction<Partial<Record<Group, string>>>>;
+  notify: (state: SaveFeedbackState) => void;
+  commit: () => void;
+}
+
+/**
+ * Chats with edits that could not be sent because a reply was running. They outlive the panel, so that the edits
+ * reach their own chat when the reply ends, and a panel opened meanwhile shows them. In memory only.
+ */
+type Held = Map<string, Tracker>;
+const heldByApi = new WeakMap<Transport, Held>();
+const RUN_CHECK_MS = 1000;
+
+function heldFor(api: Transport): Held {
+  const held = heldByApi.get(api) ?? new Map<string, Tracker>();
+  heldByApi.set(api, held);
+  return held;
+}
+
+export interface SessionOverridesHandle {
+  /** Call when "Reset to defaults" is sent; call the returned function with its outcome. */
+  beginReset: () => (ok: boolean) => void;
+}
+
 function numStr(v?: number): string {
   return v === undefined ? "" : String(v);
 }
 
-function sameOverrides(a?: InferenceOverrides, b?: InferenceOverrides): boolean {
+function serverDraft(session: Session): Draft {
+  const ov = session.inference_overrides;
+  return {
+    temperature: numStr(ov?.temperature),
+    top_p: numStr(ov?.top_p),
+    max_tokens: numStr(ov?.max_tokens),
+    context: numStr(ov?.context),
+    system_prompt: session.system_prompt ?? "",
+  };
+}
+
+function createTracker(session: Session, running: boolean, onPatch: OnPatch): Tracker {
+  return {
+    session,
+    running,
+    onPatch,
+    draft: serverDraft(session),
+    dirty: { ...EMPTY_DIRTY },
+    seq: { numeric: 0, prompt: 0 },
+    sent: {},
+    failed: {},
+    resetting: false,
+    view: null,
+    announced: false,
+    waiting: false,
+  };
+}
+
+/** Fields with no unsaved edit follow the server. */
+function followServer(tr: Tracker, server: Draft) {
+  const next = { ...tr.draft };
+  for (const f of Object.keys(server) as FieldKey[]) {
+    // The same number written differently ("1.0" for 1) stays as typed: the caret may still be there.
+    const sameNumber = f !== "system_prompt" && next[f] !== "" && Number(next[f]) === Number(server[f] || Number.NaN);
+    if (!tr.dirty[f] && !sameNumber) next[f] = server[f];
+  }
+  tr.draft = next;
+  return next;
+}
+
+function sameOverrides(a?: InferenceOverrides | null, b?: InferenceOverrides | null): boolean {
   return (
     a?.temperature === b?.temperature &&
     a?.top_p === b?.top_p &&
@@ -45,19 +141,11 @@ function sameOverrides(a?: InferenceOverrides, b?: InferenceOverrides): boolean 
   );
 }
 
-interface DraftSnapshot {
-  tempText: string;
-  topPText: string;
-  maxTokensText: string;
-  contextText: string;
-  systemPromptText: string;
-}
-
-function validateNumericDraft(draft: Pick<DraftSnapshot, "tempText" | "topPText" | "maxTokensText" | "contextText">) {
-  const vTemp = validateTemperature(draft.tempText);
-  const vTopP = validateTopP(draft.topPText);
-  const vMax = validatePositiveInt(draft.maxTokensText);
-  const vCtx = validatePositiveInt(draft.contextText);
+function validateNumericDraft(draft: Draft) {
+  const vTemp = validateTemperature(draft.temperature);
+  const vTopP = validateTopP(draft.top_p);
+  const vMax = validatePositiveInt(draft.max_tokens);
+  const vCtx = validatePositiveInt(draft.context);
 
   const nextErrors: Partial<Record<NumericFieldKey, string>> = {};
   if (!vTemp.ok) nextErrors.temperature = vTemp.error;
@@ -75,13 +163,168 @@ function validateNumericDraft(draft: Pick<DraftSnapshot, "tempText" | "topPText"
   if (vMax.ok && vMax.value !== undefined) payload.max_tokens = vMax.value;
   if (vCtx.ok && vCtx.value !== undefined) payload.context = vCtx.value;
 
-  const normalized = Object.keys(payload).length > 0 ? payload : undefined;
+  const normalized = Object.keys(payload).length > 0 ? payload : null;
   return { ok: true as const, normalized };
+}
+
+const numericDirty = (tr: Tracker) => NUMERIC_FIELDS.some((f) => tr.dirty[f]);
+
+function clearNumericDirty(tr: Tracker) {
+  for (const f of NUMERIC_FIELDS) tr.dirty[f] = false;
+}
+
+/** What the server holds once every queued write has run: the reset's target, the unanswered save, or the session. */
+function numericBaseline(tr: Tracker): InferenceOverrides | null | undefined {
+  if (tr.resetting) return null;
+  return tr.sent.numeric !== undefined ? tr.sent.numeric : tr.session.inference_overrides;
+}
+
+function promptBaseline(tr: Tracker): string | null {
+  if (tr.resetting) return null;
+  if (tr.sent.prompt !== undefined) return tr.sent.prompt;
+  return tr.session.system_prompt?.trim() ? tr.session.system_prompt : null;
+}
+
+/** Whether this value of the group already failed to save: it was shown then. */
+function failedBefore(tr: Tracker, group: Group, patch: SessionPatchInput): boolean {
+  if (tr.failed[group] === undefined) return false;
+  return group === "numeric"
+    ? sameOverrides(tr.failed.numeric, patch.inference_overrides)
+    : tr.failed.prompt === patch.system_prompt;
+}
+
+/** The valid drafts not yet sent. */
+function pendingPatch(tr: Tracker): SessionPatchInput {
+  const patch: SessionPatchInput = {};
+
+  const res = validateNumericDraft(tr.draft);
+  if (numericDirty(tr) && res.ok && !sameOverrides(res.normalized, numericBaseline(tr))) {
+    patch.inference_overrides = res.normalized;
+  }
+
+  if (tr.dirty.system_prompt) {
+    const vPrompt = validateSystemPrompt(tr.draft.system_prompt);
+    if (vPrompt.ok) {
+      const nextVal = vPrompt.value ?? null;
+      if (nextVal !== promptBaseline(tr)) patch.system_prompt = nextVal;
+    }
+  }
+
+  // A value that already failed was announced: it is not sent again on its own.
+  for (const group of ["numeric", "prompt"] as const) {
+    if (failedBefore(tr, group, patch)) delete patch[GROUP_KEY[group]];
+  }
+  return patch;
+}
+
+const hasSent = (tr: Tracker) => tr.sent.numeric !== undefined || tr.sent.prompt !== undefined;
+
+/** Something still has to be sent. While a reset is unanswered, what it will be is not known yet. */
+const hasPending = (tr: Tracker) =>
+  Object.keys(pendingPatch(tr)).length > 0 || (tr.resetting && Object.values(tr.dirty).some(Boolean));
+
+const isHeld = (held: Held, tr: Tracker) => held.get(tr.session.id) === tr;
+
+function send(held: Held, tr: Tracker, patch: SessionPatchInput) {
+  const saves = (["numeric", "prompt"] as const)
+    .filter((group) => patch[GROUP_KEY[group]] !== undefined)
+    .map((group) => {
+      Object.assign(tr.sent, { [group]: patch[GROUP_KEY[group]] });
+      delete tr.failed[group];
+      return { group, seq: ++tr.seq[group] };
+    });
+  // Only the latest save of a value speaks for it: an older answer changes nothing.
+  const latest = () => saves.filter(({ group, seq }) => tr.seq[group] === seq).map(({ group }) => group);
+
+  tr.view?.setServerErrors((prev) => ({
+    ...prev,
+    ...Object.fromEntries(saves.map(({ group }) => [group, undefined])),
+  }));
+  tr.view?.notify("saving");
+
+  new Promise((resolve) => resolve(tr.onPatch(patch))).then(
+    () => {
+      const groups = latest();
+      for (const group of groups) {
+        delete tr.sent[group];
+        // A closed panel gets no new `session`: what was just saved is what the server holds.
+        tr.session = { ...tr.session, [GROUP_KEY[group]]: patch[GROUP_KEY[group]] ?? undefined };
+      }
+      if (groups.length === 0) return;
+      // Fields still holding what was saved are clean again and follow the server.
+      const res = validateNumericDraft(tr.draft);
+      if (groups.includes("numeric") && res.ok && sameOverrides(res.normalized, patch.inference_overrides)) {
+        clearNumericDirty(tr);
+      }
+      const prompt = validateSystemPrompt(tr.draft.system_prompt);
+      if (groups.includes("prompt") && prompt.ok && (prompt.value ?? null) === (patch.system_prompt ?? null)) {
+        tr.dirty.system_prompt = false;
+      }
+      if (isHeld(held, tr) && !hasPending(tr)) held.delete(tr.session.id);
+      if (!hasSent(tr) && !isHeld(held, tr)) tr.view?.notify("saved");
+    },
+    (e) => {
+      const groups = latest();
+      if (groups.length === 0) return;
+      for (const group of groups) {
+        delete tr.sent[group];
+        Object.assign(tr.failed, { [group]: patch[GROUP_KEY[group]] });
+      }
+      if (tr.view) {
+        tr.view.setServerErrors((prev) => ({
+          ...prev,
+          ...Object.fromEntries(groups.map((g) => [g, errorMessage(e)])),
+        }));
+        // With another write still waiting, the badge must not be free to say "Saved".
+        tr.view.notify(hasSent(tr) || (isHeld(held, tr) && hasPending(tr)) ? "saving" : "error");
+      } else if (!tr.announced) {
+        tr.announced = true;
+        toast(errorMessage(e), "crit");
+      }
+    },
+  );
+}
+
+/** Keeps what was edited while a reply is running, and saves it to its own chat once the reply is over. */
+function hold(api: Transport | null, held: Held, tr: Tracker) {
+  if (!hasPending(tr)) return;
+  held.set(tr.session.id, tr);
+  tr.view?.notify("saving");
+  if (!tr.waiting) void saveAfterRun(api, held, tr);
+}
+
+async function saveAfterRun(api: Transport | null, held: Held, tr: Tracker) {
+  const id = tr.session.id;
+  // An open panel knows that a reply is running; a reset still unanswered decides what the edits sit on.
+  const free = () => !tr.resetting && !(tr.view && tr.running);
+  tr.waiting = true;
+  while (held.get(id) === tr) {
+    if (free()) {
+      // Null: no reply is running. Undefined: not known, so it may still be running.
+      const run = api ? await api.activeRun(id).catch((e) => (isNotFound(e) ? null : undefined)) : null;
+      if (run === null && free() && held.get(id) === tr) {
+        held.delete(id);
+        const patch = pendingPatch(tr);
+        // A chat that is not found is sent too: the save then reports why it could not be made.
+        if (Object.keys(patch).length > 0) send(held, tr, patch);
+        else if (!hasSent(tr)) tr.view?.notify("idle");
+      }
+    }
+    if (held.get(id) !== tr) break;
+    await new Promise<void>((resolve) => {
+      tr.wake = resolve;
+      setTimeout(resolve, RUN_CHECK_MS);
+    });
+  }
+  tr.waiting = false;
 }
 
 /**
  * Shared editable sampling & system prompt override fields used in both the Developer Inspector
  * (`Session controls`) and Simple mode's `ConversationOptions` (`Advanced parameters` disclosure).
+ *
+ * Fields stay writable while a save is in flight. `onPatch` calls must run in the order they are made
+ * (see `usePatchSession`), so the latest value always wins.
  */
 export function SessionOverridesFields({
   session,
@@ -90,7 +333,7 @@ export function SessionOverridesFields({
   running,
   idPrefix,
   mode = "developer",
-  resetTick = 0,
+  ref,
   onPatch,
   onSaveStateChange,
 }: {
@@ -100,186 +343,49 @@ export function SessionOverridesFields({
   running: boolean;
   idPrefix: string;
   mode?: "developer" | "simple";
-  /** Incremented by parent reset actions to clear local dirty flags and re-sync from server. */
-  resetTick?: number;
-  onPatch: (patch: SessionPatchInput) => Promise<unknown> | void;
+  ref?: Ref<SessionOverridesHandle>;
+  onPatch: OnPatch;
   onSaveStateChange?: (state: SaveFeedbackState) => void;
 }) {
-  const serverTemp = numStr(session.inference_overrides?.temperature);
-  const serverTopP = numStr(session.inference_overrides?.top_p);
-  const serverMaxTokens = numStr(session.inference_overrides?.max_tokens);
-  const serverContext = numStr(session.inference_overrides?.context);
-  const serverSystemPrompt = session.system_prompt ?? "";
+  const {
+    temperature: serverTemp,
+    top_p: serverTopP,
+    max_tokens: serverMaxTokens,
+    context: serverContext,
+    system_prompt: serverSystemPrompt,
+  } = serverDraft(session);
 
-  const [tempText, setTempText] = useState(serverTemp);
-  const [topPText, setTopPText] = useState(serverTopP);
-  const [maxTokensText, setMaxTokensText] = useState(serverMaxTokens);
-  const [contextText, setContextText] = useState(serverContext);
-  const [systemPromptText, setSystemPromptText] = useState(serverSystemPrompt);
+  const api = useOptionalApi();
+  const ownHeld = useRef<Held>(new Map());
+  const held = api ? heldFor(api) : ownHeld.current;
+
+  // Keep session/onPatch pinned to the active session.id until the session-switch cleanup flushes.
+  const trackerRef = useRef<Tracker | null>(null);
+  trackerRef.current ??= held.get(session.id) ?? createTracker(session, running, onPatch);
+  if (trackerRef.current.session.id === session.id) {
+    Object.assign(trackerRef.current, { session, running, onPatch });
+  }
+  const tracker = () => trackerRef.current as Tracker;
+
+  const [draft, setDraft] = useState(() => tracker().draft);
   const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
-  const [serverError, setServerError] = useState<string | null>(null);
-  const [savingNumeric, setSavingNumeric] = useState(false);
-  const [savingPrompt, setSavingPrompt] = useState(false);
+  const [serverErrors, setServerErrors] = useState<Partial<Record<Group, string>>>({});
 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dirtyRef = useRef<Record<FieldKey, boolean>>({ ...EMPTY_DIRTY });
-  const draftRef = useRef<DraftSnapshot>({
-    tempText: serverTemp,
-    topPText: serverTopP,
-    maxTokensText: serverMaxTokens,
-    contextText: serverContext,
-    systemPromptText: serverSystemPrompt,
-  });
-  const dispatchedRef = useRef<{ numeric?: string; prompt?: string | null }>({});
-  const mountedRef = useRef(true);
   const onSaveStateChangeRef = useRef(onSaveStateChange);
   onSaveStateChangeRef.current = onSaveStateChange;
 
-  // Keep session/onPatch pinned to the active session.id until the session-switch cleanup flushes.
-  const sessionRef = useRef({ session, running, onPatch });
-  if (sessionRef.current.session.id === session.id) {
-    sessionRef.current = { session, running, onPatch };
-  }
+  const clearTimer = () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+  };
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+  const commitOverrides = () => {
+    clearTimer();
+    const tr = tracker();
+    if (tr.running) return hold(api, held, tr);
 
-  // Re-sync only clean fields whenever persisted server overrides update within the same session.
-  useEffect(() => {
-    if (sessionRef.current.session.id !== session.id) return;
-    if (!dirtyRef.current.temperature) {
-      setTempText(serverTemp);
-      draftRef.current.tempText = serverTemp;
-    }
-    if (!dirtyRef.current.top_p) {
-      setTopPText(serverTopP);
-      draftRef.current.topPText = serverTopP;
-    }
-    if (!dirtyRef.current.max_tokens) {
-      setMaxTokensText(serverMaxTokens);
-      draftRef.current.maxTokensText = serverMaxTokens;
-    }
-    if (!dirtyRef.current.context) {
-      setContextText(serverContext);
-      draftRef.current.contextText = serverContext;
-    }
-    if (!dirtyRef.current.system_prompt) {
-      setSystemPromptText(serverSystemPrompt);
-      draftRef.current.systemPromptText = serverSystemPrompt;
-    }
-  }, [session.id, serverTemp, serverTopP, serverMaxTokens, serverContext, serverSystemPrompt]);
-
-  // Clear local drafts and dirty flags when a parent reset completes.
-  const lastResetTickRef = useRef(resetTick);
-  useEffect(() => {
-    if (resetTick === lastResetTickRef.current) return;
-    lastResetTickRef.current = resetTick;
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    dirtyRef.current = { ...EMPTY_DIRTY };
-    dispatchedRef.current = {};
-    draftRef.current = {
-      tempText: serverTemp,
-      topPText: serverTopP,
-      maxTokensText: serverMaxTokens,
-      contextText: serverContext,
-      systemPromptText: serverSystemPrompt,
-    };
-    setTempText(serverTemp);
-    setTopPText(serverTopP);
-    setMaxTokensText(serverMaxTokens);
-    setContextText(serverContext);
-    setSystemPromptText(serverSystemPrompt);
-    setErrors({});
-    setServerError(null);
-  }, [resetTick, serverTemp, serverTopP, serverMaxTokens, serverContext, serverSystemPrompt]);
-
-  // Flush valid pending edits on session switch and unmount, then reset state for the new session.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: flush/reset is keyed strictly on session.id.
-  useEffect(() => {
-    if (sessionRef.current.session.id !== session.id) {
-      sessionRef.current = { session, running, onPatch };
-      dirtyRef.current = { ...EMPTY_DIRTY };
-      dispatchedRef.current = {};
-      draftRef.current = {
-        tempText: serverTemp,
-        topPText: serverTopP,
-        maxTokensText: serverMaxTokens,
-        contextText: serverContext,
-        systemPromptText: serverSystemPrompt,
-      };
-      setTempText(serverTemp);
-      setTopPText(serverTopP);
-      setMaxTokensText(serverMaxTokens);
-      setContextText(serverContext);
-      setSystemPromptText(serverSystemPrompt);
-      setErrors({});
-      setServerError(null);
-      setSavingNumeric(false);
-      setSavingPrompt(false);
-    }
-
-    return () => {
-      const hadTimer = timerRef.current !== null;
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-
-      const prev = sessionRef.current;
-      if (prev.running) return;
-
-      const dirty = dirtyRef.current;
-      const draft = draftRef.current;
-      const patch: SessionPatchInput = {};
-
-      const numericDirty = hadTimer || dirty.temperature || dirty.top_p || dirty.max_tokens || dirty.context;
-      if (numericDirty) {
-        const res = validateNumericDraft(draft);
-        if (res.ok && !sameOverrides(res.normalized, prev.session.inference_overrides)) {
-          const nextValue = res.normalized ?? null;
-          const key = JSON.stringify(nextValue);
-          if (dispatchedRef.current.numeric !== key) {
-            patch.inference_overrides = nextValue;
-            dispatchedRef.current.numeric = key;
-          }
-        }
-      }
-
-      if (dirty.system_prompt) {
-        const vPrompt = validateSystemPrompt(draft.systemPromptText);
-        if (vPrompt.ok) {
-          const nextVal = vPrompt.value ?? null;
-          const currentVal = prev.session.system_prompt?.trim() ? prev.session.system_prompt : null;
-          if (nextVal !== currentVal && dispatchedRef.current.prompt !== nextVal) {
-            patch.system_prompt = nextVal;
-            dispatchedRef.current.prompt = nextVal;
-          }
-        }
-      }
-
-      if (Object.keys(patch).length > 0) {
-        Promise.resolve(prev.onPatch(patch)).catch(() => {});
-      }
-    };
-  }, [session.id]);
-
-  const commitOverrides = (next: {
-    tempText: string;
-    topPText: string;
-    maxTokensText: string;
-    contextText: string;
-  }) => {
-    const activeSession = sessionRef.current.session;
-    if (sessionRef.current.running) return;
-
-    const res = validateNumericDraft(next);
+    const res = validateNumericDraft(tr.draft);
     if (!res.ok) {
       setErrors((prev) => ({
         ...res.errors,
@@ -290,43 +396,19 @@ export function SessionOverridesFields({
 
     setErrors((prev) => (prev.system_prompt ? { system_prompt: prev.system_prompt } : {}));
 
-    if (sameOverrides(res.normalized, activeSession.inference_overrides)) {
-      if (draftRef.current.tempText === next.tempText) dirtyRef.current.temperature = false;
-      if (draftRef.current.topPText === next.topPText) dirtyRef.current.top_p = false;
-      if (draftRef.current.maxTokensText === next.maxTokensText) dirtyRef.current.max_tokens = false;
-      if (draftRef.current.contextText === next.contextText) dirtyRef.current.context = false;
+    // Edits made while a reset is in flight wait for its outcome.
+    if (tr.resetting || !numericDirty(tr)) return;
+    if (sameOverrides(res.normalized, numericBaseline(tr))) {
+      if (tr.sent.numeric === undefined) clearNumericDirty(tr);
       return;
     }
-
-    const nextValue = res.normalized ?? null;
-    dispatchedRef.current.numeric = JSON.stringify(nextValue);
-    setServerError(null);
-    setSavingNumeric(true);
-    onSaveStateChangeRef.current?.("saving");
-
-    const committedSessionId = activeSession.id;
-    Promise.resolve(sessionRef.current.onPatch({ inference_overrides: nextValue }))
-      .then(() => {
-        if (!mountedRef.current || sessionRef.current.session.id !== committedSessionId) return;
-        if (draftRef.current.tempText === next.tempText) dirtyRef.current.temperature = false;
-        if (draftRef.current.topPText === next.topPText) dirtyRef.current.top_p = false;
-        if (draftRef.current.maxTokensText === next.maxTokensText) dirtyRef.current.max_tokens = false;
-        if (draftRef.current.contextText === next.contextText) dirtyRef.current.context = false;
-        setSavingNumeric(false);
-        onSaveStateChangeRef.current?.("saved");
-      })
-      .catch((e) => {
-        if (!mountedRef.current || sessionRef.current.session.id !== committedSessionId) return;
-        setSavingNumeric(false);
-        setServerError(errorMessage(e));
-        onSaveStateChangeRef.current?.("error");
-      });
+    send(held, tr, { inference_overrides: res.normalized });
   };
 
-  const commitSystemPrompt = (nextPrompt: string) => {
-    const activeSession = sessionRef.current.session;
-    if (sessionRef.current.running) return;
-    const vPrompt = validateSystemPrompt(nextPrompt);
+  const commitSystemPrompt = () => {
+    const tr = tracker();
+    if (tr.running) return hold(api, held, tr);
+    const vPrompt = validateSystemPrompt(tr.draft.system_prompt);
     if (!vPrompt.ok) {
       setErrors((prev) => ({ ...prev, system_prompt: vPrompt.error }));
       return;
@@ -337,52 +419,139 @@ export function SessionOverridesFields({
       delete copy.system_prompt;
       return copy;
     });
+    if (tr.resetting || !tr.dirty.system_prompt) return;
     const nextVal = vPrompt.value ?? null;
-    const currentVal = activeSession.system_prompt?.trim() ? activeSession.system_prompt : null;
-    if (nextVal === currentVal) {
-      if (draftRef.current.systemPromptText === nextPrompt) dirtyRef.current.system_prompt = false;
+    if (nextVal === promptBaseline(tr)) {
+      if (tr.sent.prompt === undefined) tr.dirty.system_prompt = false;
       return;
     }
-
-    dispatchedRef.current.prompt = nextVal;
-    setServerError(null);
-    setSavingPrompt(true);
-    onSaveStateChangeRef.current?.("saving");
-
-    const committedSessionId = activeSession.id;
-    Promise.resolve(sessionRef.current.onPatch({ system_prompt: nextVal }))
-      .then(() => {
-        if (!mountedRef.current || sessionRef.current.session.id !== committedSessionId) return;
-        if (draftRef.current.systemPromptText === nextPrompt) dirtyRef.current.system_prompt = false;
-        setSavingPrompt(false);
-        onSaveStateChangeRef.current?.("saved");
-      })
-      .catch((e) => {
-        if (!mountedRef.current || sessionRef.current.session.id !== committedSessionId) return;
-        setSavingPrompt(false);
-        setServerError(errorMessage(e));
-        onSaveStateChangeRef.current?.("error");
-      });
+    send(held, tr, { system_prompt: nextVal });
   };
 
-  const scheduleOverrides = (next: {
-    tempText: string;
-    topPText: string;
-    maxTokensText: string;
-    contextText: string;
-  }) => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      timerRef.current = null;
-      commitOverrides(next);
-    }, 300);
+  /** The panel stops showing this chat: what is not sent yet goes now, or after the reply if one is running. */
+  const leave = (tr: Tracker) => {
+    if (tr.running || isHeld(held, tr)) return hold(api, held, tr);
+    const patch = pendingPatch(tr);
+    if (Object.keys(patch).length > 0) send(held, tr, patch);
+  };
+
+  useImperativeHandle(ref, () => ({
+    beginReset: () => {
+      clearTimer();
+      const tr = tracker();
+      Object.assign(tr, {
+        resetting: true,
+        draft: EMPTY_DRAFT,
+        dirty: { ...EMPTY_DIRTY },
+        seq: { numeric: tr.seq.numeric + 1, prompt: tr.seq.prompt + 1 },
+        sent: {},
+        failed: {},
+      });
+      // The reset discards what was waiting for the reply to end.
+      if (isHeld(held, tr)) held.delete(tr.session.id);
+      setDraft(tr.draft);
+      setErrors({});
+      setServerErrors({});
+      // The saves made before the reset no longer report their outcome.
+      onSaveStateChangeRef.current?.("idle");
+      return (ok) => {
+        // A closed panel still holding edits needs the outcome: they are saved on top of it.
+        if (!tr.view && !isHeld(held, tr)) return;
+        tr.resetting = false;
+        if (ok) tr.session = { ...tr.session, inference_overrides: undefined, system_prompt: undefined };
+        // Fields not touched since the click show the outcome; the others are saved on top of it.
+        const next = serverDraft(tr.session);
+        for (const f of Object.keys(next) as FieldKey[]) if (tr.dirty[f]) next[f] = tr.draft[f];
+        tr.draft = next;
+        tr.view?.setDraft(next);
+        tr.view?.commit();
+        tr.wake?.();
+      };
+    },
+  }));
+
+  // Re-sync only clean fields whenever persisted server overrides update within the same session.
+  useEffect(() => {
+    const tr = tracker();
+    if (tr.session.id !== session.id || tr.resetting) return;
+    const server: Draft = {
+      temperature: serverTemp,
+      top_p: serverTopP,
+      max_tokens: serverMaxTokens,
+      context: serverContext,
+      system_prompt: serverSystemPrompt,
+    };
+    setDraft(followServer(tr, server));
+  }, [session.id, serverTemp, serverTopP, serverMaxTokens, serverContext, serverSystemPrompt]);
+
+  // Flush valid pending edits on session switch and unmount, then show the new session (with its held edits).
+  // Keyed strictly on session.id.
+  useEffect(() => {
+    if (tracker().session.id !== session.id) {
+      const next = held.get(session.id) ?? createTracker(session, running, onPatch);
+      Object.assign(next, { session, running, onPatch });
+      if (!next.resetting) followServer(next, serverDraft(session));
+      trackerRef.current = next;
+      setDraft(next.draft);
+      setErrors({});
+      setServerErrors({});
+    }
+    const tr = tracker();
+    tr.view = {
+      setDraft,
+      setServerErrors,
+      notify: (state) => onSaveStateChangeRef.current?.(state),
+      commit: () => {
+        commitOverrides();
+        commitSystemPrompt();
+      },
+    };
+    tr.announced = false;
+    if (isHeld(held, tr)) tr.view.notify("saving");
+    return () => {
+      clearTimer();
+      tr.view = null;
+      leave(tr);
+      // Gone fields will not report an outcome: do not leave the badge on "Saving".
+      if (hasSent(tr) || isHeld(held, tr)) onSaveStateChangeRef.current?.("idle");
+    };
+  }, [session.id]);
+
+  // A reply starting over an unsent edit (the field may still have the focus) holds it; a reply ending saves it.
+  useEffect(() => {
+    const tr = tracker();
+    if (tr.session.id !== session.id) return;
+    if (running) hold(api, held, tr);
+    else tr.wake?.();
+  }, [running, session.id]);
+
+  const edit = (field: FieldKey, value: string) => {
+    const tr = tracker();
+    tr.dirty[field] = true;
+    tr.draft = { ...tr.draft, [field]: value };
+    setDraft(tr.draft);
+  };
+
+  const scheduleOverrides = () => {
+    clearTimer();
+    timerRef.current = setTimeout(commitOverrides, 300);
+  };
+
+  const editNumber = (field: NumericFieldKey, value: string) => {
+    edit(field, value);
+    const validate =
+      field === "temperature" ? validateTemperature : field === "top_p" ? validateTopP : validatePositiveInt;
+    const res = validate(value);
+    setErrors((prev) => ({ ...prev, [field]: res.ok ? undefined : res.error }));
+    if (res.ok) scheduleOverrides();
+  };
+
+  const commitOnEnter = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") commitOverrides();
   };
 
   const isSimple = mode === "simple";
-  const numericDisabled = running || savingNumeric;
-  const promptDisabled = running || savingPrompt;
-
-  const parsedTemp = validateTemperature(tempText);
+  const parsedTemp = validateTemperature(draft.temperature);
   const sliderTemp =
     parsedTemp.ok && parsedTemp.value !== undefined ? parsedTemp.value : (profile?.params.temperature ?? 0.7);
   const sliderPct = Math.max(0, Math.min(100, (sliderTemp / TEMP_MAX) * 100));
@@ -414,34 +583,11 @@ export function SessionOverridesFields({
             max={TOP_P_MAX}
             step={0.05}
             placeholder={topPPlaceholder}
-            value={topPText}
-            disabled={numericDisabled}
-            onChange={(e) => {
-              const v = e.target.value;
-              dirtyRef.current.top_p = true;
-              dispatchedRef.current.numeric = undefined;
-              draftRef.current.topPText = v;
-              setTopPText(v);
-              const res = validateTopP(v);
-              setErrors((prev) => ({ ...prev, top_p: res.ok ? undefined : res.error }));
-              if (res.ok) scheduleOverrides({ tempText, topPText: v, maxTokensText, contextText });
-            }}
-            onBlur={() => {
-              if (timerRef.current) {
-                clearTimeout(timerRef.current);
-                timerRef.current = null;
-              }
-              commitOverrides({ tempText, topPText, maxTokensText, contextText });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                if (timerRef.current) {
-                  clearTimeout(timerRef.current);
-                  timerRef.current = null;
-                }
-                commitOverrides({ tempText, topPText, maxTokensText, contextText });
-              }
-            }}
+            value={draft.top_p}
+            disabled={running}
+            onChange={(e) => editNumber("top_p", e.target.value)}
+            onBlur={commitOverrides}
+            onKeyDown={commitOnEnter}
           />
           {errors.top_p && (
             <span className="field-error" role="alert">
@@ -462,34 +608,11 @@ export function SessionOverridesFields({
             min={1}
             step={256}
             placeholder={maxTokensPlaceholder}
-            value={maxTokensText}
-            disabled={numericDisabled}
-            onChange={(e) => {
-              const v = e.target.value;
-              dirtyRef.current.max_tokens = true;
-              dispatchedRef.current.numeric = undefined;
-              draftRef.current.maxTokensText = v;
-              setMaxTokensText(v);
-              const res = validatePositiveInt(v);
-              setErrors((prev) => ({ ...prev, max_tokens: res.ok ? undefined : res.error }));
-              if (res.ok) scheduleOverrides({ tempText, topPText, maxTokensText: v, contextText });
-            }}
-            onBlur={() => {
-              if (timerRef.current) {
-                clearTimeout(timerRef.current);
-                timerRef.current = null;
-              }
-              commitOverrides({ tempText, topPText, maxTokensText, contextText });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                if (timerRef.current) {
-                  clearTimeout(timerRef.current);
-                  timerRef.current = null;
-                }
-                commitOverrides({ tempText, topPText, maxTokensText, contextText });
-              }
-            }}
+            value={draft.max_tokens}
+            disabled={running}
+            onChange={(e) => editNumber("max_tokens", e.target.value)}
+            onBlur={commitOverrides}
+            onKeyDown={commitOnEnter}
           />
           {errors.max_tokens && (
             <span className="field-error" role="alert">
@@ -511,34 +634,11 @@ export function SessionOverridesFields({
           min={1}
           step={1024}
           placeholder={contextPlaceholder}
-          value={contextText}
-          disabled={numericDisabled}
-          onChange={(e) => {
-            const v = e.target.value;
-            dirtyRef.current.context = true;
-            dispatchedRef.current.numeric = undefined;
-            draftRef.current.contextText = v;
-            setContextText(v);
-            const res = validatePositiveInt(v);
-            setErrors((prev) => ({ ...prev, context: res.ok ? undefined : res.error }));
-            if (res.ok) scheduleOverrides({ tempText, topPText, maxTokensText, contextText: v });
-          }}
-          onBlur={() => {
-            if (timerRef.current) {
-              clearTimeout(timerRef.current);
-              timerRef.current = null;
-            }
-            commitOverrides({ tempText, topPText, maxTokensText, contextText });
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              if (timerRef.current) {
-                clearTimeout(timerRef.current);
-                timerRef.current = null;
-              }
-              commitOverrides({ tempText, topPText, maxTokensText, contextText });
-            }
-          }}
+          value={draft.context}
+          disabled={running}
+          onChange={(e) => editNumber("context", e.target.value)}
+          onBlur={commitOverrides}
+          onKeyDown={commitOnEnter}
         />
         {errors.context && (
           <span className="field-error" role="alert">
@@ -562,18 +662,15 @@ export function SessionOverridesFields({
         rows={3}
         maxLength={MAX_SYSTEM_PROMPT_CHARS + 100}
         placeholder={promptPlaceholder}
-        value={systemPromptText}
-        disabled={promptDisabled}
+        value={draft.system_prompt}
+        disabled={running}
         onChange={(e) => {
           const v = e.target.value;
-          dirtyRef.current.system_prompt = true;
-          dispatchedRef.current.prompt = undefined;
-          draftRef.current.systemPromptText = v;
-          setSystemPromptText(v);
+          edit("system_prompt", v);
           const res = validateSystemPrompt(v);
           setErrors((prev) => ({ ...prev, system_prompt: res.ok ? undefined : res.error }));
         }}
-        onBlur={() => commitSystemPrompt(systemPromptText)}
+        onBlur={commitSystemPrompt}
       />
       {errors.system_prompt && (
         <span className="field-error" role="alert">
@@ -599,24 +696,15 @@ export function SessionOverridesFields({
             max={TEMP_MAX}
             step={0.1}
             value={sliderTemp}
-            disabled={numericDisabled}
+            disabled={running}
             style={{ "--slider-pct": `${sliderPct}%` } as React.CSSProperties}
             onChange={(e) => {
-              const v = e.target.value;
-              dirtyRef.current.temperature = true;
-              dispatchedRef.current.numeric = undefined;
-              draftRef.current.tempText = v;
-              setTempText(v);
-              scheduleOverrides({ tempText: v, topPText, maxTokensText, contextText });
+              edit("temperature", e.target.value);
+              scheduleOverrides();
             }}
             onPointerUp={(e) => {
-              if (timerRef.current) {
-                clearTimeout(timerRef.current);
-                timerRef.current = null;
-              }
-              const v = (e.target as HTMLInputElement).value;
-              draftRef.current.tempText = v;
-              commitOverrides({ tempText: v, topPText, maxTokensText, contextText });
+              edit("temperature", (e.target as HTMLInputElement).value);
+              commitOverrides();
             }}
           />
           <input
@@ -629,34 +717,11 @@ export function SessionOverridesFields({
             max={TEMP_MAX}
             step={0.1}
             placeholder={tempPlaceholder}
-            value={tempText}
-            disabled={numericDisabled}
-            onChange={(e) => {
-              const v = e.target.value;
-              dirtyRef.current.temperature = true;
-              dispatchedRef.current.numeric = undefined;
-              draftRef.current.tempText = v;
-              setTempText(v);
-              const res = validateTemperature(v);
-              setErrors((prev) => ({ ...prev, temperature: res.ok ? undefined : res.error }));
-              if (res.ok) scheduleOverrides({ tempText: v, topPText, maxTokensText, contextText });
-            }}
-            onBlur={() => {
-              if (timerRef.current) {
-                clearTimeout(timerRef.current);
-                timerRef.current = null;
-              }
-              commitOverrides({ tempText, topPText, maxTokensText, contextText });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                if (timerRef.current) {
-                  clearTimeout(timerRef.current);
-                  timerRef.current = null;
-                }
-                commitOverrides({ tempText, topPText, maxTokensText, contextText });
-              }
-            }}
+            value={draft.temperature}
+            disabled={running}
+            onChange={(e) => editNumber("temperature", e.target.value)}
+            onBlur={commitOverrides}
+            onKeyDown={commitOnEnter}
           />
         </div>
         {isSimple && <p className="ws-ctrl-helper">{t("chat.creativita_hint")}</p>}
@@ -683,11 +748,11 @@ export function SessionOverridesFields({
       )}
 
       {running && <span className="faint text-xs">{t("chat.controlli_bloccati_in_esecuzione")}</span>}
-      {serverError && (
-        <span className="field-error" role="alert">
-          {serverError}
+      {[...new Set(Object.values(serverErrors).filter(Boolean))].map((message) => (
+        <span key={message} className="field-error" role="alert">
+          {message}
         </span>
-      )}
+      ))}
     </div>
   );
 }

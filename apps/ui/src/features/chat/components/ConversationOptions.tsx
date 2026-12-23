@@ -31,7 +31,7 @@ import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { ExportChatMenu } from "./ExportChatMenu";
-import { SessionOverridesFields } from "./SessionOverridesFields";
+import { SessionOverridesFields, type SessionOverridesHandle } from "./SessionOverridesFields";
 import { useSaveFeedback } from "./useSaveFeedback";
 
 const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
@@ -58,6 +58,7 @@ export function ConversationOptions({
   onChooseMode,
   routing,
   running = false,
+  preparingChat = false,
   onPatchSession,
   onDeleted,
   onClose,
@@ -93,6 +94,8 @@ export function ConversationOptions({
     onChange: (mode: RoutingMode | null) => void;
   };
   running?: boolean;
+  /** A message is opening a new chat: what that chat takes from these choices stays as it is meanwhile. */
+  preparingChat?: boolean;
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
@@ -105,7 +108,7 @@ export function ConversationOptions({
   const [title, setTitle] = useState(session?.title ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [resetTick, setResetTick] = useState(0);
+  const fieldsRef = useRef<SessionOverridesHandle>(null);
   const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
   const renameErrorId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
@@ -301,6 +304,7 @@ export function ConversationOptions({
               </label>
               <Select
                 id="ws-opt-routing"
+                disabled={preparingChat}
                 value={routingPrivacyLocked ? "" : (routing.override ?? "")}
                 onChange={(e) => {
                   const v = e.target.value;
@@ -491,11 +495,10 @@ export function ConversationOptions({
                       className="ws-reset-btn"
                       disabled={running || !!feedback.pending.reset}
                       onClick={() => {
+                        const settle = fieldsRef.current?.beginReset();
                         void feedback
                           .runAction("reset", () => onPatchSession({ inference_overrides: null, system_prompt: null }))
-                          .then((ok) => {
-                            if (ok) setResetTick((n) => n + 1);
-                          });
+                          .then((ok) => settle?.(ok));
                       }}
                     >
                       {feedback.pending.reset ? t("chat.salvataggio_in_corso") : t("chat.ripristina_predefiniti")}
@@ -514,7 +517,7 @@ export function ConversationOptions({
                   running={running}
                   idPrefix="ws-opt"
                   mode="simple"
-                  resetTick={resetTick}
+                  ref={fieldsRef}
                   onPatch={onPatchSession}
                   onSaveStateChange={feedback.notifyExternalState}
                 />

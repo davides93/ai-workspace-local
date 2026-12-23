@@ -86,7 +86,7 @@ import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import type { SlashPromptItem } from "./components/SlashCommandPopover";
 import { StreamStatusBanner } from "./components/StreamStatusBanner";
 import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
-import { getDraft, setDraft } from "./model/drafts";
+import { getAside, getDraft, giveBack, setAside, setDraft, showComposer, withTyped } from "./model/drafts";
 import { forgetSessionImages } from "./model/imageCache";
 import type { KbCitation } from "./model/items";
 import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
@@ -103,6 +103,7 @@ import {
   onOpenTemporaryChat,
   unmarkEphemeralSession,
 } from "./openTemporaryChat";
+import { holdStart, useStartHeld } from "./runWrites";
 import { useAttachments } from "./useAttachments";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
@@ -115,6 +116,8 @@ import "./chat.css";
 import { t, t as tr } from "../../shared/i18n";
 
 const chatPath = (id: string) => `/chat/${encodeURIComponent(id)}`;
+/** A start that was waiting for the approval mode to be saved, and the save failed. */
+const startFailed = (e: unknown) => toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
 const EMPTY_AGENTS: AgentProfile[] = [];
 const EMPTY_TEAMS: TeamDef[] = [];
 // The lessons panel is only opened from the note about a proposed lesson, in the simple interface.
@@ -141,6 +144,13 @@ export function ChatView() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [lazySending, setLazySending] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const [temporaryDraft, setTemporaryDraft] = useState(
     () => hasTemporaryChatParam(location.search, location.hash) || consumePendingTemporaryChat(),
   );
@@ -499,6 +509,31 @@ export function ChatView() {
     setActiveCitation(null);
   }, [openId, clearAttachments]);
 
+  // A message that does not start goes back to the chat it was written in. A chat left while a message waits keeps
+  // its files and collections aside; so does one they were given back to, until they are sent or removed.
+  const { peek: peekAttachments, restore: restoreAttachments } = attachments;
+  const waiting = useRef(new Set<string>());
+  const chosen = useRef(selectedCollectionIds);
+  chosen.current = selectedCollectionIds;
+  useEffect(() => {
+    const kept = getAside(draftKey);
+    if (kept) {
+      restoreAttachments(kept.files);
+      chosen.current = kept.collections;
+      setSelectedCollectionIds(kept.collections);
+    }
+    const leave = showComposer(draftKey, (back) => {
+      setInput(withTyped(back.text, getDraft(draftKey)));
+      restoreAttachments(back.files);
+      setSelectedCollectionIds((now) => [...new Set([...back.collections, ...now])]);
+    });
+    return () => {
+      leave();
+      if (getAside(draftKey) || waiting.current.has(draftKey))
+        setAside(draftKey, { files: peekAttachments(), collections: chosen.current });
+    };
+  }, [draftKey, setInput, peekAttachments, restoreAttachments]);
+
   useEffect(() => {
     setSelectedCollectionIds((prev) => {
       if (prev.length === 0) return prev;
@@ -638,6 +673,7 @@ export function ChatView() {
     temporaryDraft,
     enterTemporaryDraft,
     navGuard,
+    draftKey,
   });
   latestSendRef.current = {
     input,
@@ -659,6 +695,7 @@ export function ChatView() {
     temporaryDraft,
     enterTemporaryDraft,
     navGuard,
+    draftKey,
   };
 
   const send = useCallback(() => {
@@ -680,6 +717,7 @@ export function ChatView() {
       temporaryDraft: curTemporaryDraft,
       enterTemporaryDraft: curEnterTemporaryDraft,
       navGuard: curNavGuard,
+      draftKey: curDraftKey,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
@@ -735,9 +773,7 @@ export function ChatView() {
             navigate(chatPath(s.id));
           }
         } catch (e) {
-          curSetInput(rawText);
-          curAttachments.restore(files);
-          setSelectedCollectionIds(pickedIds);
+          giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
           toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
         } finally {
           setLazySending(false);
@@ -746,6 +782,26 @@ export function ChatView() {
       return;
     }
     if (curLazySending || (curRunning && !curHasOpenPrompt)) return;
+    // The approval mode just chosen is still being saved: the message stays in the box until it is.
+    const hold = holdStart(curQc, curOpenId);
+    if (hold === false) return;
+    if (hold) {
+      waiting.current.add(curDraftKey);
+      void hold.then(
+        () => {
+          waiting.current.delete(curDraftKey);
+          // Only what was asked: the same page, chat, text and files (switching chat empties the files).
+          const now = latestSendRef.current;
+          if (alive.current && now.openId === curOpenId && now.input === curInput && now.attachments.files === files)
+            send();
+        },
+        (e) => {
+          waiting.current.delete(curDraftKey);
+          startFailed(e);
+        },
+      );
+      return;
+    }
     curSetInput("");
     curAttachments.clear();
     setSelectedCollectionIds([]);
@@ -754,11 +810,7 @@ export function ChatView() {
     // A message that could not start gives its text, files, and selected collections back.
     void sendConv(
       rawText,
-      () => {
-        curSetInput(rawText);
-        curAttachments.restore(files);
-        setSelectedCollectionIds(pickedIds);
-      },
+      () => giveBack(curDraftKey, { text: rawText, files, collections: pickedIds }),
       files,
       pickedIds,
     );
@@ -778,11 +830,31 @@ export function ChatView() {
       qc: curQc,
       setInput: curSetInput,
       selectedCollections: curSelectedCollections,
+      draftKey: curDraftKey,
     } = latestSendRef.current;
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if ((!rawText && files.length === 0) || !curOpenId || curLazySending) return;
     const pickedIds = curSelectedCollections.map((c) => c.id);
+    // As in `send`, and before the branch is made: it copies mode, model and routing.
+    const hold = holdStart(curQc, curOpenId);
+    if (hold === false) return;
+    if (hold) {
+      waiting.current.add(curDraftKey);
+      void hold.then(
+        () => {
+          waiting.current.delete(curDraftKey);
+          const now = latestSendRef.current;
+          if (alive.current && now.openId === curOpenId && now.input === curInput && now.attachments.files === files)
+            sendInNewBranch();
+        },
+        (e) => {
+          waiting.current.delete(curDraftKey);
+          startFailed(e);
+        },
+      );
+      return;
+    }
     setLazySending(true);
     curSetInput("");
     curAttachments.clear();
@@ -811,9 +883,7 @@ export function ChatView() {
         setDebouncedQuery("");
         navigate(chatPath(child.id));
       } catch (e) {
-        curSetInput(rawText);
-        curAttachments.restore(files);
-        setSelectedCollectionIds(pickedIds);
+        giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
         toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
       } finally {
         setLazySending(false);
@@ -953,6 +1023,7 @@ export function ChatView() {
         : sessions.isPending || (urlId && !openId && sessionDetail.isPending) || (!!list?.length && !openId)
           ? { status: "loading" as const }
           : conv.history;
+  const startHeld = useStartHeld(openId);
   const voice = useVoice({
     sessionId: openId,
     ready: !!openId && logState.status === "ready",
@@ -1083,7 +1154,7 @@ export function ChatView() {
       profiles={profiles.data}
       session={active}
       pending={conv.pending}
-      running={conv.running}
+      running={conv.running || lazySending}
       respondingId={conv.respondingId}
       compactAt={compactAt}
       focusModelTick={focusModelTick}
@@ -1323,7 +1394,7 @@ export function ChatView() {
               waitingPrompt={conv.hasOpenPrompt}
               disabled={
                 openId
-                  ? logState.status !== "ready" || lazySending
+                  ? logState.status !== "ready" || lazySending || startHeld
                   : !defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending
               }
               onOpenPrompts={togglePrompts}
@@ -1444,7 +1515,8 @@ export function ChatView() {
                 privacyLocked: cloudBlocked,
                 onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
               }}
-              running={conv.running}
+              running={conv.running || lazySending}
+              preparingChat={lazySending}
               onPatchSession={openId ? handlePatchSession : undefined}
               onDeleted={onDeleted}
               onClose={() => setShowOptions(false)}

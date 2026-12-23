@@ -17,10 +17,12 @@ import type {
   WebSearchMode,
 } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
-import { ignoreNotFound } from "../../shared/lib/errors";
+import { errorMessage, ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { withoutRating, withRating } from "./model/feedback";
+import { claimRunFailure, inSessionOrder, openRunWrites, RUN_WRITE_KEY } from "./runWrites";
+
 export function useSessions(query?: SessionsQuery) {
   const api = useApi();
   return useQuery({
@@ -87,7 +89,11 @@ export function useSetSessionProfile() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; profile: string | null }) =>
+      inSessionOrder(qc, v.id, () => api.setSessionProfile(v.id, v.profile)),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -95,7 +101,7 @@ export function useSetSessionProfile() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
-    // Session controls render inline errors: skip the duplicate global toast.
+    // Session controls render their own errors: skip the duplicate global toast.
     meta: { handled: true },
   });
 }
@@ -137,8 +143,12 @@ export function useBranchSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string } & BranchSessionInput) =>
-      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic }),
+    mutationFn: (v: { id: string } & BranchSessionInput) => {
+      const branch = () =>
+        api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic });
+      // The branch copies mode, model and routing: not before the ones just chosen are saved.
+      return openRunWrites(qc, v.id)?.then(branch) ?? branch();
+    },
     onSuccess: (s) => {
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -151,7 +161,11 @@ export function useSetSessionMode() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; mode: PolicyMode | null }) => api.setSessionMode(v.id, v.mode),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; mode: PolicyMode | null }) =>
+      inSessionOrder(qc, v.id, () => api.setSessionMode(v.id, v.mode)),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -159,7 +173,7 @@ export function useSetSessionMode() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
-    // Session controls render inline errors: skip the duplicate global toast.
+    // Session controls render their own errors: skip the duplicate global toast.
     meta: { handled: true },
   });
 }
@@ -169,7 +183,14 @@ export function useSetSessionRoutingMode() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; routingMode: RoutingMode | null }) => api.setSessionRoutingMode(v.id, v.routingMode),
+    mutationKey: RUN_WRITE_KEY,
+    // A queue of its own: the running answer reads the routing as it goes, a restriction must not wait for other saves.
+    mutationFn: (v: { id: string; routingMode: RoutingMode | null }) =>
+      inSessionOrder(qc, `${v.id}/routing`, () => api.setSessionRoutingMode(v.id, v.routingMode)),
+    // Nothing else shows this failure when no start is waiting for it.
+    onError: (error, v) => {
+      if (!claimRunFailure(qc, v, error)) toast(errorMessage(error), "crit");
+    },
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -185,12 +206,18 @@ export function usePatchSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; patch: SessionPatchInput }) => api.patchSession(v.id, v.patch),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; patch: SessionPatchInput }) =>
+      inSessionOrder(qc, v.id, () => api.patchSession(v.id, v.patch)),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
+      // Temporary chats are not in the list: their controls read the detail.
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
-    // Session controls render inline errors: skip the duplicate global toast.
+    // Session controls render their own errors: skip the duplicate global toast.
     meta: { handled: true },
   });
 }
