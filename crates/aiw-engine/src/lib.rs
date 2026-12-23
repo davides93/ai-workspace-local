@@ -197,6 +197,26 @@ impl Drop for RunCleanupGuard {
     }
 }
 
+/// Marks a run whose answer is not saved yet: its end event, and the removal of its handle, come first.
+/// Released on drop, so also by a panic or an aborted task.
+pub(crate) struct SavingGuard {
+    engine: Engine,
+    run_id: String,
+}
+
+impl SavingGuard {
+    pub(crate) fn new(engine: Engine, run_id: String, session_id: &str) -> Self {
+        engine.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).insert(run_id.clone(), session_id.into());
+        Self { engine, run_id }
+    }
+}
+
+impl Drop for SavingGuard {
+    fn drop(&mut self) {
+        self.engine.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.run_id);
+    }
+}
+
 /// Where a top-level run came from and what that caller may do through the agent. Only the
 /// handlers of the server set it (a chat message, an AG-UI request); a run started any other way
 /// (channels, the proactive assistant, workflows, the MCP server, sub-agents) has none, and the
@@ -389,6 +409,8 @@ pub(crate) struct Inner {
     pub runs: Mutex<HashMap<String, RunHandle>>,
     /// Active multi-model compare groups keyed by `group_id`.
     pub(crate) active_compares: Mutex<HashMap<String, compare::ActiveCompare>>,
+    /// Runs (`run_id` -> `session_id`) still saving what they produced (see [`SavingGuard`]).
+    pub(crate) saving_runs: Mutex<HashMap<String, String>>,
     /// Per-local-runtime concurrency semaphores used by compare turns to avoid GPU OOM.
     pub(crate) runtime_gates: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
@@ -641,6 +663,7 @@ impl Engine {
             vault,
             runs: Default::default(),
             active_compares: Default::default(),
+            saving_runs: Default::default(),
             runtime_gates: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
@@ -2523,9 +2546,7 @@ impl Engine {
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
         if self.is_temporary_session(id) {
-            if let Some(run) = self.active_run(id) {
-                let _ = self.cancel_run(&run);
-            }
+            self.cancel_session_runs(id);
             self.0.temporary.lock().unwrap().remove(id);
             self.0.runs.lock().unwrap().retain(|_, h| h.session_id.as_deref() != Some(id));
             self.0.session_allow.lock().unwrap().remove(id);
@@ -2534,9 +2555,7 @@ impl Engine {
         }
         self.0.store.session(id)?; // not found: 404, like every other route of a session
                                    // A run still going would keep executing tools for a session that no longer exists.
-        if let Some(run) = self.active_run(id) {
-            let _ = self.cancel_run(&run);
-        }
+        self.cancel_session_runs(id);
         if let Some(wt) = self.worktree_info(id) {
             if let Err(e) = worktree::remove(&wt) {
                 tracing::warn!("worktree {}: {e}", wt.path);
@@ -2555,6 +2574,22 @@ impl Engine {
         self.remove_agui_threads_of(id);
         self.0.session_image_consent.lock().unwrap().remove(id);
         Ok(())
+    }
+
+    /// Stops every run of a session: a comparison has one per model, `active_run` names only one of them.
+    fn cancel_session_runs(&self, session_id: &str) {
+        let mut tokens: Vec<CancellationToken> = (self.0.runs.lock().unwrap().values())
+            .filter(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+            .map(|h| h.cancel.clone())
+            .collect();
+        tokens.extend(
+            (self.0.active_compares.lock().unwrap().values())
+                .filter(|c| c.session_id == session_id)
+                .flat_map(|c| c.cancels.iter().cloned()),
+        );
+        for token in tokens {
+            token.cancel();
+        }
     }
 
     // ------------------------------------------------------------------ worktrees
@@ -2699,6 +2734,11 @@ impl Engine {
             .rev()
             .find(|&i| Self::is_real_user_message(&msgs[i].1))
             .ok_or_else(|| Error::Invalid("nessun messaggio utente precedente per questo turno".into()))
+    }
+
+    /// Whether a run of this session has yet to save what it produced.
+    pub(crate) fn is_saving_a_run(&self, session_id: &str) -> bool {
+        self.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s == session_id)
     }
 
     fn ensure_no_active_run(&self, session_id: &str) -> Result<()> {
@@ -3803,6 +3843,7 @@ impl Engine {
         }
         let run_id = new_id("run");
         let cancel = CancellationToken::new();
+        let saving_guard;
         {
             // Check and insert under the same lock: two runs on one session would interleave
             // their messages without seeing each other. If the active run is paused on an open
@@ -3849,6 +3890,8 @@ impl Engine {
                     user_msg_seq: None,
                 },
             );
+            // Together with the handle, so that a resolution never finds the run gone and its answer not yet saved.
+            saving_guard = SavingGuard::new(self.clone(), run_id.clone(), session_id);
         }
         let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
         // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
@@ -4141,6 +4184,7 @@ impl Engine {
                     engine.maybe_reflect(&session.id, Some(rid.clone()), learning::ReflectTrigger::Failure);
                 }
             }
+            drop(saving_guard);
             if let Some(ctx) = &task_ctx {
                 // A task goes on, pauses or ends here; it does not follow a handoff (the next agent would run outside it).
                 let ended = match &res {

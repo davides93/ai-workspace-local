@@ -54,6 +54,78 @@ mod tokens;
 pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 pub use tokens::TokenRow;
 
+/// Refusals of a comparison resolution, shared by the check made before asking a model and by the one made while writing.
+pub(crate) const COMPARE_ANCHOR_GONE: &str =
+    "il messaggio di partenza di questo confronto non è più in questa chat (divisa o modificata): avvia un nuovo confronto";
+pub(crate) const COMPARE_ANCHOR_ANSWERED: &str =
+    "la conversazione è andata avanti dopo questo confronto (o il messaggio ha già una risposta): avvia un nuovo confronto";
+
+/// What [`Store::resolve_compare`] writes.
+pub struct CompareResolution<'a> {
+    pub session_id: &'a str,
+    pub group_id: &'a str,
+    pub anchor_message_id: &'a str,
+    /// Final state of the group: `selected` or `merged`.
+    pub status: &'a str,
+    pub selected_candidate_id: Option<&'a str>,
+    pub merged_message_id: Option<&'a str>,
+    /// Replies kept as versions of the turn, in version order.
+    pub archived: &'a [ChatMessage],
+    /// The reply that joins the history.
+    pub reply: &'a ChatMessage,
+    pub resolved_at: &'a str,
+}
+
+/// Body of [`Store::save_turn_version`], to be part of a larger transaction too.
+fn insert_turn_version(tx: &Connection, session_id: &str, anchor_message_id: &str, messages: &[ChatMessage]) -> Result<TurnVersionRow> {
+    let messages_json = serde_json::to_string(messages)?;
+    let existing: Option<TurnVersionRow> = tx
+        .query_row(
+            "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
+             FROM turn_versions
+             WHERE session_id=?1 AND anchor_message_id=?2 AND messages_json=?3
+             LIMIT 1",
+            params![session_id, anchor_message_id, &messages_json],
+            |r| {
+                Ok(TurnVersionRow {
+                    id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    anchor_message_id: r.get(2)?,
+                    version_index: r.get(3)?,
+                    created_at: r.get(4)?,
+                    messages_json: r.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(db)?;
+    if let Some(row) = existing {
+        return Ok(row);
+    }
+    let next_idx: i64 = tx
+        .query_row(
+            "SELECT COALESCE(MAX(version_index), 0) + 1 FROM turn_versions WHERE session_id=?1 AND anchor_message_id=?2",
+            params![session_id, anchor_message_id],
+            |r| r.get(0),
+        )
+        .map_err(db)?;
+    let row = TurnVersionRow {
+        id: aiw_core::ids::new_id("ver"),
+        session_id: session_id.into(),
+        anchor_message_id: anchor_message_id.into(),
+        version_index: next_idx,
+        created_at: aiw_core::now_rfc3339(),
+        messages_json,
+    };
+    tx.execute(
+        "INSERT INTO turn_versions(id, session_id, anchor_message_id, version_index, created_at, messages_json)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![&row.id, &row.session_id, &row.anchor_message_id, row.version_index, &row.created_at, &row.messages_json],
+    )
+    .map_err(db)?;
+    Ok(row)
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
     /// Whether the bundled SQLite has FTS5 (the memory search falls back to Rust when not).
@@ -1070,6 +1142,33 @@ impl Store {
         }
         Ok(())
     }
+    /// Sets only the outcome of the last turn. Writing the whole row from a copy read earlier would undo a rename,
+    /// a pin or an archiving made meanwhile, and bring back a deleted chat (here nothing happens for it).
+    pub fn set_session_status(&self, id: &str, status: &str, updated_at: &str) -> Result<()> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE sessions SET last_status=?2, updated_at=?3 WHERE id=?1", params![id, status, updated_at])
+            .map_err(db)?;
+        Ok(())
+    }
+    /// Marks the chat as running a new turn and gives it its automatic title, unless it already has one.
+    pub fn set_session_turn_started(&self, id: &str, automatic_title: &str, updated_at: &str) -> Result<()> {
+        let n = self
+            .conn
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET title=CASE WHEN title='Nuova sessione' THEN ?2 ELSE title END,
+                 last_status='running', updated_at=?3 WHERE id=?1",
+                params![id, automatic_title, updated_at],
+            )
+            .map_err(db)?;
+        if n == 0 {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(())
+    }
     /// Rolling one-line summary used by single-stream routing. Not part of the session API payload.
     pub fn session_summary(&self, id: &str) -> Result<Option<String>> {
         #[cfg(test)]
@@ -1548,57 +1647,75 @@ impl Store {
     }
     /// Saves a turn tail snapshot for `(session_id, anchor_message_id)` if an identical snapshot does not already exist.
     pub fn save_turn_version(&self, session_id: &str, anchor_message_id: &str, messages: &[ChatMessage]) -> Result<TurnVersionRow> {
-        let messages_json = serde_json::to_string(messages)?;
         let mut c = self.conn.lock().unwrap();
         let tx = c.transaction().map_err(db)?;
-        let existing: Option<TurnVersionRow> = tx
-            .query_row(
-                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
-                 FROM turn_versions
-                 WHERE session_id=?1 AND anchor_message_id=?2 AND messages_json=?3
-                 LIMIT 1",
-                params![session_id, anchor_message_id, &messages_json],
-                |r| {
-                    Ok(TurnVersionRow {
-                        id: r.get(0)?,
-                        session_id: r.get(1)?,
-                        anchor_message_id: r.get(2)?,
-                        version_index: r.get(3)?,
-                        created_at: r.get(4)?,
-                        messages_json: r.get(5)?,
-                    })
-                },
-            )
-            .optional()
-            .map_err(db)?;
-        if let Some(row) = existing {
-            tx.commit().map_err(db)?;
-            return Ok(row);
-        }
-        let next_idx: i64 = tx
-            .query_row(
-                "SELECT COALESCE(MAX(version_index), 0) + 1 FROM turn_versions WHERE session_id=?1 AND anchor_message_id=?2",
-                params![session_id, anchor_message_id],
-                |r| r.get(0),
-            )
-            .map_err(db)?;
-        let row = TurnVersionRow {
-            id: aiw_core::ids::new_id("ver"),
-            session_id: session_id.into(),
-            anchor_message_id: anchor_message_id.into(),
-            version_index: next_idx,
-            created_at: aiw_core::now_rfc3339(),
-            messages_json,
-        };
-        tx.execute(
-            "INSERT INTO turn_versions(id, session_id, anchor_message_id, version_index, created_at, messages_json)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![&row.id, &row.session_id, &row.anchor_message_id, row.version_index, &row.created_at, &row.messages_json],
-        )
-        .map_err(db)?;
+        let row = insert_turn_version(&tx, session_id, anchor_message_id, messages)?;
         tx.commit().map_err(db)?;
         Ok(row)
     }
+
+    /// Writes the outcome of a chosen or merged comparison in one transaction: the archived replies, the reply that
+    /// joins the history, the state of the group and of the chat. The chat, the group and the compare message are
+    /// checked again inside it, so that a chat split, edited or deleted meanwhile is left exactly as it was.
+    /// Returns the compare message as stored.
+    pub fn resolve_compare(&self, r: &CompareResolution<'_>) -> Result<ChatMessage> {
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db)?;
+        let session: Option<i64> =
+            tx.query_row("SELECT 1 FROM sessions WHERE id=?1", params![r.session_id], |row| row.get(0)).optional().map_err(db)?;
+        if session.is_none() {
+            return Err(Error::NotFound(format!("sessione {} non trovata", r.session_id)));
+        }
+        let group: Option<String> = tx
+            .query_row("SELECT status FROM compare_groups WHERE id=?1 AND session_id=?2", params![r.group_id, r.session_id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(db)?;
+        match group.as_deref() {
+            None => return Err(Error::NotFound(format!("confronto {} non trovato", r.group_id))),
+            Some("selected" | "merged") => return Err(Error::Conflict("questo confronto è già stato risolto".into())),
+            Some(_) => {}
+        }
+        let anchor: Option<String> = tx
+            .query_row("SELECT json FROM messages WHERE session_id=?1 AND id=?2", params![r.session_id, r.anchor_message_id], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(db)?;
+        let anchor: ChatMessage = match anchor {
+            Some(json) => serde_json::from_str(&json)?,
+            None => return Err(Error::Conflict(COMPARE_ANCHOR_GONE.into())),
+        };
+        let (last_id, last_seq): (String, i64) = tx
+            .query_row("SELECT id, seq FROM messages WHERE session_id=?1 ORDER BY seq DESC LIMIT 1", params![r.session_id], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(db)?;
+        if last_id != r.anchor_message_id {
+            return Err(Error::Conflict(COMPARE_ANCHOR_ANSWERED.into()));
+        }
+        for archived in r.archived {
+            insert_turn_version(&tx, r.session_id, r.anchor_message_id, &[anchor.clone(), archived.clone()])?;
+        }
+        tx.execute(
+            "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+            params![r.reply.id, r.session_id, last_seq + 1, serde_json::to_string(r.reply)?],
+        )
+        .map_err(db)?;
+        tx.execute(
+            "UPDATE compare_groups
+             SET status=?1, selected_candidate_id=COALESCE(?2, selected_candidate_id), merged_message_id=COALESCE(?3, merged_message_id), resolved_at=?4
+             WHERE id=?5",
+            params![r.status, r.selected_candidate_id, r.merged_message_id, r.resolved_at, r.group_id],
+        )
+        .map_err(db)?;
+        tx.execute("UPDATE sessions SET last_status='succeeded', updated_at=?2 WHERE id=?1", params![r.session_id, r.resolved_at])
+            .map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(anchor)
+    }
+
     /// Lists persisted turn versions for `(session_id, anchor_message_id)` ordered by `version_index ASC`.
     pub fn turn_versions(&self, session_id: &str, anchor_message_id: &str) -> Result<Vec<TurnVersionRow>> {
         let c = self.conn.lock().unwrap();
@@ -1720,25 +1837,26 @@ impl Store {
         Ok(())
     }
 
-    pub fn update_compare_group_status(
+    /// Ends a comparison whose models have all stopped: the group and the outcome shown on the chat, together.
+    /// A group the user has chosen or merged meanwhile is not `running` any more, and then neither is touched.
+    pub fn finish_compare_group(
         &self,
+        session_id: &str,
         group_id: &str,
-        status: &str,
-        selected_candidate_id: Option<&str>,
-        merged_message_id: Option<&str>,
-        resolved_at: Option<&str>,
+        group_status: &str,
+        chat_status: &str,
+        updated_at: &str,
     ) -> Result<()> {
-        self.conn
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE compare_groups
-                 SET status=?1, selected_candidate_id=COALESCE(?2, selected_candidate_id), merged_message_id=COALESCE(?3, merged_message_id), resolved_at=COALESCE(?4, resolved_at)
-                 WHERE id=?5",
-                params![status, selected_candidate_id, merged_message_id, resolved_at, group_id],
-            )
+        let mut c = self.conn.lock().unwrap();
+        let tx = c.transaction().map_err(db)?;
+        let ended = tx
+            .execute("UPDATE compare_groups SET status=?2 WHERE id=?1 AND status='running'", params![group_id, group_status])
             .map_err(db)?;
-        Ok(())
+        if ended > 0 {
+            tx.execute("UPDATE sessions SET last_status=?2, updated_at=?3 WHERE id=?1", params![session_id, chat_status, updated_at])
+                .map_err(db)?;
+        }
+        tx.commit().map_err(db)
     }
 
     fn load_compare_candidates(c: &Connection, group_id: &str) -> Result<Vec<aiw_core::api::CompareCandidate>> {

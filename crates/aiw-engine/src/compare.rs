@@ -1,6 +1,7 @@
 //! Multi-model compare turns: parallel/queued slot execution, SQLite candidate persistence,
 //! canonical selection with `turn_versions` archiving, and response merging.
 
+use crate::store::{CompareResolution, COMPARE_ANCHOR_ANSWERED, COMPARE_ANCHOR_GONE};
 use crate::{attachments, Engine, EngineHost, RunCleanupGuard, RunHandle, RunOrigin, TEAM_PREFIX};
 use aiw_agent::runner::AgentRunner;
 use aiw_core::api::{
@@ -19,10 +20,26 @@ use tokio_util::sync::CancellationToken;
 pub const MIN_COMPARE_PROFILES: usize = 2;
 pub const MAX_COMPARE_PROFILES: usize = 3;
 
+/// How long a resolution waits for a run that has ended to finish saving its answer.
+const SAVING_WAIT: Duration = Duration::from_secs(5);
+
 pub(crate) struct ActiveCompare {
     pub(crate) session_id: String,
     pub(crate) run_ids: Vec<String>,
     pub(crate) cancels: Vec<CancellationToken>,
+}
+
+/// Owns one entry of `Inner::active_compares` and removes it on drop, so that no exit of a start or of a
+/// resolution (error, dropped future, panic) leaves the session blocked. Never drop it while holding that lock.
+struct CompareRegistration {
+    engine: Engine,
+    key: String,
+}
+
+impl Drop for CompareRegistration {
+    fn drop(&mut self) {
+        self.engine.0.active_compares.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+    }
 }
 
 fn extract_compare_stats(events: &[aiw_core::events::SeqEvent]) -> Option<CompareStats> {
@@ -83,6 +100,49 @@ impl Engine {
         self.0.active_compares.lock().unwrap().iter().find(|(_, c)| c.session_id == session_id).map(|(id, _)| id.clone())
     }
 
+    /// Takes the session to resolve one comparison: refused while anything else runs on it, and held until the
+    /// returned registration is dropped, so that no turn can slip in while the merge model answers.
+    /// A run that has ended but is still saving its answer is waited for, at most [`SAVING_WAIT`].
+    async fn reserve_compare_resolution(&self, session_id: &str, group_id: &str) -> Result<CompareRegistration> {
+        // Not the group id: `cancel_active_compare` of a concurrent resolution must not release this entry.
+        let key = format!("resolve:{group_id}");
+        let deadline = tokio::time::Instant::now() + SAVING_WAIT;
+        loop {
+            // The locks are released before waiting.
+            {
+                let runs = self.0.runs.lock().unwrap();
+                let mut compares = self.0.active_compares.lock().unwrap();
+                if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+                    || compares.values().any(|c| c.session_id == session_id)
+                {
+                    return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
+                }
+                if !self.is_saving_a_run(session_id) {
+                    compares.insert(key.clone(), ActiveCompare { session_id: session_id.into(), run_ids: vec![], cancels: vec![] });
+                    return Ok(CompareRegistration { engine: self.clone(), key });
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(Error::Conflict("la risposta precedente si sta ancora salvando: riprova tra un momento".into()));
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// The user message of a comparison, which must still be the last one of the history: messages can only be
+    /// appended, so after a later turn (or another answer to the same message) the reply would land out of place.
+    fn unanswered_compare_anchor(&self, session_id: &str, anchor_message_id: &str) -> Result<ChatMessage> {
+        let mut msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        if !msgs.iter().any(|(_, m)| m.id == anchor_message_id) {
+            return Err(Error::Conflict(COMPARE_ANCHOR_GONE.into()));
+        }
+        let anchor_idx = Self::resolve_turn_anchor(&msgs, anchor_message_id)?;
+        if anchor_idx + 1 != msgs.len() {
+            return Err(Error::Conflict(COMPARE_ANCHOR_ANSWERED.into()));
+        }
+        Ok(msgs.swap_remove(anchor_idx).1)
+    }
+
     fn classify_compare_routing(&self, runtime_id: &str) -> String {
         if !self.0.runtimes.is_external_runtime(runtime_id) {
             return "local".into();
@@ -140,7 +200,7 @@ impl Engine {
         origin: Option<RunOrigin>,
         knowledge_collections: Vec<String>,
     ) -> Result<CompareGroup> {
-        let mut session = self.session(session_id)?;
+        let session = self.session(session_id)?;
         if session.ephemeral {
             return Err(Error::Invalid("il confronto tra modelli non è supportato nelle chat temporanee".into()));
         }
@@ -252,17 +312,11 @@ impl Engine {
                 ActiveCompare { session_id: session_id.into(), run_ids: run_ids.clone(), cancels: cancels.clone() },
             );
         }
+        let registration = CompareRegistration { engine: self.clone(), key: group_id.clone() };
 
         let guards: Vec<RunCleanupGuard> = run_ids.iter().map(|rid| RunCleanupGuard::new(self.clone(), rid.clone())).collect();
         let any_vision = resolved_slots.iter().any(|(p, _)| self.vision_support(p).unwrap_or(true));
-        let (attached, attached_files) = match self.save_attachments(session_id, prepared, any_vision).await {
-            Ok(v) => v,
-            Err(e) => {
-                self.0.active_compares.lock().unwrap().remove(&group_id);
-                drop(guards);
-                return Err(e);
-            }
-        };
+        let (attached, attached_files) = self.save_attachments(session_id, prepared, any_vision).await?;
 
         let cp = self.0.store.compaction_checkpoint(session_id)?;
         let after_seq = cp.as_ref().map_or(0, |c| c.up_to_seq);
@@ -279,54 +333,6 @@ impl Engine {
         base_history.extend(recent_msgs);
         base_history_seqs.extend(recent_seqs);
 
-        let user_msg = ChatMessage {
-            id: new_id("msg"),
-            role: "user".into(),
-            content: input.clone(),
-            reasoning: None,
-            tool_calls: None,
-            tool_call_id: None,
-            name: None,
-            attachments: (!attached.is_empty()).then(|| attached.clone()),
-            error_code: None,
-            error_params: None,
-            created_at: now.clone(),
-        };
-        self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
-        let user_msg_seq = self.0.store.max_message_seq(session_id)?;
-        if let Some(t) = thinking {
-            self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
-        }
-        if session.title == "Nuova sessione" {
-            session.title = match attached.first() {
-                Some(first) if input.trim().is_empty() => crate::session_title(&first.name),
-                _ => crate::session_title(&input),
-            };
-        }
-        session.updated_at = now.clone();
-        session.last_status = Some("running".into());
-        self.0.store.upsert_session(&session)?;
-
-        for rid in &run_ids {
-            self.0.store.start_run(rid, Some(session_id))?;
-            if let Some(h) = self.0.runs.lock().unwrap().get_mut(rid) {
-                h.user_msg_seq = Some(user_msg_seq);
-            }
-        }
-
-        let group = CompareGroup {
-            id: group_id.clone(),
-            session_id: session_id.into(),
-            anchor_message_id: user_msg.id.clone(),
-            status: "running".into(),
-            selected_candidate_id: None,
-            merged_message_id: None,
-            created_at: now,
-            resolved_at: None,
-            candidates: candidates.clone(),
-        };
-        self.0.store.insert_compare_group(&group)?;
-
         let turn_knowledge: Vec<String> = {
             let mut seen_kb = HashSet::new();
             knowledge_collections
@@ -341,12 +347,72 @@ impl Engine {
         let kb_extra = self.kb_prompt_scoped(&agent, (!turn_knowledge.is_empty()).then_some(turn_knowledge.as_slice()));
         let effective_web = self.effective_web_search(session_id, web_search);
 
+        // No `.await` from here to the spawn: a request dropped by the client cannot leave a half-written turn.
+        let user_msg = ChatMessage {
+            id: new_id("msg"),
+            role: "user".into(),
+            content: input.clone(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: (!attached.is_empty()).then(|| attached.clone()),
+            error_code: None,
+            error_params: None,
+            created_at: now.clone(),
+        };
+        self.0.store.append_messages(session_id, std::slice::from_ref(&user_msg))?;
+        if let Some(t) = thinking {
+            self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
+        }
+        let automatic_title = match attached.first() {
+            Some(first) if input.trim().is_empty() => crate::session_title(&first.name),
+            _ => crate::session_title(&input),
+        };
+        let started_at = now.clone();
+
+        let group = CompareGroup {
+            id: group_id.clone(),
+            session_id: session_id.into(),
+            anchor_message_id: user_msg.id.clone(),
+            status: "running".into(),
+            selected_candidate_id: None,
+            merged_message_id: None,
+            created_at: now,
+            resolved_at: None,
+            candidates: candidates.clone(),
+        };
+        let persisted = (|| -> Result<i64> {
+            let user_msg_seq = self.0.store.max_message_seq(session_id)?;
+            self.0.store.set_session_turn_started(session_id, &automatic_title, &started_at)?;
+            for rid in &run_ids {
+                self.0.store.start_run(rid, Some(session_id))?;
+                if let Some(h) = self.0.runs.lock().unwrap().get_mut(rid) {
+                    h.user_msg_seq = Some(user_msg_seq);
+                }
+            }
+            self.0.store.insert_compare_group(&group)?;
+            Ok(user_msg_seq)
+        })();
+        let user_msg_seq = match persisted {
+            Ok(seq) => seq,
+            Err(e) => {
+                // The message stays, as for a normal run that fails; nothing else may look in progress.
+                for rid in &run_ids {
+                    let _ = self.0.store.finish_run(rid, "failed");
+                }
+                let _ = self.0.store.set_session_status(session_id, "failed", &now_rfc3339());
+                return Err(e);
+            }
+        };
+
         // Spawn coordinator task that runs slots in parallel across distinct runtimes and
         // serializes slots sharing a local GPU runtime.
         let engine = self.clone();
         let session_id_owned = session_id.to_string();
         let group_id_owned = group_id.clone();
         tokio::spawn(async move {
+            let registration = registration;
             let mut handles = Vec::with_capacity(resolved_slots.len());
             for ((((profile, route_plan), mut cand), cancel), run_guard) in
                 resolved_slots.into_iter().zip(candidates).zip(cancels).zip(guards)
@@ -457,19 +523,12 @@ impl Engine {
                     statuses.push(st);
                 }
             }
-            engine.0.active_compares.lock().unwrap().remove(&group_id_owned);
             let group_status = if statuses.iter().all(|s| s == "cancelled") { "cancelled" } else { "completed" };
-            // Only transition if the user has not already selected or merged this group.
-            if let Ok(current) = engine.0.store.compare_group(&session_id_owned, &group_id_owned) {
-                if current.status == "running" {
-                    let _ = engine.0.store.update_compare_group_status(&group_id_owned, group_status, None, None, None);
-                }
-            }
-            if let Ok(mut s) = engine.0.store.session(&session_id_owned) {
-                s.last_status = Some(if group_status == "cancelled" { "cancelled" } else { "succeeded" }.into());
-                s.updated_at = now_rfc3339();
-                let _ = engine.0.store.upsert_session(&s);
-            }
+            let chat_status = if group_status == "cancelled" { "cancelled" } else { "succeeded" };
+            let now = now_rfc3339();
+            let _ = engine.0.store.finish_compare_group(&session_id_owned, &group_id_owned, group_status, chat_status, &now);
+            // Released only now, so that a run cannot start and then have its state written over here.
+            drop(registration);
         });
 
         Ok(group)
@@ -499,14 +558,19 @@ impl Engine {
     /// Promotes a chosen compare candidate into linear chat history and collapses all completed
     /// siblings into inspectable `turn_versions` snapshots under the anchor user message.
     pub async fn select_compare_candidate(&self, session_id: &str, group_id: &str, candidate_id: &str) -> Result<CompareResolveResponse> {
-        let mut session = self.session(session_id)?;
+        self.session(session_id)?;
         let group = self.0.store.compare_group(session_id, group_id)?;
         if group.status == "selected" || group.status == "merged" {
             return Err(Error::Conflict("questo confronto è già stato risolto".into()));
         }
         self.cancel_active_compare(group_id).await;
+        let _reservation = self.reserve_compare_resolution(session_id, group_id).await?;
         // Reload after cancelling any lingering siblings so persisted candidate content is up to date.
         let group = self.0.store.compare_group(session_id, group_id)?;
+        if group.status == "selected" || group.status == "merged" {
+            return Err(Error::Conflict("questo confronto è già stato risolto".into()));
+        }
+        self.unanswered_compare_anchor(session_id, &group.anchor_message_id)?;
         let selected = group
             .candidates
             .iter()
@@ -516,12 +580,9 @@ impl Engine {
             return Err(Error::Invalid("la risposta selezionata è vuota o non ancora pronta".into()));
         }
 
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
-        let anchor_idx = Self::resolve_turn_anchor(&msgs, &group.anchor_message_id)?;
-        let anchor_msg = msgs[anchor_idx].1.clone();
-
         let now = now_rfc3339();
         let mut selected_msg: Option<ChatMessage> = None;
+        let mut archived = Vec::with_capacity(group.candidates.len());
         for cand in &group.candidates {
             if cand.content.trim().is_empty() {
                 continue;
@@ -539,21 +600,25 @@ impl Engine {
                 error_params: None,
                 created_at: cand.finished_at.clone().unwrap_or_else(|| now.clone()),
             };
-            self.0.store.save_turn_version(session_id, &anchor_msg.id, &[anchor_msg.clone(), assistant_msg.clone()])?;
             if cand.id == candidate_id {
-                selected_msg = Some(assistant_msg);
+                selected_msg = Some(assistant_msg.clone());
             }
+            archived.push(assistant_msg);
         }
         let chosen_msg = selected_msg.ok_or_else(|| Error::Invalid("la risposta selezionata non è disponibile".into()))?;
-        self.0.store.append_messages(session_id, std::slice::from_ref(&chosen_msg))?;
-        self.0.store.update_compare_group_status(group_id, "selected", Some(candidate_id), None, Some(&now))?;
-        session.updated_at = now;
-        session.last_status = Some("succeeded".into());
-        self.0.store.upsert_session(&session)?;
-
-        let updated_msgs = self.0.store.messages_with_seq(session_id, 0)?;
-        let updated_anchor = Self::resolve_turn_anchor(&updated_msgs, &anchor_msg.id)?;
-        let versions = self.build_turn_versions(session_id, &updated_msgs, updated_anchor)?;
+        let anchor_msg = self.0.store.resolve_compare(&CompareResolution {
+            session_id,
+            group_id,
+            anchor_message_id: &group.anchor_message_id,
+            status: "selected",
+            selected_candidate_id: Some(candidate_id),
+            merged_message_id: None,
+            archived: &archived,
+            reply: &chosen_msg,
+            resolved_at: &now,
+        })?;
+        // The turn just written is the whole live tail: nothing to read again that could have changed meanwhile.
+        let versions = self.build_turn_versions(session_id, &[(0, anchor_msg), (1, chosen_msg.clone())], 0)?;
         let updated_group = self.0.store.compare_group(session_id, group_id)?;
         Ok(CompareResolveResponse { group: updated_group, message: chosen_msg, versions })
     }
@@ -562,22 +627,24 @@ impl Engine {
     /// session's active profile, promotes it into linear history, and archives all sibling replies
     /// into inspectable `turn_versions`.
     pub async fn merge_compare_responses(&self, session_id: &str, group_id: &str) -> Result<CompareResolveResponse> {
-        let mut session = self.session(session_id)?;
+        let session = self.session(session_id)?;
         let group = self.0.store.compare_group(session_id, group_id)?;
         if group.status == "selected" || group.status == "merged" {
             return Err(Error::Conflict("questo confronto è già stato risolto".into()));
         }
         self.cancel_active_compare(group_id).await;
+        let _reservation = self.reserve_compare_resolution(session_id, group_id).await?;
         let group = self.0.store.compare_group(session_id, group_id)?;
+        if group.status == "selected" || group.status == "merged" {
+            return Err(Error::Conflict("questo confronto è già stato risolto".into()));
+        }
         let completed: Vec<&CompareCandidate> =
             group.candidates.iter().filter(|c| c.status == "succeeded" && !c.content.trim().is_empty()).collect();
         if completed.len() < MIN_COMPARE_PROFILES {
             return Err(Error::Invalid("servono almeno due risposte completate per unirle".into()));
         }
 
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
-        let anchor_idx = Self::resolve_turn_anchor(&msgs, &group.anchor_message_id)?;
-        let anchor_msg = msgs[anchor_idx].1.clone();
+        let anchor_msg = self.unanswered_compare_anchor(session_id, &group.anchor_message_id)?;
 
         let (mut agent, _) = self.session_agent(&session.agent_id)?;
         let active_profile_id = self.session_profile(session_id).unwrap_or_else(|| agent.inference_profile.clone());
@@ -632,6 +699,7 @@ impl Engine {
         }
 
         let now = now_rfc3339();
+        let mut archived = Vec::with_capacity(completed.len() + 1);
         for cand in &completed {
             let sibling_msg = ChatMessage {
                 id: new_id("msg"),
@@ -646,7 +714,7 @@ impl Engine {
                 error_params: None,
                 created_at: cand.finished_at.clone().unwrap_or_else(|| now.clone()),
             };
-            self.0.store.save_turn_version(session_id, &anchor_msg.id, &[anchor_msg.clone(), sibling_msg])?;
+            archived.push(sibling_msg);
         }
         let merged_msg = ChatMessage {
             id: new_id("msg"),
@@ -661,16 +729,20 @@ impl Engine {
             error_params: None,
             created_at: now.clone(),
         };
-        self.0.store.save_turn_version(session_id, &anchor_msg.id, &[anchor_msg.clone(), merged_msg.clone()])?;
-        self.0.store.append_messages(session_id, std::slice::from_ref(&merged_msg))?;
-        self.0.store.update_compare_group_status(group_id, "merged", None, Some(&merged_msg.id), Some(&now))?;
-        session.updated_at = now;
-        session.last_status = Some("succeeded".into());
-        self.0.store.upsert_session(&session)?;
-
-        let updated_msgs = self.0.store.messages_with_seq(session_id, 0)?;
-        let updated_anchor = Self::resolve_turn_anchor(&updated_msgs, &anchor_msg.id)?;
-        let versions = self.build_turn_versions(session_id, &updated_msgs, updated_anchor)?;
+        archived.push(merged_msg.clone());
+        // The model took its time: the chat may have been split or deleted, which this checks while writing.
+        let anchor_msg = self.0.store.resolve_compare(&CompareResolution {
+            session_id,
+            group_id,
+            anchor_message_id: &group.anchor_message_id,
+            status: "merged",
+            selected_candidate_id: None,
+            merged_message_id: Some(&merged_msg.id),
+            archived: &archived,
+            reply: &merged_msg,
+            resolved_at: &now,
+        })?;
+        let versions = self.build_turn_versions(session_id, &[(0, anchor_msg), (1, merged_msg.clone())], 0)?;
         let updated_group = self.0.store.compare_group(session_id, group_id)?;
         Ok(CompareResolveResponse { group: updated_group, message: merged_msg, versions })
     }
@@ -679,7 +751,7 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::EngineOptions;
+    use crate::{EngineOptions, SavingGuard};
     use aiw_core::api::InferenceProfile;
     use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream, ScriptedBackend, TokenUsage};
     use async_trait::async_trait;
@@ -858,5 +930,523 @@ mod tests {
         assert_eq!(res.message.content, "Sintesi combinata A + B");
         assert_eq!(res.versions.total, 3, "2 sibling replies + 1 merged reply in turn_versions");
         assert_eq!(res.versions.active_index, 3);
+    }
+
+    /// Answers every request and counts the merge ones, so a refused merge can prove no model was asked.
+    /// `on_merge` runs once while the merge model "answers": what a user can do to the chat in the meantime.
+    #[derive(Default)]
+    struct RecordingBackend {
+        merge_calls: AtomicUsize,
+        on_merge: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    }
+
+    impl RecordingBackend {
+        fn during_merge(&self, action: impl FnOnce() + Send + 'static) {
+            *self.on_merge.lock().unwrap() = Some(Box::new(action));
+        }
+    }
+
+    #[async_trait]
+    impl ChatBackend for RecordingBackend {
+        async fn chat(&self, req: ChatRequest, _cancel: CancellationToken) -> Result<DeltaStream> {
+            if serde_json::to_string(&req.messages).unwrap_or_default().contains("Synthesize a single") {
+                self.merge_calls.fetch_add(1, Ordering::SeqCst);
+                let action = self.on_merge.lock().unwrap().take();
+                if let Some(action) = action {
+                    action();
+                }
+            }
+            let items = vec![Ok(ChatDelta::Text("Risposta di prova".into())), Ok(ChatDelta::Done { finish_reason: Some("stop".into()) })];
+            Ok(Box::pin(futures::stream::iter(items)))
+        }
+
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["model-a".into(), "model-b".into()])
+        }
+    }
+
+    /// A session with a finished, still unresolved comparison between two profiles.
+    async fn unresolved_compare(e: &Engine) -> (Arc<RecordingBackend>, String, CompareGroup) {
+        let backend = Arc::new(RecordingBackend::default());
+        e.register_native_runtime("llama-embedded", backend.clone());
+        e.register_native_runtime("ollama", backend.clone());
+        save_profile(e, "prof_a", "Modello A", "llama-embedded", "model-a");
+        save_profile(e, "prof_b", "Modello B", "ollama", "model-b");
+        let s = e.create_session("operator", Some("Compare ordering".into())).unwrap();
+        e.set_session_profile(&s.id, Some("prof_a")).unwrap();
+        let group = e
+            .start_compare(&s.id, "Prima domanda".into(), vec!["prof_a".into(), "prof_b".into()], None, None, vec![], None, vec![])
+            .await
+            .unwrap();
+        let group = wait_compare_done(e, &s.id, &group.id).await;
+        (backend, s.id, group)
+    }
+
+    async fn wait_run_done(e: &Engine, sid: &str) {
+        for _ in 0..200 {
+            if e.active_run(sid).is_none() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        panic!("run of session {sid} did not finish in time");
+    }
+
+    fn history(e: &Engine, sid: &str) -> Vec<(String, String)> {
+        e.messages(sid).unwrap().into_iter().map(|m| (m.role, m.content)).collect()
+    }
+
+    /// Both ways of resolving `group` must be refused without writing or asking anything.
+    async fn assert_resolution_refused(e: &Engine, backend: &RecordingBackend, sid: &str, group: &CompareGroup) {
+        let before = history(e, sid);
+        let versions = e.0.store.session_turn_version_anchors(sid).unwrap();
+
+        let selected = e.select_compare_candidate(sid, &group.id, &group.candidates[0].id).await;
+        assert!(matches!(selected, Err(Error::Conflict(_))), "select must be refused, got {selected:?}; history: {:?}", history(e, sid));
+        let merged = e.merge_compare_responses(sid, &group.id).await;
+        assert!(matches!(merged, Err(Error::Conflict(_))), "merge must be refused, got {merged:?}; history: {:?}", history(e, sid));
+
+        assert_eq!(history(e, sid), before);
+        assert_eq!(e.0.store.session_turn_version_anchors(sid).unwrap(), versions);
+        assert_eq!(e.0.store.compare_group(sid, &group.id).unwrap().status, group.status);
+        assert_eq!(backend.merge_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn select_is_refused_after_a_later_turn() {
+        let (e, _dir) = test_engine().await;
+        let (_backend, sid, group) = unresolved_compare(&e).await;
+        e.start_run(&sid, "Seconda domanda".into()).await.unwrap();
+        wait_run_done(&e, &sid).await;
+        let before = history(&e, &sid);
+
+        let selected = e.select_compare_candidate(&sid, &group.id, &group.candidates[0].id).await;
+        assert!(matches!(selected, Err(Error::Conflict(_))), "got {selected:?}; history: {:?}", history(&e, &sid));
+        assert_eq!(history(&e, &sid), before);
+    }
+
+    #[tokio::test]
+    async fn merge_is_refused_after_a_later_turn() {
+        let (e, _dir) = test_engine().await;
+        let (backend, sid, group) = unresolved_compare(&e).await;
+        e.start_run(&sid, "Seconda domanda".into()).await.unwrap();
+        wait_run_done(&e, &sid).await;
+        let before = history(&e, &sid);
+
+        let merged = e.merge_compare_responses(&sid, &group.id).await;
+        assert!(matches!(merged, Err(Error::Conflict(_))), "got {merged:?}; history: {:?}", history(&e, &sid));
+        assert_eq!(history(&e, &sid), before);
+        assert_eq!(backend.merge_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// A retry of the compare turn answers it without adding a later user message.
+    #[tokio::test]
+    async fn resolution_is_refused_once_the_compare_turn_has_an_answer() {
+        let (e, _dir) = test_engine().await;
+        let (backend, sid, group) = unresolved_compare(&e).await;
+        e.retry_run(&sid, None, None).await.unwrap();
+        wait_run_done(&e, &sid).await;
+        assert_eq!(history(&e, &sid).len(), 2, "one user message and the retried answer");
+
+        assert_resolution_refused(&e, &backend, &sid, &group).await;
+    }
+
+    /// While a retry is in flight the history still ends at the compare turn.
+    #[tokio::test]
+    async fn resolution_is_refused_while_a_run_is_active() {
+        let (e, _dir) = test_engine().await;
+        let (backend, sid, group) = unresolved_compare(&e).await;
+        e.insert_test_active_run(&sid);
+
+        assert_resolution_refused(&e, &backend, &sid, &group).await;
+    }
+
+    async fn start_two_way_compare(e: &Engine, sid: &str) -> Result<CompareGroup> {
+        e.start_compare(sid, "Domanda".into(), vec!["prof_a".into(), "prof_b".into()], None, None, vec![], None, vec![]).await
+    }
+
+    fn register_two_profiles(e: &Engine) -> String {
+        let backend = Arc::new(RecordingBackend::default());
+        e.register_native_runtime("llama-embedded", backend.clone());
+        e.register_native_runtime("ollama", backend);
+        save_profile(e, "prof_a", "Modello A", "llama-embedded", "model-a");
+        save_profile(e, "prof_b", "Modello B", "ollama", "model-b");
+        e.create_session("operator", Some("Compare start".into())).unwrap().id
+    }
+
+    #[tokio::test]
+    async fn failed_start_leaves_the_session_usable() {
+        let (e, _dir) = test_engine().await;
+        let sid = register_two_profiles(&e);
+        let db = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
+        db.execute_batch("CREATE TRIGGER fail_start BEFORE INSERT ON compare_groups BEGIN SELECT RAISE(ABORT, 'errore di prova'); END;")
+            .unwrap();
+
+        let failed = start_two_way_compare(&e, &sid).await;
+        assert!(failed.is_err(), "the injected failure must surface: {failed:?}");
+        assert_eq!(e.active_compare_for_session(&sid), None, "a failed start must not stay registered");
+        assert_eq!(e.active_run(&sid), None);
+        assert_ne!(e.session(&sid).unwrap().last_status.as_deref(), Some("running"));
+
+        db.execute_batch("DROP TRIGGER fail_start;").unwrap();
+        let group = start_two_way_compare(&e, &sid).await.expect("the session accepts a new compare");
+        wait_compare_done(&e, &sid, &group.id).await;
+    }
+
+    /// A single blocking thread kept busy holds the start at its attachment write, after registration.
+    #[test]
+    fn cancelled_start_leaves_the_session_usable() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
+        runtime.block_on(async {
+            let (e, _dir) = test_engine().await;
+            let sid = register_two_profiles(&e);
+            let attachment =
+                aiw_core::api::AttachmentUpload { name: "nota.txt".into(), mime: "text/plain".into(), data: "cHJvdmE=".into() };
+
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || held.recv());
+            {
+                let start = std::pin::pin!(e.start_compare(
+                    &sid,
+                    "Domanda".into(),
+                    vec!["prof_a".into(), "prof_b".into()],
+                    None,
+                    None,
+                    vec![attachment],
+                    None,
+                    vec![],
+                ));
+                assert!(futures::poll!(start).is_pending(), "the start must still be in progress");
+                assert!(e.active_compare_for_session(&sid).is_some(), "cancellation must hit a registered compare");
+            } // the start future is dropped here, as when the client goes away
+            drop(release);
+            let _ = blocker.await;
+
+            assert_eq!(e.active_compare_for_session(&sid), None, "a cancelled start must not stay registered");
+            assert_eq!(e.active_run(&sid), None);
+            assert!(e.messages(&sid).unwrap().is_empty());
+            let group = start_two_way_compare(&e, &sid).await.expect("the session accepts a new compare");
+            wait_compare_done(&e, &sid, &group.id).await;
+        });
+    }
+
+    /// Renames, pins, archives and labels a chat, as a user can do while a compare is working on it.
+    fn change_chat(e: &Engine, sid: &str) {
+        e.0.store.rename_session(sid, "Titolo scelto a mano").unwrap();
+        e.0.store.set_session_pinned(sid, Some("2026-01-02T03:04:05Z")).unwrap();
+        e.0.store.set_session_archived(sid, Some("2026-01-03T03:04:05Z")).unwrap();
+        e.0.store.set_session_topic(sid, Some("argomento scelto")).unwrap();
+    }
+
+    fn assert_chat_changes_kept(e: &Engine, sid: &str) {
+        let s = e.0.store.session(sid).unwrap();
+        assert_eq!(
+            (s.title.as_str(), s.pinned_at.as_deref(), s.archived_at.as_deref(), s.topic.as_deref()),
+            ("Titolo scelto a mano", Some("2026-01-02T03:04:05Z"), Some("2026-01-03T03:04:05Z"), Some("argomento scelto")),
+        );
+    }
+
+    /// Every row a comparison can touch, to prove that a refused resolution wrote nothing.
+    fn chat_rows(e: &Engine) -> Vec<String> {
+        let db = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
+        let mut out = Vec::new();
+        for table in ["sessions", "messages", "turn_versions", "compare_groups", "compare_candidates"] {
+            let mut st = db.prepare(&format!("SELECT * FROM {table} ORDER BY rowid")).unwrap();
+            let columns = st.column_count();
+            let mut rows = st.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let values: Vec<rusqlite::types::Value> = (0..columns).map(|i| row.get(i).unwrap()).collect();
+                out.push(format!("{table}: {values:?}"));
+            }
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn merge_keeps_chat_changes_made_while_the_model_answers() {
+        let (e, _dir) = test_engine().await;
+        let (backend, sid, group) = unresolved_compare(&e).await;
+        let (engine, chat) = (e.clone(), sid.clone());
+        backend.during_merge(move || change_chat(&engine, &chat));
+
+        e.merge_compare_responses(&sid, &group.id).await.unwrap();
+
+        assert_chat_changes_kept(&e, &sid);
+        assert_eq!(e.session(&sid).unwrap().last_status.as_deref(), Some("succeeded"));
+    }
+
+    /// The single blocking thread is kept busy, so the start waits at its attachment write while the chat changes.
+    #[test]
+    fn start_keeps_chat_changes_made_while_it_prepares() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
+        runtime.block_on(async {
+            let (e, _dir) = test_engine().await;
+            register_two_profiles(&e);
+            let sid = e.create_session("operator", None).unwrap().id;
+            let attachment =
+                aiw_core::api::AttachmentUpload { name: "nota.txt".into(), mime: "text/plain".into(), data: "cHJvdmE=".into() };
+
+            let (release, held) = std::sync::mpsc::channel::<()>();
+            let blocker = tokio::task::spawn_blocking(move || held.recv());
+            let mut start = std::pin::pin!(e.start_compare(
+                &sid,
+                "Domanda".into(),
+                vec!["prof_a".into(), "prof_b".into()],
+                None,
+                None,
+                vec![attachment],
+                None,
+                vec![],
+            ));
+            assert!(futures::poll!(start.as_mut()).is_pending(), "the start must still be in progress");
+            change_chat(&e, &sid);
+            release.send(()).unwrap();
+            blocker.await.unwrap().unwrap();
+            let group = start.await.unwrap();
+
+            assert_chat_changes_kept(&e, &sid);
+            wait_compare_done(&e, &sid, &group.id).await;
+        });
+    }
+
+    async fn wait_status_settled(e: &Engine, sid: &str) {
+        for _ in 0..400 {
+            if e.session(sid).unwrap().last_status.as_deref() != Some("running") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        panic!("session {sid} is still marked as running");
+    }
+
+    /// An insert-or-update of the chat row would bring back a chat deleted meanwhile and undo renames: no step
+    /// of a comparison may write it. The trigger records every such attempt, even the ones that end as updates.
+    #[tokio::test]
+    async fn no_step_of_a_compare_inserts_the_chat_row_again() {
+        let (e, _dir) = test_engine().await;
+        let selected_chat = register_two_profiles(&e);
+        let merged_chat = e.create_session("operator", None).unwrap().id;
+        e.set_session_profile(&merged_chat, Some("prof_a")).unwrap();
+        let failing_chat = e.create_session("operator", None).unwrap().id;
+        let db = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
+        db.execute_batch(
+            "CREATE TABLE chat_writes (step TEXT);
+             CREATE TABLE step (name TEXT);
+             INSERT INTO step VALUES ('avvio e chiusura');
+             CREATE TRIGGER chat_insert BEFORE INSERT ON sessions BEGIN INSERT INTO chat_writes SELECT name FROM step; END;",
+        )
+        .unwrap();
+        let step = |name: &str| db.execute("UPDATE step SET name = ?1", [name]).unwrap();
+
+        let group = start_two_way_compare(&e, &selected_chat).await.unwrap();
+        let group = wait_compare_done(&e, &selected_chat, &group.id).await;
+        wait_status_settled(&e, &selected_chat).await;
+        step("scelta");
+        e.select_compare_candidate(&selected_chat, &group.id, &group.candidates[0].id).await.unwrap();
+
+        step("avvio e chiusura");
+        let group = start_two_way_compare(&e, &merged_chat).await.unwrap();
+        wait_compare_done(&e, &merged_chat, &group.id).await;
+        wait_status_settled(&e, &merged_chat).await;
+        assert_eq!(e.session(&merged_chat).unwrap().title, "Domanda", "the automatic title is still set");
+        step("fusione");
+        e.merge_compare_responses(&merged_chat, &group.id).await.unwrap();
+
+        step("errore di avvio");
+        db.execute_batch("CREATE TRIGGER fail_start BEFORE INSERT ON compare_groups BEGIN SELECT RAISE(ABORT, 'errore di prova'); END;")
+            .unwrap();
+        start_two_way_compare(&e, &failing_chat).await.unwrap_err();
+        assert_eq!(e.session(&failing_chat).unwrap().last_status.as_deref(), Some("failed"));
+
+        let mut st = db.prepare("SELECT step FROM chat_writes").unwrap();
+        let writes: Vec<String> = st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(writes, Vec::<String>::new());
+    }
+
+    /// "Dividi chat" moves the compare message away while the merge model is still answering.
+    #[tokio::test]
+    async fn merge_writes_nothing_once_the_compare_message_left_the_chat() {
+        let (e, _dir) = test_engine().await;
+        let (backend, sid, group) = unresolved_compare(&e).await;
+        let after_split = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (engine, chat, anchor, rows) = (e.clone(), sid.clone(), group.anchor_message_id.clone(), after_split.clone());
+        backend.during_merge(move || {
+            engine.0.store.remove_messages_from(&chat, &anchor).unwrap();
+            *rows.lock().unwrap() = chat_rows(&engine);
+        });
+
+        let merged = e.merge_compare_responses(&sid, &group.id).await;
+
+        assert!(
+            matches!(&merged, Err(Error::Conflict(m)) if m.contains("non è più in questa chat")),
+            "a clear refusal is expected, got {merged:?}"
+        );
+        assert_eq!(chat_rows(&e), *after_split.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_resolution_that_cannot_be_saved_whole_leaves_no_trace() {
+        let (e, _dir) = test_engine().await;
+        let (_backend, sid, group) = unresolved_compare(&e).await;
+        let db = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER fail_resolution BEFORE UPDATE ON compare_groups WHEN NEW.status IN ('selected', 'merged')
+             BEGIN SELECT RAISE(ABORT, 'errore di prova'); END;",
+        )
+        .unwrap();
+        let before = chat_rows(&e);
+
+        e.select_compare_candidate(&sid, &group.id, &group.candidates[0].id).await.unwrap_err();
+        assert_eq!(chat_rows(&e), before, "after a failed choice");
+        e.merge_compare_responses(&sid, &group.id).await.unwrap_err();
+        assert_eq!(chat_rows(&e), before, "after a failed merge");
+
+        db.execute_batch("DROP TRIGGER fail_resolution;").unwrap();
+        e.merge_compare_responses(&sid, &group.id).await.expect("the comparison can still be resolved");
+    }
+
+    /// The end of a comparison is written after its models stop, possibly once the user has already chosen:
+    /// it must not then put its own outcome over the chat's.
+    #[tokio::test]
+    async fn the_late_end_of_a_compare_leaves_a_resolved_chat_alone() {
+        let (e, _dir) = test_engine().await;
+        let (_backend, sid, group) = unresolved_compare(&e).await;
+        e.select_compare_candidate(&sid, &group.id, &group.candidates[0].id).await.unwrap();
+        // The chat has moved on since, with a new run.
+        e.0.store.set_session_status(&sid, "running", &now_rfc3339()).unwrap();
+
+        e.0.store.finish_compare_group(&sid, &group.id, "cancelled", "cancelled", &now_rfc3339()).unwrap();
+
+        assert_eq!(e.session(&sid).unwrap().last_status.as_deref(), Some("running"));
+        assert_eq!(e.0.store.compare_group(&sid, &group.id).unwrap().status, "selected");
+    }
+
+    /// The end event of a run reaches the client before its answer is in the history. A long reply makes
+    /// the save slow enough to be caught by a choice or a merge sent right on that event.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn resolving_right_on_the_end_of_a_run_waits_for_its_answer() {
+        for merge in [false, true] {
+            let (e, _dir) = test_engine().await;
+            let (_backend, sid, group) = unresolved_compare(&e).await;
+            let mut reply = vec![ChatDelta::Text("parola ".into()); 4000];
+            reply.push(ChatDelta::Done { finish_reason: Some("stop".into()) });
+            e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![reply])));
+
+            let mut events = e.subscribe();
+            let run = e.retry_run(&sid, None, None).await.unwrap();
+            loop {
+                match events.recv().await {
+                    Ok(msg) if msg.run_id == run && msg.event.event.is_terminal() => break,
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(other) => panic!("event stream closed: {other}"),
+                }
+            }
+            let resolved = if merge {
+                e.merge_compare_responses(&sid, &group.id).await.map(|_| ())
+            } else {
+                e.select_compare_candidate(&sid, &group.id, &group.candidates[0].id).await.map(|_| ())
+            };
+
+            assert!(matches!(resolved, Err(Error::Conflict(_))), "merge={merge}: got {resolved:?}");
+            let roles: Vec<String> = history(&e, &sid).into_iter().map(|(role, _)| role).collect();
+            assert_eq!(roles, ["user", "assistant"], "merge={merge}: one answer only");
+        }
+    }
+
+    /// Never answers: records that it was asked and that its cancellation arrived.
+    #[derive(Default)]
+    struct WaitsForCancel {
+        asked: AtomicUsize,
+        cancelled: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for WaitsForCancel {
+        async fn chat(&self, _req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
+            // A task of its own: the runner may drop this call as soon as it sees the cancellation.
+            let (watched, cancelled) = (cancel.clone(), self.cancelled.clone());
+            tokio::spawn(async move {
+                watched.cancelled().await;
+                cancelled.fetch_add(1, Ordering::SeqCst);
+            });
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            cancel.cancelled().await;
+            Err(Error::Cancelled)
+        }
+
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["model-a".into(), "model-b".into()])
+        }
+    }
+
+    /// Generous: only there so that a broken implementation fails instead of hanging.
+    async fn wait_count(counter: &AtomicUsize, expected: usize, what: &str) {
+        for _ in 0..1000 {
+            if counter.load(Ordering::SeqCst) >= expected {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what}: {} of {expected}", counter.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_resolution_waits_for_a_run_that_is_saving_and_no_longer() {
+        let (e, _dir) = test_engine().await;
+        let (_backend, sid, group) = unresolved_compare(&e).await;
+
+        let saving = SavingGuard::new(e.clone(), "run_in_salvataggio".into(), &sid);
+        let (engine, chat, gid, candidate) = (e.clone(), sid.clone(), group.id.clone(), group.candidates[0].id.clone());
+        let choice = tokio::spawn(async move { engine.select_compare_candidate(&chat, &gid, &candidate).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!choice.is_finished(), "the choice waits for the answer being saved");
+        assert_eq!(e.active_compare_for_session(&sid), None, "nothing is reserved while waiting");
+
+        // A save that never ends is given up on, without touching the chat.
+        let before = chat_rows(&e);
+        let refused = choice.await.unwrap();
+        assert!(matches!(&refused, Err(Error::Conflict(m)) if m.contains("si sta ancora salvando")), "got {refused:?}");
+        assert_eq!(chat_rows(&e), before);
+
+        drop(saving);
+        e.select_compare_candidate(&sid, &group.id, &group.candidates[0].id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_saving_mark_is_released_by_a_panic_and_by_an_aborted_task() {
+        let (e, _dir) = test_engine().await;
+        let engine = e.clone();
+        let panicked = tokio::spawn(async move {
+            let _saving = SavingGuard::new(engine, "run_a".into(), "ses_a");
+            panic!("errore di prova");
+        });
+        assert!(panicked.await.unwrap_err().is_panic());
+        assert!(!e.is_saving_a_run("ses_a"));
+
+        let saving = SavingGuard::new(e.clone(), "run_b".into(), "ses_b");
+        let aborted = tokio::spawn(async move {
+            let _saving = saving;
+            std::future::pending::<()>().await;
+        });
+        tokio::task::yield_now().await;
+        assert!(e.is_saving_a_run("ses_b"));
+        aborted.abort();
+        assert!(aborted.await.unwrap_err().is_cancelled());
+        assert!(!e.is_saving_a_run("ses_b"));
+    }
+
+    #[tokio::test]
+    async fn deleting_the_chat_stops_every_model_of_a_running_compare() {
+        let (e, _dir) = test_engine().await;
+        let sid = register_two_profiles(&e);
+        let backend = Arc::new(WaitsForCancel::default());
+        e.register_native_runtime("llama-embedded", backend.clone());
+        e.register_native_runtime("ollama", backend.clone());
+        start_two_way_compare(&e, &sid).await.unwrap();
+        wait_count(&backend.asked, 2, "models asked").await;
+
+        e.delete_session(&sid).unwrap();
+
+        wait_count(&backend.cancelled, 2, "model calls stopped").await;
     }
 }
