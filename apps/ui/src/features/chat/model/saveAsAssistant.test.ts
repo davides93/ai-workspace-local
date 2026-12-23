@@ -35,7 +35,8 @@ describe("buildAssistantFromSession", () => {
     expect(built.id).toBe("code-reviewer-2");
     expect(built.name).toBe("Code Reviewer");
     expect(built.inference_profile).toBe("fast");
-    expect(built.mode).toBe("auto-edit");
+    // The chat mode is more permissive than the agent's: it does not become the default.
+    expect(built.mode).toBe("ask");
     expect(built.system_prompt).toBe("Be concise and review Rust code.");
     expect(built.inference_overrides).toEqual({
       temperature: 0.2,
@@ -63,6 +64,38 @@ describe("buildAssistantFromSession", () => {
     expect(built.mode).toBe("ask");
     expect(built.system_prompt).toBe("Base prompt");
     expect(built.inference_overrides).toEqual({ temperature: 0.4, top_p: 0.9 });
+  });
+});
+
+describe("buildAssistantFromSession: approval mode and harness", () => {
+  const build = (base: Partial<AgentProfile>, session: Partial<Session>, harnessPrompt?: string) =>
+    buildAssistantFromSession(
+      { ...BASE_AGENT, ...base },
+      { ...BASE_SESSION, system_prompt: undefined, ...session },
+      "Copy",
+      [BASE_AGENT],
+      harnessPrompt,
+    );
+
+  it("keeps the more restrictive of the chat mode and the agent mode", () => {
+    expect(build({ mode: "ask" }, { mode: "yolo" }).mode).toBe("ask");
+    expect(build({ mode: "auto" }, { mode: "plan" }).mode).toBe("plan");
+    expect(build({ mode: "yolo" }, { mode: "auto-edit" }).mode).toBe("auto-edit");
+    expect(build({ mode: "auto" }, { mode: undefined }).mode).toBe("auto");
+  });
+
+  it("drops an own harness, which the new id cannot use, and keeps the effective prompt", () => {
+    const own = { harness: { mode: "own", harness_id: "hrn_demo" } } as const;
+    const built = build(own, {}, "Harness prompt.");
+    expect(built).not.toHaveProperty("harness");
+    expect(built.system_prompt).toBe("Harness prompt.");
+    expect(build(own, { system_prompt: "Chat prompt." }, "Harness prompt.").system_prompt).toBe("Chat prompt.");
+    expect(build(own, {}, "  ").system_prompt).toBe("Base prompt");
+  });
+
+  it("keeps an inherited harness, which any agent can use", () => {
+    const harness = { mode: "inherit", harness_id: "hrn_domain" } as const;
+    expect(build({ harness }, {}).harness).toEqual(harness);
   });
 });
 

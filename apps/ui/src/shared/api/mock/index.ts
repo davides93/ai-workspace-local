@@ -58,6 +58,7 @@ import type {
   FoldersAdded,
   FoldersInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -893,6 +894,13 @@ export class MockTransport implements Transport {
     if (!["read-only", "workspace-write", "off"].includes(a.sandbox))
       throw new ApiError(400, `sandbox non valida: ${a.sandbox}`);
     if (a.max_turns < 1) throw new ApiError(400, "max_turns deve essere almeno 1");
+    if (a.harness && a.harness.mode !== "none") {
+      const h = this.savedHarnesses.find((item) => item.id === a.harness?.harness_id);
+      if (!h) throw new ApiError(404, `harness ${a.harness.harness_id} non trovato`);
+      const fits = a.harness.mode === "own" ? h.scope === "agent" && h.agent_id === a.id : h.scope === "domain";
+      if (!fits) throw new ApiError(422, `l'harness ${h.id} non è adatto alla modalità scelta per l'agente ${a.id}`);
+      if (h.active === null) throw new ApiError(422, `l'harness ${h.id} non ha una versione attiva`);
+    }
     if (a.inference_overrides) {
       const ov = a.inference_overrides;
       if (
@@ -3807,6 +3815,12 @@ export class MockTransport implements Transport {
     };
     this.savedHarnesses.push(harness);
     return structuredClone(harness);
+  }
+
+  async harnessVersion(id: string, version: number): Promise<HarnessVersionFiles> {
+    const harness = this.savedHarnesses.find((item) => item.id === id);
+    if (!harness?.versions.includes(version)) throw new ApiError(404, "Version not found");
+    return { n: version, files: { "prompt.md": `# Demo harness (v${version})\nWork within the local workspace.` } };
   }
 
   async activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary> {

@@ -1,11 +1,13 @@
 import { type FormEvent, useId, useState } from "react";
+import { useApi } from "../../../shared/api/context";
 import type { AgentProfile, Session } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { setSelectedAgent } from "../../../shared/lib/selectedAgent";
 import { Button, Dialog, Input } from "../../../shared/ui";
 import { useAgents, useSaveAgent } from "../../agents/api";
-import { buildAssistantFromSession } from "../model/saveAsAssistant";
+import { modeInfo } from "../model/labels";
+import { assistantMode, buildAssistantFromSession } from "../model/saveAsAssistant";
 
 /**
  * Modal dialog to save the current conversation's model, system prompt, and sampling overrides
@@ -28,16 +30,39 @@ export function SaveAsAssistantDialog({
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
   const errorId = useId();
+  const api = useApi();
+  const [reading, setReading] = useState(false);
+  const busy = reading || save.isPending;
+  const mode = assistantMode(agent, session);
 
-  const submit = (e: FormEvent) => {
+  // The prompt an `own` harness gives the agent; same conditions as `effective_prompt` in the engine.
+  const ownHarnessPrompt = async (): Promise<string | undefined> => {
+    if (agent.harness?.mode !== "own" || session.system_prompt?.trim()) return undefined;
+    const harness = (await api.harnesses()).find((h) => h.id === agent.harness?.harness_id);
+    if (harness?.scope !== "agent" || harness.agent_id !== agent.id || harness.active === null) return undefined;
+    return (await api.harnessVersion(harness.id, harness.active)).files["prompt.md"];
+  };
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     const trimmed = name.trim();
     if (!trimmed) {
       setError(t("chat.salva_come_assistente_nome_obbligatorio"));
       return;
     }
     setError(null);
-    const nextAgent = buildAssistantFromSession(agent, session, trimmed, existingAgents);
+    setReading(true);
+    let harnessPrompt: string | undefined;
+    try {
+      harnessPrompt = await ownHarnessPrompt();
+    } catch (err) {
+      setError(errorMessage(err));
+      return;
+    } finally {
+      setReading(false);
+    }
+    const nextAgent = buildAssistantFromSession(agent, session, trimmed, existingAgents, harnessPrompt);
     save.mutate(nextAgent, {
       onSuccess: (saved) => {
         setSelectedAgent(saved.id);
@@ -57,10 +82,10 @@ export function SaveAsAssistantDialog({
       size="sm"
       footer={
         <>
-          <Button onClick={onClose} disabled={save.isPending}>
+          <Button onClick={onClose} disabled={busy}>
             {t("ui.annulla")}
           </Button>
-          <Button variant="primary" icon="bookmarkPlus" type="submit" form={inputId} disabled={save.isPending}>
+          <Button variant="primary" icon="bookmarkPlus" type="submit" form={inputId} disabled={busy}>
             {t("chat.salva_come_assistente_conferma")}
           </Button>
         </>
@@ -76,7 +101,7 @@ export function SaveAsAssistantDialog({
           placeholder={t("chat.salva_come_assistente_placeholder")}
           value={name}
           maxLength={80}
-          disabled={save.isPending}
+          disabled={busy}
           autoFocus
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
@@ -90,6 +115,12 @@ export function SaveAsAssistantDialog({
             {error}
           </span>
         )}
+        <p className="muted text-sm" data-testid="save-assistant-mode">
+          {t("chat.salva_come_assistente_modo", { mode: modeInfo(mode).label })}
+          {session.mode && session.mode !== mode && (
+            <> {t("chat.salva_come_assistente_modo_ristretto", { chat: modeInfo(session.mode).label })}</>
+          )}
+        </p>
       </form>
     </Dialog>
   );

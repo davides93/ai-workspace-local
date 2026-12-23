@@ -579,5 +579,8 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.salva_come_assistente_placeholder": "e.g. Code Reviewer",
   "chat.salva_come_assistente_nome_obbligatorio": "Enter a name for the assistant.",
   "chat.salva_come_assistente_conferma": "Save assistant",
+  "chat.salva_come_assistente_modo": "Saved approval mode: {mode}.",
+  "chat.salva_come_assistente_modo_ristretto":
+    "This chat uses {chat}, which is looser: it does not become the default. You can change it later in Agents.",
   "chat.salva_come_assistente_solo_proprietario": "Only the owner of this device can save new assistants.",
 } as const;

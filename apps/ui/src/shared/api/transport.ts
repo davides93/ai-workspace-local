@@ -62,6 +62,7 @@ import type {
   FoldersAdded,
   FoldersInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -596,6 +597,7 @@ export interface Transport {
 
   harnesses(): Promise<HarnessSummary[]>;
   importHarness(agentId: string): Promise<HarnessSummary>;
+  harnessVersion(id: string, version: number): Promise<HarnessVersionFiles>;
   activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary>;
 
   config(): Promise<ConfigView>;

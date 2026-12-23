@@ -60,6 +60,7 @@ import type {
   Feedback,
   FoldersInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -950,6 +951,8 @@ export class HttpTransport implements Transport {
 
   harnesses = () => this.req<HarnessSummary[]>("GET", "/harness");
   importHarness = (agentId: string) => this.req<HarnessSummary>("POST", "/harness/import", { agent_id: agentId });
+  harnessVersion = (id: string, version: number) =>
+    this.req<HarnessVersionFiles>("GET", `/harness/${enc(id)}/versions/${version}`);
   activateHarness = (id: string, version: number, expectedActive: number | null) =>
     this.req<HarnessSummary>("POST", `/harness/${enc(id)}/activate`, { version, expected_active: expectedActive });
 

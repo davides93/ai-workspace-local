@@ -582,6 +582,9 @@ export const chatIt = {
   "chat.salva_come_assistente_placeholder": "es. Revisore di codice",
   "chat.salva_come_assistente_nome_obbligatorio": "Inserisci un nome per l'assistente.",
   "chat.salva_come_assistente_conferma": "Salva assistente",
+  "chat.salva_come_assistente_modo": "Modalità di approvazione salvata: {mode}.",
+  "chat.salva_come_assistente_modo_ristretto":
+    "In questa chat usi {chat}, più permissiva: non diventa la predefinita. Puoi cambiarla dopo, da Agenti.",
   "chat.salva_come_assistente_solo_proprietario":
     "Solo il proprietario di questo dispositivo può salvare nuovi assistenti.",
 } as const;
