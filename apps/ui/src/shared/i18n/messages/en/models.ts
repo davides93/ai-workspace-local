@@ -354,7 +354,7 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
     "Values left blank inherit the global runtime setting. Inference profiles can still override these per task.",
   "models.load_ctx_label": "Context length",
   "models.load_ctx_placeholder": "Runtime default",
-  "models.load_ctx_hint": "Maximum token window allocated when loading this model (512–262,144).",
+  "models.load_ctx_hint": "Maximum token window allocated when loading this model (512–1,048,576).",
   "models.load_ctx_presets": "Context presets",
   "models.load_gpu_label": "GPU offload layers",
   "models.load_gpu_placeholder": "Runtime default",
@@ -377,7 +377,7 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.load_save": "Save defaults",
   "models.load_saving": "Saving…",
   "models.load_resetting": "Resetting…",
-  "models.load_err_ctx": "Context length must be between 512 and 262,144.",
+  "models.load_err_ctx": "Context length must be between 512 and 1,048,576.",
   "models.load_err_gpu": "GPU layers must be between -1 and 999.",
   "models.load_err_threads": "CPU threads must be between 1 and 256.",
 };

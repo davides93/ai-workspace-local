@@ -193,6 +193,21 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ local models
+    /// The context window saved for this model's loads, if any.
+    pub(crate) fn saved_context(&self, model_id: &str) -> Option<u32> {
+        self.model_load_config(model_id).ok().flatten().and_then(|c| c.ctx_size)
+    }
+
+    /// An automatic profile computes its own context: the one saved for the model replaces it.
+    /// A context written in a stored profile is never touched.
+    pub(crate) fn apply_saved_context(&self, profile: &mut InferenceProfile) {
+        if let Some(ctx) = self.saved_context(&profile.model) {
+            profile.params.context = Some(ctx);
+            // The answer must leave room for the conversation in a small window.
+            profile.params.max_tokens = Some(4096.min(ctx / 2));
+        }
+    }
+
     /// Returns the saved per-model hardware load defaults for `model_id`, if any.
     /// Also checks matching `LocalModel.id` when `model_id` is passed as a model display name.
     pub fn model_load_config(&self, model_id: &str) -> Result<Option<ModelLoadConfig>> {
@@ -585,8 +600,23 @@ impl Engine {
         }
         remove_model(&root, &path, &|dir| self.0.downloads.is_busy_in(dir))?;
         self.audit_user("model.delete", &format!("{} ({})", m.name, path.display()));
-        self.rescan_models();
+        let left = self.rescan_models();
+        self.forget_load_config(&m, &left);
         Ok(())
+    }
+
+    /// Drops the load settings saved for a deleted model (by id, or by name), unless another
+    /// installed copy still answers to the same key.
+    fn forget_load_config(&self, deleted: &LocalModel, left: &[LocalModel]) {
+        for key in [&deleted.id, &deleted.name] {
+            if left.iter().any(|m| m.id == *key || m.name == *key) {
+                continue;
+            }
+            // The files are already gone: a failure here must not report the deletion as failed.
+            if let Err(e) = self.0.store.delete_doc("model_load_config", key) {
+                tracing::warn!(model = %key, error = %e, "could not delete the load settings of a deleted model");
+            }
+        }
     }
 }
 
@@ -1340,6 +1370,31 @@ mod tests {
         assert!(e.0.models.read().unwrap().is_empty());
         // Deleting a second time returns NotFound after the post-delete rescan cleared it.
         assert!(matches!(e.delete_model("uncached-q4_k_m"), Err(Error::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn delete_model_forgets_the_load_settings_saved_for_it() {
+        let d = tempfile::tempdir().unwrap();
+        let e = engine_in(d.path()).await;
+        let file = e.0.models_dir.join("gone-Q4_K_M.gguf");
+        let install = || {
+            put(&file, &tiny_gguf());
+            e.rescan_models().into_iter().find(|m| m.id == "gone-q4_k_m").unwrap()
+        };
+        let name = install().name;
+        let config = ModelLoadConfig { ctx_size: Some(16384), ..Default::default() };
+        e.set_model_load_config("gone-q4_k_m", config.clone()).unwrap();
+        e.delete_model("gone-q4_k_m").unwrap();
+        assert_eq!(e.model_load_config("gone-q4_k_m").unwrap(), None);
+        // The same file installed again starts from the runtime defaults.
+        assert_eq!(install().load_config, None);
+
+        // Settings saved under the model's name (accepted by the API) go away too.
+        assert_ne!(name, "gone-q4_k_m");
+        e.set_model_load_config(&name, config).unwrap();
+        e.delete_model("gone-q4_k_m").unwrap();
+        install();
+        assert_eq!(e.model_load_config(&name).unwrap(), None);
     }
 
     fn put_sparse_gguf(p: &Path, size_bytes: u64) {

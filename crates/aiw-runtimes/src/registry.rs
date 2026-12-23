@@ -1029,7 +1029,7 @@ impl RuntimeRegistry {
                     .and_then(|t| m.resolve_threads(t))
                     .or_else(|| m.threads_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_u64())).map(|t| t as u32)),
             };
-            let mut restart = needs_restart(caps, &want_load, &served_load);
+            let mut restart = needs_restart(caps, &want_load, &served_load) || keeps_dropped_override(caps, &want_load, &served_load);
             // A different set of adapters is a different model: restart whatever is in flight.
             let adapters_changed = m.adapters.is_some() && self.supervisor.served_adapters(id).await != adapters;
             restart |= adapters_changed;
@@ -1272,6 +1272,16 @@ pub struct SidecarLoad {
     pub flash_attn: Option<bool>,
     pub cache_type: Option<String>,
     pub threads: Option<u32>,
+}
+
+/// Whether the running process carries a load setting that this request neither asks for nor gets
+/// from the runtime settings (e.g. the CPU threads of an earlier request): a process started now
+/// would not have it. The context window is left out, see [`needs_restart`].
+fn keeps_dropped_override(caps: RestartCaps, want: &SidecarLoad, served: &SidecarLoad) -> bool {
+    (caps.gpu_layers && want.gpu_layers.is_none() && served.gpu_layers.is_some())
+        || (caps.flash_attn && want.flash_attn.is_none() && served.flash_attn.is_some())
+        || (caps.cache_type && want.cache_type.is_none() && served.cache_type.is_some())
+        || (caps.threads && want.threads.is_none() && served.threads.is_some())
 }
 
 /// Whether a sidecar that AIW started earlier must be restarted for a new request:

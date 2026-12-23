@@ -5,6 +5,7 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENTS_TOTAL_BYTES,
 } from "../../lib/attachments";
+import { MAX_MODEL_LOAD_CONTEXT } from "../../lib/modelLimits";
 import { isSecretName } from "../../lib/secrets";
 import { ApiError } from "../http";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
@@ -877,7 +878,7 @@ export class MockTransport implements Transport {
     }
     const clean: ModelLoadConfig = {};
     if (typeof config.ctx_size === "number" && Number.isFinite(config.ctx_size)) {
-      clean.ctx_size = Math.min(262_144, Math.max(512, Math.round(config.ctx_size)));
+      clean.ctx_size = Math.min(MAX_MODEL_LOAD_CONTEXT, Math.max(512, Math.round(config.ctx_size)));
     }
     if (typeof config.gpu_layers === "number" && Number.isFinite(config.gpu_layers)) {
       clean.gpu_layers = Math.min(999, Math.max(-1, Math.round(config.gpu_layers)));

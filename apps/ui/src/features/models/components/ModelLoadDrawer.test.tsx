@@ -51,6 +51,35 @@ describe("Per-model load settings", () => {
     await waitFor(() => expect(within(card).queryByText("Caricamento personalizzato")).toBeNull());
   });
 
+  it("accepts context lengths up to the server's limit of 1,048,576", async () => {
+    const { user } = await renderApp({ route: "/models", mode: "developer" });
+    const card = screen.getByRole("article", { name: "Qwen3.5 35B-A3B Instruct" });
+    const open = async () => {
+      await user.click(within(card).getByRole("button", { name: "Impostazioni di caricamento" }));
+      return screen.findByRole("dialog", { name: "Impostazioni di caricamento" });
+    };
+    const drawer = await open();
+    const ctx = within(drawer).getByLabelText("Lunghezza contesto");
+    const save = within(drawer).getByRole("button", { name: "Salva predefiniti" });
+
+    await user.type(ctx, "1048577");
+    expect(save).toBeDisabled();
+    expect(within(drawer).getByText("La lunghezza del contesto deve essere tra 512 e 1.048.576.")).toBeInTheDocument();
+
+    await user.clear(ctx);
+    await user.type(ctx, "1048576");
+    expect(save).toBeEnabled();
+    await user.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The stored value is the one typed, not a smaller one.
+    await waitFor(() => expect(within(card).getByText("Caricamento personalizzato")).toBeInTheDocument());
+    const reopened = await open();
+    expect(within(reopened).getByLabelText("Lunghezza contesto")).toHaveValue(1048576);
+    await user.click(within(reopened).getByRole("button", { name: "Ripristina predefiniti" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("hides Load settings button and Custom load badge for system models", () => {
     const systemModel: LocalModel = {
       id: "apple-fm",

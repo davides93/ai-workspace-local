@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Impostazioni di caricamento per modello: quattro correzioni.** Il contesto salvato per un modello vale anche con il runtime automatico, con i profili automatici (`auto:<compito>`) e con il profilo di riserva; un contesto scritto nel profilo resta prioritario. Eliminando un modello si eliminano anche le sue impostazioni. Il contesto massimo è 1.048.576 sia nell’interfaccia sia sul server. Un runtime locale già avviato viene riavviato, quando è libero, se conserva un numero di thread (o un altro parametro di caricamento) chiesto da una richiesta precedente. Provato con test automatici; **non con un modello e un motore veri**.
+
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

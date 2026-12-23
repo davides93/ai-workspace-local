@@ -3082,3 +3082,115 @@ async fn hybrid_config_and_vision_support_intersect_model_and_runtime_capabiliti
     let hc_server = e.hybrid_config(&server_profile, policy).expect("hybrid config enabled");
     assert!(hc_server.local_supports_vision, "llama-server + vision GGUF supports vision");
 }
+
+// ------------------------------------------------------------------ context saved per model
+
+/// A runtime that records the context window it is asked to run with.
+#[derive(Default)]
+struct ContextRecorder(Arc<Mutex<Vec<u32>>>);
+
+#[async_trait::async_trait]
+impl aiw_runtimes::ChatBackend for ContextRecorder {
+    async fn list_models(&self) -> Result<Vec<String>> {
+        Ok(vec![])
+    }
+
+    async fn chat(&self, _req: ChatRequest, _cancel: tokio_util::sync::CancellationToken) -> Result<DeltaStream> {
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    fn with_context(&self, ctx: u32) -> Option<Arc<dyn aiw_runtimes::ChatBackend>> {
+        self.0.lock().unwrap().push(ctx);
+        None
+    }
+}
+
+async fn engine_with_saved_contexts(saved: &[(&str, u32)]) -> (Engine, Arc<Mutex<Vec<u32>>>, tempfile::TempDir, tempfile::TempDir) {
+    let (e, data, ws) = engine_on(mac(16)).await;
+    let recorder = ContextRecorder::default();
+    let seen = recorder.0.clone();
+    e.register_native_runtime("llama-embedded", Arc::new(recorder));
+    *e.0.models.write().unwrap() = saved.iter().map(|(id, _)| local(id, 2.5)).collect();
+    for (id, ctx) in saved {
+        let config = aiw_core::api::ModelLoadConfig { ctx_size: Some(*ctx), ..Default::default() };
+        e.set_model_load_config(id, config).unwrap();
+    }
+    (e, seen, data, ws)
+}
+
+#[tokio::test]
+async fn the_auto_runtime_uses_the_context_saved_for_the_model() {
+    let (e, seen, _d, _w) = engine_with_saved_contexts(&[("qwen", 16384)]).await;
+    let mut profile = auto_profile("qwen");
+    profile.params.context = None;
+    e.save_profile(profile).unwrap();
+
+    let (p, plan) = e.profile_routed("auto-test").unwrap();
+    let plan = plan.unwrap();
+    assert_eq!((p.params.context, plan.steps[0].context), (Some(16384), 16384));
+    assert_eq!(e.route("qwen", None, false).wanted_context, 16384);
+    // The runtime is opened with it.
+    let backend = e.routed_backend(&plan, &p.params, "run", None, false, None).await.unwrap();
+    let _ = backend.chat(ChatRequest::default(), Default::default()).await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![16384]);
+
+    // A context written in the profile still wins.
+    e.save_profile(auto_profile("qwen")).unwrap();
+    assert_eq!(e.profile_routed("auto-test").unwrap().0.params.context, Some(8192));
+}
+
+#[tokio::test]
+async fn fallback_profile_steps_use_the_context_saved_for_their_model() {
+    let (e, _seen, _d, _w) = engine_with_saved_contexts(&[("qwen", 16384), ("gemma", 4096)]).await;
+    let profile = |id: &str, model: &str, fallback: Option<&str>| InferenceProfile {
+        id: id.into(),
+        name: id.into(),
+        description: None,
+        runtime_id: "llama-embedded".into(),
+        model: model.into(),
+        params: InferenceParams { fallback_profile_id: fallback.map(String::from), ..Default::default() },
+    };
+    e.save_profile(profile("spare", "gemma", None)).unwrap();
+    e.save_profile(profile("main", "qwen", Some("spare"))).unwrap();
+
+    let (_p, plan) = e.profile_routed("main").unwrap();
+    let plan = plan.unwrap();
+    let steps: Vec<(&str, u32)> = plan.steps.iter().map(|s| (s.model.as_str(), s.context)).collect();
+    assert_eq!(steps, [("qwen", 16384), ("gemma", 4096)]);
+    assert_eq!(plan.decision.wanted_context, 16384);
+}
+
+#[tokio::test]
+async fn automatic_task_profiles_use_the_context_saved_for_the_model() {
+    let (e, _seen, _d, _w) = engine_with_saved_contexts(&[("qwen", 4096)]).await;
+    let (routed, plan) = e.profile_routed("auto:chat").unwrap();
+    assert_eq!((routed.model.as_str(), routed.params.context), ("qwen", Some(4096)));
+    assert_eq!(plan.unwrap().steps[0].context, 4096);
+    let resolved = e.resolve_auto_profile(aiw_core::api::AdviserTask::Chat).unwrap();
+    // The answer still leaves room for the conversation in the saved window.
+    assert_eq!((resolved.params.context, resolved.params.max_tokens), (Some(4096), Some(2048)));
+}
+
+#[tokio::test]
+async fn the_local_fallback_of_a_system_model_uses_its_saved_context() {
+    let (e, _seen, _d, _w) = engine_with_saved_contexts(&[]).await;
+    e.register_native_runtime("apple-fm", Arc::new(ContextRecorder::default()));
+    // The fallback is picked among the models really on disk.
+    std::fs::create_dir_all(&e.0.models_dir).unwrap();
+    std::fs::write(e.0.models_dir.join("qwen.gguf"), b"GGUF").unwrap();
+    let local = e.local_fallback_model().unwrap();
+    let config = aiw_core::api::ModelLoadConfig { ctx_size: Some(16384), ..Default::default() };
+    e.set_model_load_config(&local, config).unwrap();
+
+    let (routed, plan) = e.profile_routed("auto:chat").unwrap();
+    assert_eq!(routed.model, "apple-fm-system");
+    let step = plan.unwrap().steps.into_iter().find(|s| s.model == local).expect("local fallback step");
+    assert_eq!(step.context, 16384);
+
+    // A context written in a stored profile still wins.
+    let mut stored = auto_profile("apple-fm-system");
+    stored.params.context = Some(2048);
+    e.save_profile(stored).unwrap();
+    let plan = e.profile_routed("auto-test").unwrap().1.unwrap();
+    assert_eq!(plan.steps.iter().find(|s| s.model == local).expect("local fallback step").context, 2048);
+}

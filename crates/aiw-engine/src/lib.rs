@@ -1284,7 +1284,8 @@ impl Engine {
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
-        for p in candidates {
+        for mut p in candidates {
+            self.apply_saved_context(&mut p);
             match self.resolve_runtime_with_options(p, mode, want_vision) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
@@ -1413,7 +1414,8 @@ impl Engine {
         use aiw_core::api::AdviserTask;
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
+        if let Some(mut p) = adviser::auto_profile(task, &rec, allow_remote) {
+            self.apply_saved_context(&mut p);
             return Ok(p);
         }
         if task != AdviserTask::Vision {

@@ -1255,8 +1255,11 @@ impl crate::Engine {
         task: Option<AdviserTask>,
         require_vision: bool,
     ) -> RouteDecision {
-        let want =
-            context.filter(|c| *c > 0).unwrap_or(8192).min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
+        let want = context
+            .filter(|c| *c > 0)
+            .or_else(|| self.saved_context(&spec.id))
+            .unwrap_or(8192)
+            .min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
@@ -1282,7 +1285,8 @@ impl crate::Engine {
             runtime_id: p.runtime_id.clone(),
             runtime_name,
             model: p.model.clone(),
-            context: p.params.context.filter(|c| *c > 0).unwrap_or(8192),
+            // The saved load settings belong to the models of this device.
+            context: p.params.context.filter(|c| *c > 0).or_else(|| self.saved_context(&p.model).filter(|_| !remote)).unwrap_or(8192),
             gpu_layers: None,
             remote,
             fallback_profile,
@@ -1387,7 +1391,9 @@ impl crate::Engine {
         // A system model that fails continues on the smallest local model.
         if spec.system_runtime.is_some() {
             if let Some(local) = self.local_fallback_model() {
-                let alt = self.route(&local, p.params.context, false);
+                // An automatic profile computed its context for the system model, not for this one.
+                let ctx = task.and_then(|_| self.saved_context(&local)).or(p.params.context);
+                let alt = self.route(&local, ctx, false);
                 extra.extend(alt.candidates.iter().take(1).map(|c| RouteStep {
                     runtime_id: c.runtime_id.clone(),
                     runtime_name: c.runtime_name.clone(),

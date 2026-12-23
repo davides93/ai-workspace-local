@@ -853,6 +853,12 @@ async fn model_load_config_put_get_delete_over_http_including_slash_ids() {
     let m_after = list_after.as_array().unwrap().iter().find(|m| m["id"] == "qwen-32b-q4_k_m").unwrap();
     assert!(m_after.get("load_config").is_none());
 
+    // The context limit is the one the web UI enforces.
+    for (ctx, expected) in [(1_048_576, 200), (1_048_577, 400)] {
+        let (st, res) = dispatch(app.clone(), "PUT", "/api/models/qwen-32b-q4_k_m/load-config", Some(json!({"ctx_size": ctx}))).await;
+        assert_eq!(st, expected, "{res}");
+    }
+
     // Invalid cache_type is rejected with 400.
     let (st, _) = dispatch(app, "PUT", "/api/models/qwen-32b-q4_k_m/load-config", Some(json!({"cache_type": "bogus"}))).await;
     assert_eq!(st, 400);

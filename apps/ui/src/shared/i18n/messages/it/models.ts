@@ -354,7 +354,7 @@ export const modelsIt = {
     "I campi lasciati vuoti ereditano le impostazioni globali del runtime. I profili di inferenza possono comunque sovrascriverli per singolo task.",
   "models.load_ctx_label": "Lunghezza contesto",
   "models.load_ctx_placeholder": "Predefinito del runtime",
-  "models.load_ctx_hint": "Finestra massima di token allocata al caricamento del modello (512–262.144).",
+  "models.load_ctx_hint": "Finestra massima di token allocata al caricamento del modello (512–1.048.576).",
   "models.load_ctx_presets": "Preset di contesto",
   "models.load_gpu_label": "Layer su GPU",
   "models.load_gpu_placeholder": "Predefinito del runtime",
@@ -378,7 +378,7 @@ export const modelsIt = {
   "models.load_save": "Salva predefiniti",
   "models.load_saving": "Salvataggio…",
   "models.load_resetting": "Ripristino…",
-  "models.load_err_ctx": "La lunghezza del contesto deve essere tra 512 e 262.144.",
+  "models.load_err_ctx": "La lunghezza del contesto deve essere tra 512 e 1.048.576.",
   "models.load_err_gpu": "I layer GPU devono essere tra -1 e 999.",
   "models.load_err_threads": "I thread CPU devono essere tra 1 e 256.",
 } as const;

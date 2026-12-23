@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { LocalModel, ModelLoadConfig } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
+import { MAX_MODEL_LOAD_CONTEXT } from "../../../shared/lib/modelLimits";
 import { Button, Drawer, Field, Icon, Input, Select, Toggle } from "../../../shared/ui";
 import { useDeleteModelLoadConfig, useSetModelLoadConfig } from "../api";
 
@@ -52,7 +53,7 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
 
   const errors = useMemo(() => {
     const out: { ctx?: string; gpu?: string; threads?: string } = {};
-    if (ctxVal !== undefined && (Number.isNaN(ctxVal) || ctxVal < 512 || ctxVal > 262_144)) {
+    if (ctxVal !== undefined && (Number.isNaN(ctxVal) || ctxVal < 512 || ctxVal > MAX_MODEL_LOAD_CONTEXT)) {
       out.ctx = t("models.load_err_ctx");
     }
     if (gpuVal !== undefined && (Number.isNaN(gpuVal) || gpuVal < -1 || gpuVal > 999)) {
@@ -148,7 +149,7 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
             className="num"
             type="number"
             min={512}
-            max={262144}
+            max={MAX_MODEL_LOAD_CONTEXT}
             step={1024}
             value={ctxText}
             placeholder={t("models.load_ctx_placeholder")}
