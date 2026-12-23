@@ -29,7 +29,19 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknow
 
   render() {
     if (this.state.error === null) return this.props.children;
-    if (this.props.scope === "overlay") return null;
+    const reload = () => (this.props.onReload ? this.props.onReload() : window.location.reload());
+    if (this.props.scope === "overlay") {
+      // Not silent: the overlay may be an approval to decide or the kill switch.
+      return (
+        <div className="banner banner-crit overlay-failed" role="alert">
+          <Icon name="alert" size={16} />
+          <span>{t("shell.parte_non_caricata")}</span>
+          <Button size="sm" icon="refresh" className="banner-cta" onClick={reload}>
+            {t("shell.ricarica")}
+          </Button>
+        </div>
+      );
+    }
     if (this.props.scope === "app") {
       return (
         <div className="boot" role="alert">
@@ -37,11 +49,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { error: unknow
           <h1>{t("shell.errore_inatteso_workspace")}</h1>
           <p className="muted">{errorMessage(this.state.error)}</p>
           <div className="row">
-            <Button
-              variant="primary"
-              icon="refresh"
-              onClick={() => (this.props.onReload ? this.props.onReload() : window.location.reload())}
-            >
+            <Button variant="primary" icon="refresh" onClick={reload}>
               {t("shell.ricarica")}
             </Button>
           </div>

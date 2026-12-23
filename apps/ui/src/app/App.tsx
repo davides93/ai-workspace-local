@@ -21,6 +21,7 @@ import { ROUTES } from "./routes";
 import { ConnectionBanner, DemoBanner } from "./shell/Banners";
 import { ErrorBoundary } from "./shell/ErrorBoundary";
 import { type MenuSection, onOpenMenu } from "./shell/openMenu";
+import { preloadSafetyOverlays } from "./shell/preloadSafetyOverlays";
 import { Rail } from "./shell/Rail";
 import { TabBar } from "./shell/TabBar";
 import { useLanguage } from "./useLanguage";
@@ -69,6 +70,7 @@ export function App() {
     rememberChatSession(resolved.params.sessionId);
   }
   useDownloadsWatcher();
+  useEffect(preloadSafetyOverlays, []);
 
   // Deep-link support: `?temporary-chat=true` opens directly into a temporary chat.
   useEffect(() => {

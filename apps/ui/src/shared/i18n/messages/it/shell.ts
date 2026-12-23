@@ -126,4 +126,5 @@ export const shellIt = {
   "shell.backend_non_raggiungibile": "Backend non raggiungibile",
   "shell.errore_inatteso_workspace": "Si è verificato un errore nel workspace",
   "shell.ricarica": "Ricarica",
+  "shell.parte_non_caricata": "Parte dell'app non caricata.",
 } as const;

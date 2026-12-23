@@ -61,20 +61,25 @@ describe("ErrorBoundary", () => {
     expect(screen.getByText("Route recovered")).toBeInTheDocument();
   });
 
-  it("silently isolates overlay failures in overlay scope without rendering a full-page error", () => {
+  it("isolates overlay failures and says so, with a way to reload", () => {
+    forceLocale("en");
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const onReload = vi.fn();
 
     render(
       <div>
         <main>Main content stays intact</main>
-        <ErrorBoundary scope="overlay">
+        <ErrorBoundary scope="overlay" onReload={onReload}>
           <Boom />
         </ErrorBoundary>
       </div>,
     );
 
     expect(screen.getByRole("main")).toHaveTextContent("Main content stays intact");
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Part of the app didn't load");
+    expect(screen.queryByRole("heading")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(onReload).toHaveBeenCalledTimes(1);
     expect(errorSpy).toHaveBeenCalled();
   });
 });

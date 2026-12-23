@@ -127,4 +127,5 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.backend_non_raggiungibile": "Backend unreachable",
   "shell.errore_inatteso_workspace": "Something went wrong in the workspace",
   "shell.ricarica": "Reload",
+  "shell.parte_non_caricata": "Part of the app didn't load.",
 } as const;
