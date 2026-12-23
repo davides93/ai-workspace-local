@@ -21,6 +21,11 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.h_live_bound": "Live: {agents}",
   "settings.h_unbound": "Unbound · archive only",
   "settings.h_save_snapshot": "Save snapshot",
+  "settings.h_snapshot_source":
+    "“Save snapshot” uses the prompt from the agent’s profile. Other files of the active version are kept.",
+  "settings.h_binding_unverified": "Link not verified",
+  "settings.h_unverified_warning":
+    "Link not verified: activating may immediately change the prompt of agents not listed here.",
   "settings.h_inspect": "Inspect",
   "settings.h_version_active": "v{version} (Active)",
   "settings.h_version_label": "v{version}",
@@ -35,6 +40,14 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.h_confirm_unbound":
     "No live agents are bound to this harness. Activating updates only the archive pointer and leaves live prompts unchanged.",
   "settings.h_snapshot_saved": "Snapshot v{version} saved.",
+  "settings.h_snapshot_refused": "Snapshot not saved.",
+  "settings.h_snapshot_missing_skills":
+    "The agent’s prompt does not name these skills of the active version: {skills}. Add their names to the agent’s prompt and try again.",
+  "settings.h_snapshot_too_long":
+    "prompt.md, guardrail.md, memoria.md and strumenti.md together exceed {limit} characters: shorten the agent’s prompt and try again.",
+  "settings.h_snapshot_secret":
+    "These files seem to contain a password, a key or personal data, such as an email address: {files}. Remove it and try again; prompt.md is the agent’s prompt.",
+  "settings.h_snapshot_other": "Other problems to fix in the files: {problems}.",
   "settings.h_local": "Local only",
   "settings.h_day": "day",
   "settings.h_review":

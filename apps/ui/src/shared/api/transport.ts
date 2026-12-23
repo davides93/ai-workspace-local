@@ -62,6 +62,7 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
   HarnessVersionFiles,
@@ -603,7 +604,7 @@ export interface Transport {
   saveHarnessVersion(
     id: string,
     files: Record<string, string>,
-    origin: string,
+    origin: HarnessOrigin,
     parent?: HarnessRefInfo,
   ): Promise<{ version: number }>;
   activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary>;

@@ -58,6 +58,7 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
   HarnessVersionFiles,
@@ -133,7 +134,7 @@ import type {
   WorkspaceTopic,
   WorktreeStatus,
 } from "../types";
-import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
+import { HARNESS_ORIGINS, MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
 import { analyzeCommand } from "./analyze";
 import { AskStore, type AssistantScript, assistantScript, checkProviderToken, runAssistantScript } from "./assistant";
 import { BrowserDemo } from "./browser";
@@ -244,6 +245,29 @@ function restoreSecrets(
     else if (stored && k in stored) out[k] = stored[k];
   }
   return out;
+}
+
+/** `ALWAYS_ON` and `ALWAYS_ON_MAX_CHARS` of `crates/aiw-agent/src/harness_tree.rs`. */
+const HARNESS_ALWAYS_ON = ["prompt.md", "guardrail.md", "memoria.md", "strumenti.md"];
+const HARNESS_ALWAYS_ON_MAX_CHARS = 6000;
+
+/** The two rules of the engine that a snapshot can break, with its error text, code and params. */
+function refuseInvalidHarness(files: Record<string, string>): void {
+  const alwaysOn = HARNESS_ALWAYS_ON.flatMap((path) => files[path] ?? []).join("\n");
+  const issues: { code: string; path: string }[] = [];
+  // Code points, as `chars().count()` does in the engine.
+  if ([...alwaysOn].length > HARNESS_ALWAYS_ON_MAX_CHARS)
+    issues.push({ code: "always_on_too_long", path: "prompt.md" });
+  for (const path of Object.keys(files).sort()) {
+    const skill = /^skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
+    if (skill && !alwaysOn.includes(skill)) issues.push({ code: "activation_missing", path });
+  }
+  if (issues.length === 0) return;
+  const list = issues.map((issue) => `${issue.code}: ${issue.path}`).join(", ");
+  throw new ApiError(400, `harness non valido: ${list}`, "harness_invalid", {
+    issues,
+    limit: HARNESS_ALWAYS_ON_MAX_CHARS,
+  });
 }
 
 /** `validate_mcp` of the engine, with its messages. */
@@ -3831,7 +3855,7 @@ export class MockTransport implements Transport {
   async saveHarnessVersion(
     id: string,
     files: Record<string, string>,
-    origin: string,
+    origin: HarnessOrigin,
     parent?: HarnessRefInfo,
   ): Promise<{ version: number }> {
     const harness = this.savedHarnesses.find((item) => item.id === id);
@@ -3841,6 +3865,9 @@ export class MockTransport implements Transport {
     if (parent && (parent.harness_id !== id || !harness.versions.includes(parent.version))) {
       throw new ApiError(400, "Parent version does not exist in this harness");
     }
+    // Same order as the engine: the files are checked first, then the origin of the manifest it writes.
+    refuseInvalidHarness(files);
+    if (!HARNESS_ORIGINS.includes(origin)) throw new ApiError(400, `unknown origin: ${JSON.stringify(origin)}`);
     const next = harness.versions.length > 0 ? Math.max(...harness.versions) + 1 : 0;
     harness.versions.push(next);
     if (!this.savedHarnessFiles[id]) this.savedHarnessFiles[id] = {};

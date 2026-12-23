@@ -2487,6 +2487,10 @@ export interface HarnessSummary {
   versions: number[];
 }
 
+/** Where a version comes from: the same closed list as `ORIGINS` in `crates/aiw-agent/src/harness_tree.rs`. */
+export const HARNESS_ORIGINS = ["import", "manuale", "sonda", "lezione", "fork"] as const;
+export type HarnessOrigin = (typeof HARNESS_ORIGINS)[number];
+
 export interface HarnessRefInfo {
   harness_id: string;
   version: number;

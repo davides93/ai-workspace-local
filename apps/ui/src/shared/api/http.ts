@@ -60,6 +60,7 @@ import type {
   EvalSuite,
   Feedback,
   FoldersInfo,
+  HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
   HarnessVersionFiles,
@@ -955,7 +956,7 @@ export class HttpTransport implements Transport {
   importHarness = (agentId: string) => this.req<HarnessSummary>("POST", "/harness/import", { agent_id: agentId });
   harnessVersion = (id: string, version: number) =>
     this.req<HarnessVersionFiles>("GET", `/harness/${enc(id)}/versions/${version}`);
-  saveHarnessVersion = (id: string, files: Record<string, string>, origin: string, parent?: HarnessRefInfo) =>
+  saveHarnessVersion = (id: string, files: Record<string, string>, origin: HarnessOrigin, parent?: HarnessRefInfo) =>
     this.req<{ version: number }>(
       "POST",
       `/harness/${enc(id)}/versions`,

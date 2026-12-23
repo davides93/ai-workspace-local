@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Impostazioni → Versioni degli harness.** La schermata mostra le versioni salvate, il contenuto dei file e quali agenti le usano; prima di attivare una versione chiede conferma. «Salva snapshot» crea una versione nuova (origine `manuale`), senza attivarla, con i file di quella attiva e il prompt del profilo dell'agente. Se con quel prompt una skill non è più nominata, i file sempre presenti superano 6000 caratteri o un file sembra contenere una password o un dato personale (anche un indirizzo email), non salva nulla e dice in italiano e inglese cosa correggere; il rifiuto di `POST /api/harness/{id}/versions` porta il codice `harness_invalid` con l'elenco dei problemi. Coperto da test automatici di interfaccia, motore e server; non provato a mano nell'app.
 - **Ricerca web per chat più stretta.** `Attiva` non aggiunge più `web_search` agli agenti che non lo hanno già in lista (né a subagenti o dispositivi accoppiati) e vale come `Spenta` con routing «Solo locale» o privacy `strict`.
 
 ## 0.5.0-beta.17 - pre-release

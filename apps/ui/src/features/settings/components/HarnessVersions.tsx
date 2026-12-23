@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useApi } from "../../../shared/api/context";
+import { ApiError } from "../../../shared/api/http";
 import type { AgentHarnessBinding, AgentProfile, HarnessSummary } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { toast } from "../../../shared/lib/toast";
@@ -56,10 +57,38 @@ function formatBoundAgents(bound: BoundAgent[]): string {
   return bound.map((entry) => `${entry.agentName} (${entry.mode})`).join(", ");
 }
 
+/**
+ * The engine's refusal of a snapshot, said in the interface language. A problem with no sentence of its own is named
+ * by its code and file, and any other error is returned as it is.
+ */
+function snapshotError(error: unknown): unknown {
+  if (!(error instanceof ApiError) || error.code !== "harness_invalid") return error;
+  const issues = error.params?.issues;
+  if (!Array.isArray(issues) || issues.length === 0) return error;
+  const skills: string[] = [];
+  const secrets: string[] = [];
+  const others: string[] = [];
+  let tooLong = false;
+  for (const { code, path } of issues as { code?: unknown; path?: unknown }[]) {
+    const skill = code === "activation_missing" ? /^skills\/([^/]+)\/SKILL\.md$/.exec(String(path))?.[1] : undefined;
+    if (skill) skills.push(skill);
+    else if (code === "always_on_too_long") tooLong = true;
+    else if (code === "secret_found") secrets.push(String(path));
+    else others.push(`${code} (${path})`);
+  }
+  const sentences = [t("settings.h_snapshot_refused")];
+  if (skills.length > 0) sentences.push(t("settings.h_snapshot_missing_skills", { skills: skills.join(", ") }));
+  if (tooLong) sentences.push(t("settings.h_snapshot_too_long", { limit: Number(error.params?.limit) }));
+  if (secrets.length > 0) sentences.push(t("settings.h_snapshot_secret", { files: secrets.join(", ") }));
+  if (others.length > 0) sentences.push(t("settings.h_snapshot_other", { problems: others.join(", ") }));
+  return sentences.join(" ");
+}
+
 function VersionInspectorDrawer({
   target,
   name,
   bound,
+  verified,
   busy,
   onClose,
   onActivate,
@@ -67,6 +96,7 @@ function VersionInspectorDrawer({
   target: VersionTarget;
   name: string;
   bound: BoundAgent[];
+  verified: boolean;
   busy: boolean;
   onClose: () => void;
   onActivate: () => void;
@@ -80,10 +110,11 @@ function VersionInspectorDrawer({
   });
 
   const isActive = harness.active === version;
-  const impactText =
-    bound.length > 0
-      ? t("settings.h_drawer_impact_live", { agents: formatBoundAgents(bound), version })
-      : t("settings.h_drawer_impact_unbound");
+  const liveImpact =
+    bound.length > 0 ? t("settings.h_drawer_impact_live", { agents: formatBoundAgents(bound), version }) : null;
+  const impactText = verified
+    ? (liveImpact ?? t("settings.h_drawer_impact_unbound"))
+    : [liveImpact, t("settings.h_unverified_warning")].filter(Boolean).join(" ");
 
   return (
     <Drawer
@@ -138,17 +169,16 @@ export function HarnessVersions() {
       const entries = await Promise.all(
         agentList.map(async (agent): Promise<[string, AgentHarnessBinding]> => {
           if (agent.harness !== undefined) return [agent.id, agent.harness];
-          try {
-            const binding = await api.agentHarness(agent.id);
-            return [agent.id, binding];
-          } catch {
-            return [agent.id, { mode: "none" }];
-          }
+          return [agent.id, await api.agentHarness(agent.id)];
         }),
       );
       return Object.fromEntries(entries);
     },
   });
+
+  // While agents or bindings are loading or failed, "not bound" is unknown rather than false.
+  // With no agents the bindings query stays disabled, and there is nothing to verify.
+  const bindingsVerified = agents.isSuccess && (agentList.length === 0 || bindingsQuery.isSuccess);
 
   const bindingsByHarness = useMemo(() => {
     const map = new Map<string, BoundAgent[]>();
@@ -193,7 +223,11 @@ export function HarnessVersions() {
     });
     try {
       const parent = harness.active !== null ? { harness_id: harness.id, version: harness.active } : undefined;
-      const result = await api.saveHarnessVersion(harness.id, { "prompt.md": agent.system_prompt }, "manual", parent);
+      // Keep the parent's other files: a failed read must not save a version without them.
+      const parentFiles = parent ? (await api.harnessVersion(harness.id, parent.version)).files : {};
+      const files = { ...parentFiles, "prompt.md": agent.system_prompt };
+      delete (files as Record<string, string>)["HARNESS.toml"];
+      const result = await api.saveHarnessVersion(harness.id, files, "manuale", parent);
       toast(t("settings.h_snapshot_saved", { version: result.version }));
       await refresh();
     } catch (err) {
@@ -285,11 +319,14 @@ export function HarnessVersions() {
                               : t("settings.h_active", { version: harness.active })}
                           </Pill>
                           <span className="hv-snap-count">{snapshotLabel}</span>
-                          <Pill tone={bound.length > 0 ? "warn" : "neutral"}>
-                            {bound.length > 0
-                              ? t("settings.h_live_bound", { agents: formatBoundAgents(bound) })
-                              : t("settings.h_unbound")}
-                          </Pill>
+                          {bound.length > 0 && (
+                            <Pill tone="warn">{t("settings.h_live_bound", { agents: formatBoundAgents(bound) })}</Pill>
+                          )}
+                          {!bindingsVerified ? (
+                            <Pill tone="warn">{t("settings.h_binding_unverified")}</Pill>
+                          ) : (
+                            bound.length === 0 && <Pill tone="neutral">{t("settings.h_unbound")}</Pill>
+                          )}
                         </div>
                       }
                       actions={
@@ -304,11 +341,12 @@ export function HarnessVersions() {
                     >
                       {cardError !== undefined && cardError !== null && (
                         <ErrorState
-                          error={cardError}
+                          error={snapshotError(cardError)}
                           onRetry={() => void handleSaveSnapshot(harness)}
                           retrying={isPending}
                         />
                       )}
+                      {canSaveSnapshot && <p className="set-note">{t("settings.h_snapshot_source")}</p>}
                       <ul className="hv-versions">
                         {harness.versions.map((version) => {
                           const isActive = version === harness.active;
@@ -377,6 +415,7 @@ export function HarnessVersions() {
           target={{ harness: inspectedLiveHarness, version: inspected.version }}
           name={harnessDisplayName(inspectedLiveHarness, agents.data)}
           bound={bindingsByHarness.get(inspectedLiveHarness.id) ?? []}
+          verified={bindingsVerified}
           busy={pendingIds.has(inspectedLiveHarness.id)}
           onClose={() => setInspected(null)}
           onActivate={() => {
@@ -393,7 +432,7 @@ export function HarnessVersions() {
             name: harnessDisplayName(confirmActivate.harness, agents.data),
           })}
           confirmLabel={t("settings.h_activate", { version: confirmActivate.version })}
-          tone={confirmBound.length > 0 ? "danger" : "primary"}
+          tone={confirmBound.length > 0 || !bindingsVerified ? "danger" : "primary"}
           pending={pendingIds.has(confirmActivate.harness.id)}
           error={activateError}
           onConfirm={() => void handleConfirmActivate()}
@@ -402,6 +441,7 @@ export function HarnessVersions() {
             setActivateError(null);
           }}
         >
+          {!bindingsVerified && <p>{t("settings.h_unverified_warning")}</p>}
           {confirmBound.length > 0 ? (
             <div className="hv-confirm-body">
               <p>{t("settings.h_confirm_live_intro")}</p>
@@ -416,7 +456,7 @@ export function HarnessVersions() {
               </ul>
             </div>
           ) : (
-            <p>{t("settings.h_confirm_unbound")}</p>
+            bindingsVerified && <p>{t("settings.h_confirm_unbound")}</p>
           )}
         </DecisionDialog>
       )}

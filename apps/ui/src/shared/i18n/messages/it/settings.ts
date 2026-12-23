@@ -19,6 +19,11 @@ export const settingsIt = {
   "settings.h_live_bound": "Attivo su: {agents}",
   "settings.h_unbound": "Non collegato · solo archivio",
   "settings.h_save_snapshot": "Salva snapshot",
+  "settings.h_snapshot_source":
+    "«Salva snapshot» usa il prompt del profilo dell’agente. Gli altri file della versione attiva restano invariati.",
+  "settings.h_binding_unverified": "Collegamento non verificato",
+  "settings.h_unverified_warning":
+    "Collegamento non verificato: l’attivazione potrebbe cambiare subito il prompt di agenti non elencati qui.",
   "settings.h_inspect": "Ispeziona",
   "settings.h_version_active": "v{version} (Attiva)",
   "settings.h_version_label": "v{version}",
@@ -33,6 +38,14 @@ export const settingsIt = {
   "settings.h_confirm_unbound":
     "Nessun agente attivo è collegato a questo harness. L'attivazione aggiorna solo il puntatore d'archivio e non modifica i prompt attivi.",
   "settings.h_snapshot_saved": "Snapshot v{version} salvato.",
+  "settings.h_snapshot_refused": "Snapshot non salvato.",
+  "settings.h_snapshot_missing_skills":
+    "Il prompt dell’agente non nomina queste skill della versione attiva: {skills}. Aggiungi i loro nomi al prompt dell’agente e riprova.",
+  "settings.h_snapshot_too_long":
+    "prompt.md, guardrail.md, memoria.md e strumenti.md superano insieme i {limit} caratteri: accorcia il prompt dell’agente e riprova.",
+  "settings.h_snapshot_secret":
+    "Questi file sembrano contenere una password, una chiave o un dato personale, per esempio un indirizzo email: {files}. Toglilo e riprova; prompt.md è il prompt dell’agente.",
+  "settings.h_snapshot_other": "Altri problemi da correggere nei file: {problems}.",
   "settings.h_local": "Solo locale",
   "settings.h_day": "giorno",
   "settings.h_review":
