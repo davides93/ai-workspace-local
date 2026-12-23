@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "../../../app/router";
 import {
   type AgentProfile,
@@ -86,6 +86,7 @@ export const InspectorBody = memo(function InspectorBody({
   onRespond: (r: ApprovalRequest, d: "allow" | "deny", remember?: boolean) => void;
 }) {
   const modelSelectRef = useRef<HTMLSelectElement>(null);
+  const [resetCount, setResetCount] = useState(0);
   useEffect(() => {
     if (focusModelTick > 0) {
       requestAnimationFrame(() => {
@@ -109,12 +110,18 @@ export const InspectorBody = memo(function InspectorBody({
 
   const handleReset = () => {
     if (!session || !onPatchSession || running) return;
-    void onPatchSession({
-      ...(isTeam ? {} : { profile: null }),
-      mode: null,
-      inference_overrides: null,
-      system_prompt: null,
-    });
+    // Once it is done the fields start over: nothing typed before survives a reset.
+    void Promise.resolve(
+      onPatchSession({
+        ...(isTeam ? {} : { profile: null }),
+        mode: null,
+        inference_overrides: null,
+        system_prompt: null,
+      }),
+    ).then(
+      () => setResetCount((n) => n + 1),
+      () => {},
+    );
   };
 
   return (
@@ -162,7 +169,8 @@ export const InspectorBody = memo(function InspectorBody({
               disabled={isTeam || running}
               onChange={(e) => {
                 const next = e.target.value;
-                void onPatchSession({ profile: next || null });
+                // The failure is shown by whoever reports the save.
+                void Promise.resolve(onPatchSession({ profile: next || null })).catch(() => {});
               }}
             >
               <option value="">
@@ -203,7 +211,8 @@ export const InspectorBody = memo(function InspectorBody({
               disabled={running}
               onChange={(e) => {
                 const v = e.target.value;
-                void onPatchSession({ mode: v === "" ? null : (v as PolicyMode) });
+                // A failed save is shown by the global toast, and holds back a message sent meanwhile.
+                void Promise.resolve(onPatchSession({ mode: v === "" ? null : (v as PolicyMode) })).catch(() => {});
               }}
             >
               <option value="">
@@ -220,6 +229,7 @@ export const InspectorBody = memo(function InspectorBody({
           </div>
 
           <SessionOverridesFields
+            key={resetCount}
             session={session}
             profile={profile}
             agent={agent}

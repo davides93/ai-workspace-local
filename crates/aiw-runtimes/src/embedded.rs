@@ -230,6 +230,20 @@ fn take_utf8(pending: &mut Vec<u8>) -> String {
     }
 }
 
+/// The grammar for the requested answer format. A schema the compiler cannot express leaves decoding
+/// unconstrained; one over its limits is refused, so the caller learns why.
+fn grammar_text(format: Option<&ResponseFormat>) -> Result<Option<String>> {
+    let Some(format) = format else { return Ok(None) };
+    match crate::grammar::response_format_to_gbnf(format) {
+        Ok(grammar) => Ok(grammar),
+        Err(e) if e.starts_with("minItems ") => Err(Error::Invalid(format!("response_format: {e}"))),
+        Err(e) => {
+            tracing::warn!("embedded llama grammar compilation failed, falling back to unconstrained decoding: {e}");
+            Ok(None)
+        }
+    }
+}
+
 fn generate(
     model: Arc<LlamaModel>,
     settings: EmbeddedSettings,
@@ -270,17 +284,10 @@ fn generate(
         }
     }
     let grammar_sampler = if req.tools.is_empty() {
-        req.response_format.as_ref().and_then(|rf| match crate::grammar::response_format_to_gbnf(rf) {
-            Ok(Some(gbnf)) => match LlamaSampler::grammar(&model, &gbnf, "root") {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    tracing::warn!("embedded llama grammar sampler failed, falling back to unconstrained decoding: {e}");
-                    None
-                }
-            },
-            Ok(None) => None,
+        grammar_text(req.response_format.as_ref())?.and_then(|gbnf| match LlamaSampler::grammar(&model, &gbnf, "root") {
+            Ok(s) => Some(s),
             Err(e) => {
-                tracing::warn!("embedded llama grammar compilation failed, falling back to unconstrained decoding: {e}");
+                tracing::warn!("embedded llama grammar sampler failed, falling back to unconstrained decoding: {e}");
                 None
             }
         })
@@ -313,8 +320,8 @@ fn generate(
             finish = "cancelled";
             break;
         }
+        // `sample` also accepts the token: accepting it again would move the grammar twice.
         let token = sampler.sample(&ctx, batch.n_tokens() - 1);
-        sampler.accept(token);
         if vocab.is_eog(token) {
             finish = "stop";
             break;
@@ -536,5 +543,48 @@ mod tests {
         println!("output: {text:?} usage: {usage:?}");
         assert!(text.to_lowercase().contains("parigi"), "{text}");
         assert!(usage.unwrap().completion_tokens > 0);
+    }
+
+    #[test]
+    fn a_schema_over_the_grammar_limits_is_refused_not_ignored() {
+        let format = |schema| ResponseFormat::JsonSchema {
+            json_schema: JsonSchemaFormat { name: "answer".into(), description: None, schema, strict: None },
+        };
+        let over = format(serde_json::json!({ "type": "array", "minItems": 100000 }));
+        let err = grammar_text(Some(&over)).unwrap_err();
+        assert!(matches!(&err, Error::Invalid(m) if m.contains("minItems 100000")), "{err:?}");
+        // What the compiler cannot express still runs unconstrained, as before.
+        let unsupported = format(serde_json::json!({ "type": "object", "properties": { "a": true } }));
+        assert_eq!(grammar_text(Some(&unsupported)).unwrap(), None);
+    }
+
+    /// Real model test: the sampler accepts the token it returns, so the grammar must see it only once.
+    /// Any small GGUF is enough, the grammar decides what can be written.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn constrained_generation_follows_the_grammar_with_a_real_gguf() {
+        let Ok(path) = std::env::var("AIW_TEST_GGUF") else { return };
+        let p = PathBuf::from(path);
+        let engine =
+            EmbeddedLlama::new(Arc::new(move |_| Some(p.clone())), EmbeddedSettings { ctx_size: 512, gpu_layers: 0, threads: None });
+        let schema = serde_json::json!({ "enum": ["yes"] });
+        let req = ChatRequest {
+            model: "test".into(),
+            messages: vec![Msg::user("?")],
+            temperature: Some(0.0),
+            max_tokens: Some(64),
+            response_format: Some(ResponseFormat::JsonSchema {
+                json_schema: JsonSchemaFormat { name: "answer".into(), description: None, schema, strict: Some(true) },
+            }),
+            ..Default::default()
+        };
+        let mut s = engine.chat(req, CancellationToken::new()).await.unwrap();
+        let mut text = String::new();
+        while let Some(d) = s.next().await {
+            if let ChatDelta::Text(t) = d.unwrap() {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(text.trim(), "\"yes\"", "{text:?}");
     }
 }

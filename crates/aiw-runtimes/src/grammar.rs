@@ -18,6 +18,9 @@ boolean ::= ("true" | "false") ws
 null ::= "null" ws
 "#;
 
+/// Largest `minItems` the grammar spells out, one item after the other. Its error starts with `minItems`.
+const MAX_MIN_ITEMS: u64 = 256;
+
 /// Compiles `rf` into a llama.cpp GBNF grammar string with entry rule `root`.
 ///
 /// Returns `Ok(None)` for [`ResponseFormat::Text`] (no grammar constraint needed).
@@ -179,15 +182,15 @@ impl Compiler {
                     opt_parts.push(r);
                 }
             }
-            let mut tail = extra_kv.as_ref().map(|e| format!("(\",\" ws {e})*")).unwrap_or_default();
-            for opt in opt_parts.into_iter().rev() {
-                if tail.is_empty() {
-                    tail = format!("(\",\" ws {opt})?");
-                } else {
-                    tail = format!("(\",\" ws {opt} {tail} | {tail})");
-                }
-            }
             if !req_parts.is_empty() {
+                // Each tail is a rule of its own: it is used twice by the one before it, so inlining it
+                // would double the grammar with every optional property.
+                let mut tail = extra_kv.as_ref().map(|e| format!("(\",\" ws {e})*")).unwrap_or_default();
+                for opt in opt_parts.into_iter().rev() {
+                    let body = if tail.is_empty() { format!("(\",\" ws {opt})?") } else { format!("(\",\" ws {opt} {tail} | {tail})") };
+                    tail = self.next_rule(&format!("{hint}-tail"));
+                    self.rules.push((tail.clone(), body));
+                }
                 let req_seq = req_parts.join(" \",\" ws ");
                 if tail.is_empty() {
                     format!("\"{{\" ws {req_seq} \"}}\" ws")
@@ -207,11 +210,15 @@ impl Compiler {
     }
 
     fn compile_array(&mut self, obj: &serde_json::Map<String, Value>, hint: &str) -> Result<String, String> {
+        let min_items = obj.get("minItems").and_then(Value::as_u64).unwrap_or(0);
+        if min_items > MAX_MIN_ITEMS {
+            return Err(format!("minItems {min_items} is above the limit of {MAX_MIN_ITEMS}"));
+        }
+        let min_items = min_items as usize;
         let item_rule = match obj.get("items") {
             Some(item_schema) => self.compile(item_schema, &format!("{hint}-item"))?,
             None => "value".into(),
         };
-        let min_items = obj.get("minItems").and_then(Value::as_u64).unwrap_or(0) as usize;
         let max_items = obj.get("maxItems").and_then(Value::as_u64).map(|v| v as usize);
         let rule = self.next_rule(hint);
         let body = match (min_items, max_items) {
@@ -334,5 +341,41 @@ mod tests {
             json_schema: JsonSchemaFormat { name: "bad".into(), description: None, strict: None, schema: json!({"type": "not_a_type"}) },
         };
         assert!(response_format_to_gbnf(&rf).is_err());
+    }
+
+    fn compile(schema: Value) -> Result<String, String> {
+        let rf = ResponseFormat::JsonSchema { json_schema: JsonSchemaFormat { name: "t".into(), description: None, strict: None, schema } };
+        response_format_to_gbnf(&rf).map(|g| g.expect("grammar"))
+    }
+
+    fn object_with_optional(n: usize) -> Value {
+        let props: serde_json::Map<String, Value> = (0..n).map(|i| (format!("p{i:02}"), json!({ "type": "string" }))).collect();
+        json!({ "type": "object", "properties": props })
+    }
+
+    #[test]
+    fn optional_properties_grow_the_grammar_linearly() {
+        // Smallest first: a grammar that doubles per property fails at 8, long before 25 would take gigabytes.
+        for n in [8, 12, 25, 50] {
+            for closed in [false, true] {
+                let mut schema = object_with_optional(n);
+                schema["required"] = json!(["p00"]);
+                if closed {
+                    schema["additionalProperties"] = json!(false);
+                }
+                let len = compile(schema).unwrap().len();
+                assert!(len < 1_000 + 200 * n, "{n} properties, closed {closed}: {len} bytes");
+            }
+        }
+    }
+
+    #[test]
+    fn min_items_has_a_ceiling() {
+        let items = |min: u64| json!({ "type": "array", "items": { "type": "string" }, "minItems": min });
+        assert!(compile(items(256)).is_ok());
+        for min in [257, 10_000] {
+            let err = compile(items(min)).expect_err("too many required items");
+            assert!(err.contains("minItems") && err.contains("256"), "{err}");
+        }
     }
 }
