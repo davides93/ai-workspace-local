@@ -6,8 +6,10 @@ import { useReader } from "../useReader";
  * and so does Esc. Only one reply speaks at a time.
  */
 export function ReadAloud({ text }: { text: string }) {
-  const { read, stop, speaking, remote } = useReader();
-  const idle = t(remote ? "chat.leggi_ad_alta_voce_cloud" : "chat.leggi_ad_alta_voce");
+  const { read, stop, speaking, remote, masked } = useReader();
+  const cloud =
+    masked === undefined ? "chat.leggi_server" : masked ? "chat.leggi_ad_alta_voce_cloud" : "chat.leggi_chiaro";
+  const idle = t(remote ? cloud : "chat.leggi_ad_alta_voce");
   return (
     <button
       type="button"

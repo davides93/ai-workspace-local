@@ -111,6 +111,8 @@ export const chatIt = {
   "chat.ferma_la_lettura": "Ferma la lettura",
   "chat.leggi_ad_alta_voce": "Leggi ad alta voce",
   "chat.leggi_ad_alta_voce_cloud": "Leggi ad alta voce (server remoto · privacy mascherata)",
+  "chat.leggi_server": "Leggi ad alta voce (server remoto)",
+  "chat.leggi_chiaro": "Leggi ad alta voce (server remoto · testo in chiaro)",
   "chat.ferma_la_lettura_esc": "Ferma la lettura (Esc)",
   "chat.nuovo_titolo_della_sessione": "Nuovo titolo della sessione",
   "chat.salva_il_titolo": "Salva il titolo",

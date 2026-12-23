@@ -31,7 +31,7 @@ describe("ReadAloud", () => {
   });
 
   it("renders a distinct cloud indicator and tooltip when the active TTS backend is remote", () => {
-    mockUseReader.mockReturnValue({ read: vi.fn(), stop: vi.fn(), speaking: false, remote: true });
+    mockUseReader.mockReturnValue({ read: vi.fn(), stop: vi.fn(), speaking: false, remote: true, masked: true });
     const html = renderToStaticMarkup(<ReadAloud text="Hello world" />);
     expect(html).toContain('data-remote="true"');
     expect(html).toContain("ws-read-aloud-cloud");
@@ -40,7 +40,7 @@ describe("ReadAloud", () => {
   });
 
   it("switches to stop label when speaking on a remote backend", () => {
-    mockUseReader.mockReturnValue({ read: vi.fn(), stop: vi.fn(), speaking: true, remote: true });
+    mockUseReader.mockReturnValue({ read: vi.fn(), stop: vi.fn(), speaking: true, remote: true, masked: true });
     const html = renderToStaticMarkup(<ReadAloud text="Hello world" />);
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('aria-label="Stop reading"');

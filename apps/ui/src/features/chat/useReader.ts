@@ -3,6 +3,8 @@ import { useApi } from "../../shared/api/context";
 import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { useHotkey } from "../../shared/lib/useHotkey";
+import { useConfig } from "../settings/api";
+import { cloudMaskingMode } from "../settings/model/privacy";
 import { useVoiceStatus } from "./api";
 import { playSpeech } from "./voice/playback";
 import { type ReaderDeps, readAloud } from "./voice/reader";
@@ -93,6 +95,9 @@ export function useReader() {
   });
 
   const remote = Boolean(status.data?.tts?.neural && status.data?.tts?.remote);
+  // Whether the engine masks the text it sends there; unknown until the configuration is read.
+  const config = useConfig();
+  const masked = config.isSuccess ? cloudMaskingMode(config.data.effective) !== "off" : undefined;
 
-  return { read, stop, speaking, remote };
+  return { read, stop, speaking, remote, masked };
 }
