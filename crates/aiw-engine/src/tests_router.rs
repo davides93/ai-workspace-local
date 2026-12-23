@@ -1365,6 +1365,8 @@ impl ChatBackend for ModelEchoBackend {
         use futures::StreamExt;
         Ok(futures::stream::iter(vec![
             Ok(ChatDelta::Text(format!("model:{}", req.model))),
+            // Cloud providers report the tokens they used: that sends one more state snapshot.
+            Ok(ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 7, completion_tokens: 3, ..Default::default() })),
             Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
         ])
         .boxed())
@@ -1561,6 +1563,10 @@ async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_en
         snaps.iter().any(|st| st.runtime.as_deref() == Some("remote-openai") && st.model.as_deref() == Some("gpt-4o-mini")),
         "expected StateSnapshot with remote fallback runtime/model, got: {snaps:?}"
     );
+    // The snapshots that follow (token usage) must not put the badge back on the local runtime.
+    assert!(snaps.iter().any(|st| st.usage.is_some()), "the backend reports usage: {snaps:?}");
+    let last_named = snaps.iter().rev().find(|st| st.runtime.is_some()).unwrap();
+    assert_eq!((last_named.runtime.as_deref(), last_named.model.as_deref()), (Some("remote-openai"), Some("gpt-4o-mini")), "{snaps:?}");
     // Persisted history must contain the cloud escalation audit message before the assistant reply,
     // and LLM prompt history (to_msgs) must omit it on subsequent turns.
     let persisted = e.messages(&s.id).unwrap();

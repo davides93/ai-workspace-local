@@ -296,7 +296,8 @@ async fn vision_and_long_context_escalations_switch_only_the_needing_turn() {
         snapshots.iter().any(|s| s.runtime.as_deref() == Some("remote-openai") && s.model.as_deref() == Some("cloud-long")),
         "expected StateSnapshot with escalated cloud runtime/model, got: {snapshots:?}"
     );
-    let last_snap = snapshots.last().expect("at least one StateSnapshot");
+    // Later snapshots (usage) do not repeat runtime and model: the last one that names them is what the clients show.
+    let last_snap = snapshots.iter().rev().find(|s| s.runtime.is_some()).expect("at least one StateSnapshot with a runtime");
     assert_eq!(last_snap.runtime.as_deref(), Some("remote-openai"));
     assert_eq!(last_snap.model.as_deref(), Some("cloud-long"));
 
