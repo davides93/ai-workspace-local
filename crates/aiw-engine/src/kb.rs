@@ -808,6 +808,24 @@ impl Engine {
 
         let walked: HashSet<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
         let had_documents = existing_by_source.values().any(|d| d.folder_id.as_deref() == Some(folder.id.as_str()));
+        // Signatures of ready documents in this folder whose paths vanished during this walk.
+        // If one of them had the same (size, mtime_ns) as a surviving path, it may have been
+        // renamed over that path within the same filesystem timestamp tick; skip the mtime/size
+        // fast path for that file so sha256 verification and move detection still run.
+        let mut missing_signatures: HashSet<(u64, i64)> = HashSet::new();
+        let mut missing_unknown_mtime_sizes: HashSet<u64> = HashSet::new();
+        for d in existing_by_source.values() {
+            if d.status == "ready" && d.folder_id.as_deref() == Some(folder.id.as_str()) && !walked.contains(&d.source) {
+                match d.mtime_ns {
+                    Some(m) => {
+                        missing_signatures.insert((d.size, m));
+                    }
+                    None => {
+                        missing_unknown_mtime_sizes.insert(d.size);
+                    }
+                }
+            }
+        }
         let mut keep_sources: HashSet<String> = HashSet::with_capacity(files.len());
         let mut cancelled = false;
         let mut pending: Vec<(String, KbPreparedDocument)> = Vec::with_capacity(INGEST_BATCH_MAX_DOCS);
@@ -826,11 +844,14 @@ impl Engine {
 
             // Fast path: unchanged (source, size, mtime_ns) on a ready document linked to this folder -> skip reading!
             if let Some(existing) = existing_by_source.get(&source) {
+                let maybe_overwritten_by_rename = file.mtime_ns.is_some_and(|m| missing_signatures.contains(&(file.size, m)))
+                    || missing_unknown_mtime_sizes.contains(&file.size);
                 if existing.status == "ready"
                     && existing.size == file.size
                     && existing.mtime_ns.is_some()
                     && existing.mtime_ns == file.mtime_ns
                     && existing.folder_id.as_deref() == Some(folder.id.as_str())
+                    && !maybe_overwritten_by_rename
                 {
                     self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
                         j.done += 1;
