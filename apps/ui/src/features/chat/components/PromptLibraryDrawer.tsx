@@ -337,7 +337,7 @@ export function PromptLibraryDrawer({
       <div className="ws-prompts-list">
         {isPending ? (
           <SkeletonLines lines={4} />
-        ) : isError ? (
+        ) : isError && prompts.length === 0 ? (
           <div className="ws-prompts-error" role="alert">
             <Icon name="alert" size={18} className="ws-prompts-error-icon" />
             <div className="ws-prompts-error-body">

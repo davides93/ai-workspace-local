@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
-import { renderApp } from "../../test-utils/render";
+import { renderApp, renderIn } from "../../test-utils/render";
+import { PromptLibraryDrawer } from "./components/PromptLibraryDrawer";
 
 const composer = () => screen.getByRole("textbox", { name: "Messaggio" }) as HTMLTextAreaElement;
 
@@ -309,5 +310,45 @@ describe("Prompt library, slash commands, variable modal, and pinned starters", 
     await waitFor(() => expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull());
     await waitFor(() => expect(composer()).toHaveAttribute("placeholder", "Scrivi un messaggio temporaneo…"));
     expect(composer().value).toBe("");
+  });
+
+  it.each(["cosa fa l'endpoint /chat", "guarda in /cronologia", "scrivi il simbolo /"])(
+    "sends «%s» with Enter: the built-in command does not take over an ordinary message",
+    async (text) => {
+      localStorage.clear(); // no draft left by the previous case
+      sessionStorage.clear();
+      const api = new MockTransport();
+      vi.spyOn(api, "prompts").mockResolvedValue([]);
+      const startRun = vi.spyOn(api, "startRun");
+      const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+      const box = composer();
+      await waitFor(() => expect(box).toBeEnabled());
+
+      await user.type(box, text);
+      expect(screen.queryByRole("option", { name: /\/temporary/ })).toBeNull();
+      await user.keyboard("{Enter}");
+
+      await waitFor(() => expect(startRun).toHaveBeenCalled());
+      expect(startRun.mock.calls[0][1]).toBe(text);
+    },
+  );
+
+  it("keeps the cached prompts on screen when only a background refresh fails", async () => {
+    const api = new MockTransport();
+    const prompts = await api.prompts();
+    renderIn(
+      <PromptLibraryDrawer
+        mode="drawer"
+        prompts={prompts}
+        isError
+        error={new TypeError("Failed to fetch")}
+        draftText=""
+        onInsert={() => {}}
+        onClose={() => {}}
+      />,
+      api,
+    );
+    expect(screen.getByText("/summarize")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

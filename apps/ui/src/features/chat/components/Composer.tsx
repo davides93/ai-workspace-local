@@ -157,9 +157,12 @@ export const Composer = memo(function Composer({
   const filteredSlash = useMemo(() => {
     if (!slashTrigger || !slashPrompts) return [];
     const q = slashTrigger.query.toLowerCase();
-    if (!q) return slashPrompts.slice(0, 8);
+    // A built-in command acts instead of inserting text: offer it only when the start of its name is typed, so that
+    // Enter after an ordinary «/word» (or a lone «/») still sends the message.
+    if (!q) return slashPrompts.filter((item) => item.kind !== "builtin").slice(0, 8);
     return slashPrompts
       .filter((item) => {
+        if (item.kind === "builtin") return item.slug.startsWith(q);
         if (
           item.slug.toLowerCase().includes(q) ||
           item.title.toLowerCase().includes(q) ||
