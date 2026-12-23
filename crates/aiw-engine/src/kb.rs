@@ -373,10 +373,12 @@ fn validate_watch_interval(interval_secs: u64) -> Result<u64> {
 
 /// Walks a watched folder once without following symlinks, collecting `(path, rel_name, size, mtime_ns)`
 /// and enforcing `MAX_FILES`, `MAX_FILE_BYTES`, and `EXTENSIONS`. Blocking.
-fn walk_folder_with(root: &Path, max_files: usize) -> (Vec<WalkedFile>, Vec<KbSkipped>, usize) {
+/// The last value is false when something could not be read: files may be missing from the list.
+fn walk_folder_with(root: &Path, max_files: usize) -> (Vec<WalkedFile>, Vec<KbSkipped>, usize, bool) {
     let mut files = vec![];
     let mut skipped = vec![];
     let mut skipped_total = 0usize;
+    let mut complete = true;
     let mut skip = |name: String, reason: String, skipped: &mut Vec<KbSkipped>| {
         skipped_total += 1;
         if skipped.len() < MAX_SKIPPED_SHOWN {
@@ -385,7 +387,10 @@ fn walk_folder_with(root: &Path, max_files: usize) -> (Vec<WalkedFile>, Vec<KbSk
     };
     let walker = ignore::WalkBuilder::new(root).follow_links(false).sort_by_file_path(|a, b| a.cmp(b)).build();
     for entry in walker {
-        let Ok(entry) = entry else { continue };
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
         if !entry.file_type().is_some_and(|t| t.is_file()) {
             continue;
         }
@@ -399,10 +404,13 @@ fn walk_folder_with(root: &Path, max_files: usize) -> (Vec<WalkedFile>, Vec<KbSk
             Ok(m) if m.len() > MAX_FILE_BYTES => skip(rel, format!("più grande di {} MB", MAX_FILE_BYTES >> 20), &mut skipped),
             Ok(_) if files.len() >= max_files => skip(rel, format!("oltre il limite di {max_files} file per cartella"), &mut skipped),
             Ok(m) => files.push(WalkedFile { path: path.to_path_buf(), name: rel, size: m.len(), mtime_ns: mtime_ns_of(&m) }),
-            Err(e) => skip(rel, format!("non leggibile: {e}"), &mut skipped),
+            Err(e) => {
+                complete = false;
+                skip(rel, format!("non leggibile: {e}"), &mut skipped);
+            }
         }
     }
-    (files, skipped, skipped_total)
+    (files, skipped, skipped_total, complete)
 }
 
 enum PrepareResult {
@@ -763,7 +771,7 @@ impl Engine {
 
         let walk_root = root.clone();
         let walk_res = tokio::task::spawn_blocking(move || walk_folder_with(&walk_root, MAX_FILES)).await;
-        let (files, skipped, skipped_total) = match walk_res {
+        let (files, skipped, skipped_total, complete) = match walk_res {
             Ok(v) => v,
             Err(e) => {
                 let msg = format!("lettura della cartella interrotta: {e}");
@@ -783,7 +791,7 @@ impl Engine {
             j.skipped_total = skipped_total;
         });
 
-        let existing_by_source: HashMap<String, KbFolderDocMeta> =
+        let mut existing_by_source: HashMap<String, KbFolderDocMeta> =
             match self.0.store.kb_folder_doc_meta(&folder.collection_id, UPLOADED_SOURCE) {
                 Ok(rows) => rows.into_iter().map(|r| (r.source.clone(), r)).collect(),
                 Err(e) => {
@@ -798,6 +806,8 @@ impl Engine {
                 }
             };
 
+        let walked: HashSet<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
+        let had_documents = existing_by_source.values().any(|d| d.folder_id.as_deref() == Some(folder.id.as_str()));
         let mut keep_sources: HashSet<String> = HashSet::with_capacity(files.len());
         let mut cancelled = false;
         let mut pending: Vec<(String, KbPreparedDocument)> = Vec::with_capacity(INGEST_BATCH_MAX_DOCS);
@@ -908,6 +918,30 @@ impl Engine {
                 }
             }
 
+            // The same content under a path that is gone: the file was renamed or moved (maybe over
+            // another one). Its document follows it, or the cleanup below would remove it.
+            let moved_from = existing_by_source
+                .values()
+                .find(|d| {
+                    d.status == "ready"
+                        && d.sha256 == sha256
+                        && d.folder_id.as_deref() == Some(folder.id.as_str())
+                        && !walked.contains(&d.source)
+                        && (complete || matches!(Path::new(&d.source).try_exists(), Ok(false)))
+                })
+                .map(|d| d.source.clone());
+            if let Some(mut doc) = moved_from.and_then(|old| existing_by_source.remove(&old)) {
+                if self.0.store.kb_document_move(&doc.id, &folder.id, &source, &label, size, mtime_ns).is_ok() {
+                    doc.source = source.clone();
+                    existing_by_source.insert(source, doc);
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
+                        j.unchanged += 1;
+                    });
+                    continue;
+                }
+            }
+
             let (kind, mime) = detect(&label, "", &bytes);
             if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
                 self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
@@ -956,7 +990,14 @@ impl Engine {
         // Prune deleted files only when the sync completed without cancellation.
         let mut sync_error: Option<String> = None;
         if !cancelled {
-            if let Err(e) = self.0.store.kb_prune_folder_documents(&folder.id, &keep_sources, UPLOADED_SOURCE) {
+            if !complete {
+                sync_error = Some("Alcuni file o cartelle non si leggono: in questa sincronizzazione non è stato eliminato nulla.".into());
+            } else if walked.is_empty() && had_documents {
+                sync_error = Some(
+                    "La cartella non mostra più nessun file: i documenti già indicizzati restano. Se li hai cancellati davvero, rimuovili dalla raccolta."
+                        .into(),
+                );
+            } else if let Err(e) = self.0.store.kb_prune_folder_documents(&folder.id, &keep_sources, UPLOADED_SOURCE) {
                 sync_error = Some(e.to_string());
             }
         }

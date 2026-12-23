@@ -1300,3 +1300,102 @@ async fn watched_folder_does_not_follow_symlinks() {
     assert_eq!(docs2.len(), 1);
     assert_eq!(docs2[0].name, "inside.txt");
 }
+
+/// A collection with one manually synced folder, already indexed.
+async fn watched(e: &Engine, folder: &std::path::Path) -> (String, String) {
+    let col = e.kb_create_collection(KbCollectionCreate { name: "Watched".into(), description: None }).unwrap();
+    let body = KbWatchedFolderCreate { path: folder.to_string_lossy().into_owned(), auto_sync: Some(false), interval_secs: Some(0) };
+    let res = e.kb_add_watched_folder(&col.id, body, true).await.unwrap();
+    e.kb_wait_idle().await;
+    (col.id, res.folder.id)
+}
+
+async fn resync(e: &Engine, col: &str, folder_id: &str) -> (Vec<String>, String) {
+    e.kb_sync_watched_folder(folder_id, true).unwrap();
+    e.kb_wait_idle().await;
+    let mut names: Vec<String> = e.kb_documents(col).unwrap().into_iter().map(|d| d.name).collect();
+    names.sort();
+    (names, e.kb_watched_folders(col).unwrap()[0].last_status.clone().unwrap())
+}
+
+#[tokio::test]
+async fn a_renamed_or_moved_file_keeps_its_document() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("lease.txt"), "Monthly rent is 750 euros.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+    let id = e.kb_documents(&col).unwrap()[0].id.clone();
+
+    std::fs::create_dir(folder.path().join("archive")).unwrap();
+    std::fs::rename(folder.path().join("lease.txt"), folder.path().join("archive/lease-2026.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await, (vec!["archive/lease-2026.txt".to_string()], "ok".to_string()));
+    assert_eq!(e.kb_documents(&col).unwrap()[0].id, id);
+    assert_eq!(e.kb_search("750 euros", Some(&col), 5).await.unwrap().hits.len(), 1);
+}
+
+#[tokio::test]
+async fn deleting_the_indexed_one_of_two_equal_files_keeps_the_content() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.txt"), "Same text in two files.").unwrap();
+    std::fs::write(folder.path().join("b.txt"), "Same text in two files.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::remove_file(folder.path().join("a.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await.0, vec!["b.txt".to_string()]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nothing_is_removed_when_part_of_the_folder_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    let private = folder.path().join("private");
+    std::fs::create_dir(&private).unwrap();
+    std::fs::write(private.join("secret.txt"), "Kept in the locked folder.").unwrap();
+    std::fs::write(folder.path().join("open.txt"), "An ordinary note.").unwrap();
+    std::fs::write(folder.path().join("gone.txt"), "To be deleted.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::remove_file(folder.path().join("gone.txt")).unwrap();
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Permissions do not stop root.
+    if std::fs::read_dir(&private).is_ok() {
+        return;
+    }
+    let result = resync(&e, &col, &folder_id).await;
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let all = ["gone.txt", "open.txt", "private/secret.txt"].map(String::from).to_vec();
+    assert_eq!(result, (all, "error".to_string()));
+
+    // Once readable again, the deletion goes through.
+    let now = ["open.txt", "private/secret.txt"].map(String::from).to_vec();
+    assert_eq!(resync(&e, &col, &folder_id).await, (now, "ok".to_string()));
+}
+
+#[tokio::test]
+async fn nothing_is_removed_when_the_folder_shows_no_file_at_all() {
+    // An empty mount point looks exactly like this.
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("only.txt"), "The only document.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::remove_file(folder.path().join("only.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await, (vec!["only.txt".to_string()], "error".to_string()));
+}
+
+#[tokio::test]
+async fn a_file_renamed_over_another_takes_its_place() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("current.txt"), "The old rent is 700 euros.").unwrap();
+    std::fs::write(folder.path().join("draft.txt"), "The new rent is 800 euros.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::rename(folder.path().join("draft.txt"), folder.path().join("current.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await, (vec!["current.txt".to_string()], "ok".to_string()));
+    assert_eq!(e.kb_search("800", Some(&col), 5).await.unwrap().hits.len(), 1);
+    assert!(e.kb_search("700", Some(&col), 5).await.unwrap().hits.is_empty());
+}

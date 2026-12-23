@@ -916,6 +916,21 @@ impl Store {
         Ok(())
     }
 
+    /// The file of a document was renamed or moved: same content, new path and name. A document
+    /// of the same folder that was at that path is replaced.
+    pub fn kb_document_move(&self, id: &str, folder_id: &str, source: &str, name: &str, size: u64, mtime_ns: Option<i64>) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(db)?;
+        tx.execute("DELETE FROM kb_documents WHERE folder_id = ?1 AND source = ?2 AND id != ?3", params![folder_id, source, id])
+            .map_err(db)?;
+        tx.execute(
+            "UPDATE kb_documents SET source = ?2, name = ?3, size = ?4, mtime_ns = ?5 WHERE id = ?1",
+            params![id, source, name, size as i64, mtime_ns],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
     /// Deletes documents linked to `folder_id` whose `source` is no longer in `keep_sources`.
     /// Never deletes uploaded documents (`uploaded_source`). Cascades to `kb_chunks` and `kb_chunks_fts`.
     pub fn kb_prune_folder_documents(&self, folder_id: &str, keep_sources: &HashSet<String>, uploaded_source: &str) -> Result<usize> {
