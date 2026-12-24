@@ -9,11 +9,13 @@ import { renderApp } from "../../test-utils/render";
 const initialLlama = mockRuntimes.find((r) => r.id === "llama-server");
 const initialLlamaStatus = initialLlama?.status ?? "running";
 const initialLlamaModels = [...(initialLlama?.loaded_models ?? [])];
+const initialLlamaManaged = initialLlama?.managed;
 
 afterEach(() => {
   if (initialLlama) {
     initialLlama.status = initialLlamaStatus;
     initialLlama.loaded_models = [...initialLlamaModels];
+    initialLlama.managed = initialLlamaManaged;
   }
 });
 
@@ -55,5 +57,17 @@ describe("ChatHeader one-click local model eject", () => {
     const ejectBtn = await screen.findByTestId("chat-eject-btn", undefined, { timeout: 5000 });
     expect(ejectBtn).toBeDisabled();
     expect(ejectBtn).toHaveAttribute("title", expect.stringMatching(/Attendi/));
+  });
+
+  it("offers neither Eject nor auto-unload for a server AIW did not start", async () => {
+    const api = new MockTransport();
+    // Ollama or LM Studio already open: `unload` does nothing there and the models listed stay installed.
+    if (initialLlama) Object.assign(initialLlama, { managed: false });
+
+    await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+
+    expect(await screen.findByText(/^Locale$/, undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-eject-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("chat-auto-unload")).not.toBeInTheDocument();
   });
 });

@@ -450,17 +450,20 @@ export class MockTransport implements Transport {
       r.status = "starting";
       await sleep(900);
       r.status = "running";
+      r.managed = true;
       r.status_detail = r.accelerators[0]?.toUpperCase() + " · pronto";
       if (opts?.model) r.loaded_models = [opts.model];
     } else if (action === "stop") {
       r.status = "stopped";
       r.status_detail = undefined;
       r.loaded_models = [];
+      r.managed = false;
     } else if (action === "unload") {
       r.loaded_models = [];
       if (r.kind === "sidecar") {
         r.status = "available";
         r.status_detail = undefined;
+        r.managed = false;
       }
     }
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: `runtime.${action}`, detail: r.name });

@@ -439,3 +439,204 @@ async fn team_state_is_not_offered_outside_teams() {
     wait_finished(&e, &run).await;
     assert!(!backend.requests.lock().unwrap()[0].tools.iter().any(|t| t.function.name == "team_state"));
 }
+
+/// OpenAI-compatible server: the first chat asks for `write_file`, the next ones answer in text.
+/// Transcriptions wait for `release`, so a test can look at the runtime while one is running.
+async fn fake_sidecar(release: Arc<tokio::sync::Notify>, transcribing: Arc<tokio::sync::Notify>) -> String {
+    use axum::routing::{get, post};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = axum::Router::new()
+        .route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "m"}]})) }))
+        .route(
+            "/v1/chat/completions",
+            post(move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let (delta, reason) = if n == 0 {
+                        let call = json!({"index": 0, "id": "c1", "type": "function", "function": {
+                            "name": "write_file", "arguments": "{\"path\":\"nota.md\",\"content\":\"x\"}"}});
+                        (json!({"tool_calls": [call]}), "tool_calls")
+                    } else {
+                        (json!({"content": "Fatto."}), "stop")
+                    };
+                    let body = format!(
+                        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices": [{"delta": delta}]}),
+                        json!({"choices": [{"delta": {}, "finish_reason": reason}]})
+                    );
+                    ([("content-type", "text/event-stream")], body)
+                }
+            }),
+        )
+        .route(
+            "/v1/audio/transcriptions",
+            post(move || {
+                let (release, transcribing) = (release.clone(), transcribing.clone());
+                async move {
+                    transcribing.notify_one();
+                    release.notified().await;
+                    axum::Json(json!({"text": "ciao"}))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/v1")
+}
+
+const ONE_HOUR: Duration = Duration::from_secs(3600);
+
+async fn make_idle(e: &Engine, runtime: &str) {
+    let long_ago = std::time::Instant::now().checked_sub(ONE_HOUR * 2).expect("host up for two hours");
+    e.0.runtimes.set_sidecar_last_used_for_test(runtime, long_ago).await;
+}
+
+/// A platform system model that is not ready (see `register_system_runtime`).
+struct SystemModelNotReady;
+
+#[async_trait::async_trait]
+impl aiw_runtimes::ChatBackend for SystemModelNotReady {
+    async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+        Ok(vec![])
+    }
+    async fn chat(
+        &self,
+        _: aiw_runtimes::ChatRequest,
+        _: tokio_util::sync::CancellationToken,
+    ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+        Err(aiw_core::Error::Runtime("system model not ready".into()))
+    }
+}
+
+/// The runner takes its lease before the first request, when the system model is still the
+/// active backend: the local model that answers instead must be held all the same.
+#[tokio::test]
+async fn a_run_that_fell_back_to_a_local_model_keeps_that_sidecar() {
+    for cancel in [false, true] {
+        let (e, _d, _w) = engine(vec![]).await;
+        let url = fake_sidecar(Default::default(), Default::default()).await;
+        e.0.runtimes.register_running_sidecar_for_test("llama-server", &url, Some("m")).await;
+        std::fs::write(e.0.models_dir.join("m.gguf"), b"GGUF").unwrap();
+        assert_eq!(e.local_fallback_model().as_deref(), Some("m"));
+        for (id, runtime, model) in [("m", "llama-server", "m"), ("default", "apple-fm", "system")] {
+            e.save_profile(InferenceProfile {
+                id: id.into(),
+                name: id.into(),
+                description: None,
+                runtime_id: runtime.into(),
+                model: model.into(),
+                params: InferenceParams::default(),
+            })
+            .unwrap();
+        }
+        e.register_system_runtime("apple-fm", Arc::new(SystemModelNotReady));
+        let s = e.create_session("operator", None).unwrap();
+        let run = e.start_run(&s.id, "Crea una nota".into()).await.unwrap();
+        for _ in 0..200 {
+            if !e.approvals().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let approval = e.approvals().first().expect("approval was requested").id.clone();
+
+        make_idle(&e, "llama-server").await;
+        assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty(), "stopped under a run that waits for approval");
+        let err = e.0.runtimes.unload("llama-server").await.unwrap_err();
+        assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
+
+        if cancel {
+            e.cancel_run(&run).unwrap();
+        } else {
+            e.respond_approval(&approval, true, false).unwrap();
+        }
+        wait_finished(&e, &run).await;
+
+        // Nothing is left holding the fallback once the run is over: "Eject" works again.
+        let mut ejected = false;
+        for _ in 0..100 {
+            if e.0.runtimes.unload("llama-server").await.is_ok() {
+                ejected = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(ejected, "still held after the run (cancel={cancel})");
+    }
+}
+
+#[tokio::test]
+async fn a_run_waiting_for_approval_keeps_its_sidecar() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let url = fake_sidecar(Default::default(), Default::default()).await;
+    e.0.runtimes.register_running_sidecar_for_test("llama-server", &url, Some("m")).await;
+    e.save_profile(InferenceProfile {
+        id: "default".into(),
+        name: "Sidecar".into(),
+        description: None,
+        runtime_id: "llama-server".into(),
+        model: "m".into(),
+        params: InferenceParams::default(),
+    })
+    .unwrap();
+    let s = e.create_session("operator", None).unwrap();
+    let run = e.start_run(&s.id, "Crea una nota".into()).await.unwrap();
+    for _ in 0..200 {
+        if !e.approvals().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let approval = e.approvals().first().expect("approval was requested").id.clone();
+
+    make_idle(&e, "llama-server").await;
+    assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty(), "stopped under a run that waits for approval");
+    let err = e.0.runtimes.unload("llama-server").await.unwrap_err();
+    assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
+
+    e.respond_approval(&approval, true, false).unwrap();
+    wait_finished(&e, &run).await;
+    let sess = e.sessions().unwrap().into_iter().find(|x| x.id == s.id).unwrap();
+    assert_eq!(sess.last_status.as_deref(), Some("succeeded"));
+
+    // Nothing is left holding the runtime once the run is over.
+    let mut reaped = Vec::new();
+    for _ in 0..100 {
+        make_idle(&e, "llama-server").await;
+        reaped = e.0.runtimes.reap_idle(ONE_HOUR).await;
+        if !reaped.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(reaped, vec!["llama-server".to_string()]);
+}
+
+#[tokio::test]
+async fn a_transcription_in_progress_keeps_its_sidecar() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let transcribing = Arc::new(tokio::sync::Notify::new());
+    let url = fake_sidecar(release.clone(), transcribing.clone()).await;
+    e.0.runtimes.register_running_sidecar_for_test("localai", &url, None).await;
+    e.set_config("global", "voice.stt_runtime", json!("localai")).unwrap();
+    make_idle(&e, "localai").await;
+
+    let engine = e.clone();
+    let job = tokio::spawn(async move { engine.transcribe(b"audio", "audio/wav", None).await });
+    transcribing.notified().await;
+
+    make_idle(&e, "localai").await;
+    assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty(), "stopped during a transcription");
+    let err = e.0.runtimes.unload("localai").await.unwrap_err();
+    assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
+
+    release.notify_one();
+    assert_eq!(job.await.unwrap().unwrap().text, "ciao");
+    // The transcription counted as use: the idle clock starts again from its end.
+    assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty());
+    make_idle(&e, "localai").await;
+    assert_eq!(e.0.runtimes.reap_idle(ONE_HOUR).await, vec!["localai".to_string()]);
+}

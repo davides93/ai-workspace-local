@@ -38,6 +38,8 @@ struct Status {
     endpoint: Option<String>,
     loaded: Vec<String>,
     loaded_sizes: BTreeMap<String, u64>,
+    /// AIW holds the model itself (a process it started or an in-process engine), so it can unload it.
+    managed: bool,
 }
 
 pub struct RuntimeRegistry {
@@ -64,6 +66,8 @@ pub struct RuntimeRegistry {
     start_locks: StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Chat requests in flight per sidecar runtime (see [`Tracked`]).
     inflight: StdMutex<HashMap<String, Arc<AtomicUsize>>>,
+    /// Holders of a runtime between requests (see [`ChatBackend::lease`]).
+    leases: StdMutex<HashMap<String, Arc<AtomicUsize>>>,
     /// Python virtual environment AIW manages for pip-installed runtimes (MLX…).
     pyenv: RwLock<PathBuf>,
     /// Guided installations, one per runtime (the last one is kept for the UI).
@@ -105,6 +109,7 @@ impl RuntimeRegistry {
             privacy_defaults_provider: RwLock::new(None),
             start_locks: StdMutex::new(HashMap::new()),
             inflight: StdMutex::new(HashMap::new()),
+            leases: StdMutex::new(HashMap::new()),
             pyenv: RwLock::new(pyenv),
             installs: StdMutex::new(HashMap::new()),
             trainers: trainer::builtin(),
@@ -315,6 +320,7 @@ impl RuntimeRegistry {
                 status: "running".into(),
                 endpoint: Some(endpoint.to_string()),
                 loaded: model.map(|m| vec![m.to_string()]).unwrap_or_default(),
+                managed: true,
                 ..Default::default()
             },
         );
@@ -332,10 +338,10 @@ impl RuntimeRegistry {
     /// Registers an in-process backend (FFI engine or platform plugin) for an embedded/system runtime.
     pub fn register_bridge(&self, id: &str, backend: Arc<dyn ChatBackend>) {
         self.bridges.write().unwrap().insert(id.to_string(), backend);
-        self.status
-            .write()
-            .unwrap()
-            .insert(id.to_string(), Status { status: "running".into(), detail: Some("motore in-process".into()), ..Default::default() });
+        self.status.write().unwrap().insert(
+            id.to_string(),
+            Status { status: "running".into(), detail: Some("motore in-process".into()), managed: true, ..Default::default() },
+        );
     }
 
     /// Loads persisted user settings (validated against each manifest schema).
@@ -458,6 +464,7 @@ impl RuntimeRegistry {
                     status: "running".into(),
                     detail: Some("motore in-process".into()),
                     loaded: b.loaded_models(),
+                    managed: true,
                     ..Default::default()
                 },
                 Err(why) => Status { status: "installable".into(), detail: Some(why), ..Default::default() },
@@ -474,6 +481,7 @@ impl RuntimeRegistry {
                     endpoint: Some(endpoint),
                     loaded,
                     loaded_sizes,
+                    managed: true,
                 };
             }
         }
@@ -492,6 +500,7 @@ impl RuntimeRegistry {
                             endpoint: Some(ep),
                             loaded: models,
                             loaded_sizes: sizes,
+                            managed: false,
                         };
                     }
                 }
@@ -613,6 +622,7 @@ impl RuntimeRegistry {
             privacy,
             cost_tier,
             is_external,
+            managed: s.managed,
         })
     }
 
@@ -680,6 +690,21 @@ impl RuntimeRegistry {
     }
 
     /// Number of chat/embedding requests currently in flight on `id`.
+    fn lease_counter(&self, id: &str) -> Arc<AtomicUsize> {
+        self.leases.lock().unwrap().entry(id.to_string()).or_default().clone()
+    }
+
+    fn leased(&self, id: &str) -> bool {
+        self.lease_counter(id).load(Ordering::SeqCst) > 0
+    }
+
+    /// Counts work done on `id` outside its chat backends (a transcription) as a request in
+    /// flight, until the returned guard is dropped.
+    pub async fn hold_use(&self, id: &str) -> InflightGuard {
+        let last_used = self.supervisor.last_used_handle(id).await;
+        InflightGuard::new(&self.inflight_counter(id), &last_used)
+    }
+
     pub fn inflight_count(&self, id: &str) -> usize {
         self.inflight.lock().unwrap().get(id).map(|c| c.load(Ordering::SeqCst)).unwrap_or(0)
     }
@@ -901,6 +926,10 @@ impl RuntimeRegistry {
             )));
         }
         let bridge = self.bridges.read().unwrap().get(id).cloned();
+        // An in-process engine reloads by itself; a stopped sidecar would break the run holding it.
+        if bridge.is_none() && self.leased(id) && self.supervisor.is_running(id).await {
+            return Err(Error::Conflict(format!("{} è in uso da un'esecuzione: attendi la fine o annullala", m.name)));
+        }
         if let Some(b) = bridge {
             if b.unload() {
                 tracing::info!(runtime = %id, "in-process model unloaded");
@@ -924,7 +953,10 @@ impl RuntimeRegistry {
 
         // 1. Managed sidecars spawned by AIW.
         for id in self.supervisor.running_ids().await {
-            if self.inflight_count(&id) > 0 {
+            // Only chat and embedding requests are counted: an RPC worker or a speech server
+            // would look idle while in use.
+            let counted = self.manifest(&id).is_ok_and(|m| m.capabilities.iter().any(|c| c == "chat" || c == "embeddings"));
+            if !counted || self.inflight_count(&id) > 0 || self.leased(&id) {
                 continue;
             }
             let Some(idle) = self.supervisor.idle_duration(&id).await else {
@@ -935,7 +967,7 @@ impl RuntimeRegistry {
             }
             let lock = self.start_lock(&id);
             let _guard = lock.lock().await;
-            if self.inflight_count(&id) > 0 {
+            if self.inflight_count(&id) > 0 || self.leased(&id) {
                 continue;
             }
             if !self.supervisor.idle_duration(&id).await.is_some_and(|d| d >= ttl) {
@@ -1029,6 +1061,7 @@ impl RuntimeRegistry {
                 if self.supervisor.is_running(id).await {
                     if let Some((ep, served)) = self.supervisor.endpoint(id).await {
                         if model.is_none() || served.as_deref() == model {
+                            self.supervisor.touch(id).await;
                             return Ok(target(ep));
                         }
                     }
@@ -1120,7 +1153,13 @@ impl RuntimeRegistry {
         if let Some(b) = bridge {
             let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
             let b = gpu_layers.and_then(|g| b.with_gpu_layers(g)).unwrap_or(b);
-            let b: Arc<dyn ChatBackend> = Arc::new(Tracked { inner: b, inflight: self.inflight_counter(id), last_used: None, ctx: None });
+            let b: Arc<dyn ChatBackend> = Arc::new(Tracked {
+                inner: b,
+                inflight: self.inflight_counter(id),
+                leases: self.lease_counter(id),
+                last_used: None,
+                ctx: None,
+            });
             if let Ok(m) = self.manifest(id) {
                 if self.is_external_runtime(id) {
                     let settings = self.settings(id).unwrap_or_default();
@@ -1239,7 +1278,13 @@ impl RuntimeRegistry {
             }
         }
         if let Some(b) = self.bridges.read().unwrap().get(id).cloned() {
-            return Some(Arc::new(Tracked { inner: b, inflight: self.inflight_counter(id), last_used: None, ctx: None }));
+            return Some(Arc::new(Tracked {
+                inner: b,
+                inflight: self.inflight_counter(id),
+                leases: self.lease_counter(id),
+                last_used: None,
+                ctx: None,
+            }));
         }
         let m = self.manifest(id).ok()?;
         self.check_egress(&m).ok()?;
@@ -1280,6 +1325,7 @@ impl RuntimeRegistry {
         Arc::new(Tracked {
             inner: make_backend(m, endpoint, api_key, timeout, served_name),
             inflight: self.inflight_counter(id),
+            leases: self.lease_counter(id),
             last_used: self.supervisor.last_used_handle(id).await,
             ctx: self.supervisor.served_ctx(id).await,
         })
@@ -1291,12 +1337,15 @@ impl RuntimeRegistry {
 struct Tracked {
     inner: Arc<dyn ChatBackend>,
     inflight: Arc<AtomicUsize>,
+    /// Kept apart from `inflight`: a lease does not forbid a restart for a larger context.
+    leases: Arc<AtomicUsize>,
     last_used: Option<Arc<StdMutex<Instant>>>,
     /// Context window the sidecar was launched with.
     ctx: Option<u32>,
 }
 
-struct InflightGuard {
+/// One unit of use of a runtime, from creation to drop.
+pub struct InflightGuard {
     inflight: Arc<AtomicUsize>,
     last_used: Option<Arc<StdMutex<Instant>>>,
 }
@@ -1322,6 +1371,12 @@ impl Drop for InflightGuard {
 
 #[async_trait::async_trait]
 impl ChatBackend for Tracked {
+    /// Counts here and on whatever `inner` holds: a system model behind a bridge may have
+    /// moved on to a local runtime, which must be held too.
+    fn lease(&self) -> Option<crate::types::Lease> {
+        Some(Box::new((InflightGuard::new(&self.leases, &self.last_used), self.inner.lease())))
+    }
+
     async fn list_models(&self) -> Result<Vec<String>> {
         self.inner.list_models().await
     }
@@ -1560,6 +1615,18 @@ mod tests {
         // Backward compatibility: empty `loaded_model_sizes` is omitted from serialized JSON.
         let v = serde_json::to_value(&info).unwrap();
         assert!(v.get("loaded_model_sizes").is_none());
+    }
+
+    #[tokio::test]
+    async fn only_a_server_aiw_started_is_reported_as_managed() {
+        let (reg, _dir) = registry("linux");
+        reg.update_settings("ollama", json!({"base_url": fake_ollama().await}).as_object().unwrap().clone()).unwrap();
+        let info = reg.refresh_one("ollama").await.unwrap();
+        assert_eq!((info.status.as_str(), info.managed), ("running", false));
+
+        reg.register_running_sidecar_for_test("llama-server", "http://127.0.0.1:19999", None).await;
+        let info = reg.refresh_one("llama-server").await.unwrap();
+        assert_eq!((info.status.as_str(), info.managed), ("running", true));
     }
 
     /// A virtual environment whose `python` only "imports" the modules in `has`.
@@ -2029,6 +2096,75 @@ mod tests {
         reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - Duration::from_secs(120)).await;
         assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-server".to_string()]);
         assert!(!reg.supervisor.is_running("llama-server").await);
+    }
+
+    /// A system model that is not ready continues on a local sidecar: that sidecar is the one in
+    /// use, whether the lease was taken before the switch (an agent run does) or after it.
+    #[tokio::test]
+    async fn lease_follows_a_system_model_onto_its_local_fallback() {
+        use futures::StreamExt;
+        struct NotReady;
+        #[async_trait::async_trait]
+        impl ChatBackend for NotReady {
+            async fn list_models(&self) -> Result<Vec<String>> {
+                Ok(vec![])
+            }
+            async fn chat(&self, _: ChatRequest, _: CancellationToken) -> Result<crate::types::DeltaStream> {
+                Err(Error::Runtime("system model not ready".into()))
+            }
+        }
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(|| async {
+                ([("content-type", "text/event-stream")], "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let long_ago = Instant::now() - Duration::from_secs(120);
+
+        for before_the_switch in [true, false] {
+            let (reg, _dir) = registry("macos");
+            reg.register_running_sidecar_for_test("llama-server", &url, Some("m")).await;
+            let local = reg.backend_for("llama-server", Some("m"), None, &[], None).await.unwrap();
+            let resolver: crate::FallbackResolver = Arc::new(move |_| {
+                let backend = local.clone();
+                Box::pin(
+                    async move { Some(crate::Fallback { backend, model: "m".into(), prefix: None, in_place: false, on_success: None }) },
+                )
+            });
+            reg.register_bridge("apple-fm", Arc::new(crate::FallbackBackend::new(Arc::new(NotReady), resolver)));
+            let system = reg.backend_for("apple-fm", Some("system"), None, &[], None).await.unwrap();
+
+            let early = before_the_switch.then(|| system.lease());
+            let request = ChatRequest { model: "system".into(), messages: vec![], ..Default::default() };
+            let events = system.chat(request, CancellationToken::new()).await.unwrap().count().await;
+            assert!(events > 0);
+            let lease = early.unwrap_or_else(|| system.lease());
+
+            reg.set_sidecar_last_used_for_test("llama-server", long_ago).await;
+            assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty(), "stopped while held (before_the_switch={before_the_switch})");
+            assert!(matches!(reg.unload("llama-server").await, Err(Error::Conflict(_))), "before_the_switch={before_the_switch}");
+
+            drop(lease);
+            reg.set_sidecar_last_used_for_test("llama-server", long_ago).await;
+            assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-server".to_string()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_reaper_leaves_sidecars_that_serve_no_chat_or_embeddings() {
+        let (reg, _dir) = registry("linux");
+        let long_ago = Instant::now() - Duration::from_secs(120);
+        // An RPC worker is used by another device, a speech server outside the chat path.
+        for id in ["llama-rpc-worker", "whisper-server", "llama-server"] {
+            reg.register_running_sidecar_for_test(id, "http://127.0.0.1:19999", None).await;
+            reg.set_sidecar_last_used_for_test(id, long_ago).await;
+        }
+        assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-server".to_string()]);
+        assert!(reg.supervisor.is_running("llama-rpc-worker").await);
+        assert!(reg.supervisor.is_running("whisper-server").await);
     }
 
     #[tokio::test]

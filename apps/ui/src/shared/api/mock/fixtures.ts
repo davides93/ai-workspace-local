@@ -132,6 +132,7 @@ export const runtimes: RuntimeInfo[] = [
     accelerators: ["cuda", "vulkan", "cpu"],
     capabilities: ["chat", "tools", "vision", "embeddings", "grammar"],
     loaded_models: ["qwen3.5-35b-a3b-q4_k_m"],
+    managed: true,
     settings_schema: llamaSchema,
     settings: {
       ctx_size: 32768,
@@ -187,6 +188,7 @@ export const runtimes: RuntimeInfo[] = [
     accelerators: ["cuda", "metal", "vulkan", "cpu"],
     capabilities: ["stt"],
     loaded_models: ["ggml-large-v3-turbo-q5_0"],
+    managed: true,
     status_detail: "ggml-large-v3-turbo-q5_0",
     install_hint: "winget install ggml.whispercpp",
     homepage: "https://github.com/ggml-org/whisper.cpp",

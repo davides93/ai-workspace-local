@@ -1127,9 +1127,9 @@ export function ChatView() {
               routing={routing}
               cloudMasked={cloudMasked}
               localRuntimeState={localRuntimeState}
-              onEjectLocal={activeRuntime ? handleEjectLocal : undefined}
+              onEjectLocal={activeRuntime?.managed ? handleEjectLocal : undefined}
               ejectPending={ejectPending}
-              idleTtlMinutes={idleTtlMinutes}
+              idleTtlMinutes={activeRuntime?.managed ? idleTtlMinutes : undefined}
               routingMode={headerRoutingMode}
               usage={conv.runState.usage}
               running={conv.running}

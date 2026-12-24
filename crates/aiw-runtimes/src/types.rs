@@ -162,6 +162,9 @@ pub enum ChatDelta {
 
 pub type DeltaStream = BoxStream<'static, Result<ChatDelta>>;
 
+/// Opaque hold on the server behind a backend, released on drop (see [`ChatBackend::lease`]).
+pub type Lease = Box<dyn std::any::Any + Send + Sync>;
+
 /// One inference backend (an adapter instance bound to an endpoint or a native engine).
 #[async_trait]
 pub trait ChatBackend: Send + Sync {
@@ -197,6 +200,11 @@ pub trait ChatBackend: Send + Sync {
     /// layers on GPU, `0` = CPU only). Meant for in-process engines; sidecars receive the
     /// offload count at launch instead, so the default is `None` (no change).
     fn with_gpu_layers(&self, _gpu_layers: i32) -> Option<std::sync::Arc<dyn ChatBackend>> {
+        None
+    }
+    /// Keeps the server behind this backend running while the returned value lives, also between
+    /// requests (an agent run waiting for an approval). `None` when there is nothing to hold.
+    fn lease(&self) -> Option<crate::types::Lease> {
         None
     }
     /// Drops any resident model from an in-process cache to free RAM/VRAM.
