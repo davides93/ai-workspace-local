@@ -460,15 +460,26 @@ fn migrate_v16(conn: &Connection) -> Result<()> {
     if !existing_cols.contains("content_hash") {
         conn.execute_batch("ALTER TABLE turn_versions ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''").map_err(db)?;
     }
-    let pending: Vec<(String, String)> = {
+    // The column is read one row at a time: a BLOB or bytes that are not UTF-8 are that row's error, not the query's.
+    let pending: Vec<(String, rusqlite::Result<String>)> = {
         let mut st = conn.prepare("SELECT id, messages_json FROM turn_versions WHERE content_hash = ''").map_err(db)?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)))).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?
     };
     if !pending.is_empty() {
         let mut upd = conn.prepare("UPDATE turn_versions SET content_hash = ?1 WHERE id = ?2").map_err(db)?;
         for (id, messages_json) in pending {
-            let msgs: Vec<ChatMessage> = serde_json::from_str(&messages_json)?;
+            // A row that cannot be read is left without a hash: it fails when opened, as before, and nothing else does.
+            let read = messages_json
+                .map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<Vec<ChatMessage>>(&text).map_err(|e| e.to_string()));
+            let msgs = match read {
+                Ok(msgs) => msgs,
+                Err(e) => {
+                    tracing::warn!("versione salvata {id} illeggibile, lasciata senza hash del contenuto: {e}");
+                    continue;
+                }
+            };
             let hash = turn_messages_content_hash(&msgs)?;
             upd.execute(params![hash, id]).map_err(db)?;
         }

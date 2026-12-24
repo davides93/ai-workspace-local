@@ -721,3 +721,67 @@ fn migration_v15_to_v16_backfills_turn_version_content_hashes_and_creates_index(
     assert_eq!(dedup.id, "ver_a");
     assert_eq!(s.turn_version_metas("ses_1", "msg_1").unwrap().len(), 2);
 }
+
+#[test]
+fn an_unreadable_turn_version_does_not_stop_the_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v15_bad_turn_version.db");
+    build(&path, 15, 15);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_bad', 'ses_1', 'msg_bad', 1, '2026-11-12T10:36:00Z', '[{\"id\":'),
+                    ('ver_ok', 'ses_1', 'msg_bad', 2, '2026-11-12T10:37:00Z', '[]')",
+            [],
+        )
+        .unwrap();
+
+    let s = Store::open(&path).expect("one unreadable saved version must not keep the app from starting");
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+    let metas = s.turn_version_metas("ses_1", "msg_bad").unwrap();
+    assert_eq!(metas.len(), 2, "the unreadable row is kept as it was");
+    assert_eq!(metas[0].content_hash, "");
+    assert_eq!(metas[1].content_hash, turn_messages_content_hash(&[]).unwrap(), "the rows after it are still filled in");
+}
+
+#[test]
+fn a_turn_version_that_is_not_text_does_not_stop_the_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v15_not_text_turn_version.db");
+    build(&path, 15, 15);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_blob', 'ses_1', 'msg_bad', 1, '2026-11-12T10:36:00Z', x'5b5d'),
+                    ('ver_utf8', 'ses_1', 'msg_bad', 2, '2026-11-12T10:37:00Z', CAST(x'ff' AS TEXT)),
+                    ('ver_ok', 'ses_1', 'msg_bad', 3, '2026-11-12T10:38:00Z', '[]')",
+            [],
+        )
+        .unwrap();
+
+    let s = Store::open(&path).expect("a saved version that is not text must not keep the app from starting");
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+    // What opening a chat reads: every row is listed, only the good one has a hash.
+    let metas = s.session_turn_version_metas("ses_1").unwrap();
+    let hashes: Vec<_> =
+        metas.iter().filter(|m| m.anchor_message_id == "msg_bad").map(|m| (m.id.as_str(), m.content_hash.clone())).collect();
+    assert_eq!(hashes, [("ver_blob", String::new()), ("ver_utf8", String::new()), ("ver_ok", turn_messages_content_hash(&[]).unwrap())]);
+    // Saving next to them still works, and only opening one of them fails.
+    assert_eq!(s.save_turn_version("ses_1", "msg_bad", &[]).unwrap().id, "ver_ok");
+    assert!(s.turn_version("ses_1", "msg_bad", "ver_blob").is_err());
+    assert!(s.turn_version("ses_1", "msg_bad", "ver_utf8").is_err());
+    drop(s);
+
+    // The broken rows are left as they were.
+    let kept: Vec<(String, String)> = {
+        let c = Connection::open(&path).unwrap();
+        let mut st = c
+            .prepare("SELECT typeof(messages_json), hex(messages_json) FROM turn_versions WHERE id IN ('ver_blob', 'ver_utf8') ORDER BY id")
+            .unwrap();
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(kept, [("blob".to_string(), "5B5D".to_string()), ("text".to_string(), "FF".to_string())]);
+}
