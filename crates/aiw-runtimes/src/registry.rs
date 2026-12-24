@@ -311,7 +311,7 @@ impl RuntimeRegistry {
     }
 
     /// Registers a synthetic running sidecar for tests without spawning an external process.
-    #[cfg(feature = "testing")]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn register_running_sidecar_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
         self.supervisor.insert_running_for_test(id, endpoint, model).await;
         self.status.write().unwrap().insert(
@@ -326,7 +326,7 @@ impl RuntimeRegistry {
         );
     }
 
-    #[cfg(feature = "testing")]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn set_sidecar_last_used_for_test(&self, id: &str, at: Instant) {
         self.supervisor.set_last_used_for_test(id, at).await;
     }
@@ -2065,11 +2065,13 @@ mod tests {
         assert!(reg.supervisor.is_running("llama-server").await);
 
         // Fresh sidecar is not reaped when idle duration < TTL.
-        assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty());
+        let ttl = Duration::from_secs(2);
+        let backdate = Duration::from_secs(4);
+        assert!(reg.reap_idle(ttl).await.is_empty());
         assert!(reg.supervisor.is_running("llama-server").await);
 
         // Backdate last_used beyond TTL.
-        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - Duration::from_secs(120)).await;
+        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - backdate).await;
 
         // Zero TTL disables automatic unloading.
         assert!(reg.reap_idle(Duration::ZERO).await.is_empty());
@@ -2081,20 +2083,20 @@ mod tests {
         let guard = InflightGuard::new(&inflight, &last_used);
         assert_eq!(reg.inflight_count("llama-server"), 1);
         // Backdate again while busy to confirm inflight check prevents reaping.
-        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - Duration::from_secs(120)).await;
-        assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty());
+        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - backdate).await;
+        assert!(reg.reap_idle(ttl).await.is_empty());
         assert!(matches!(reg.unload("llama-server").await, Err(Error::Conflict(_))));
         assert!(reg.supervisor.is_running("llama-server").await);
 
         // Dropping the stream refreshes last_used and decrements inflight to 0.
         drop(guard);
         assert_eq!(reg.inflight_count("llama-server"), 0);
-        assert!(reg.supervisor.idle_duration("llama-server").await.unwrap() < Duration::from_secs(5));
-        assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty());
+        assert!(reg.supervisor.idle_duration("llama-server").await.unwrap() < ttl);
+        assert!(reg.reap_idle(ttl).await.is_empty());
 
         // Once idle duration meets TTL with inflight == 0, reap_idle stops the sidecar.
-        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - Duration::from_secs(120)).await;
-        assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-server".to_string()]);
+        reg.set_sidecar_last_used_for_test("llama-server", Instant::now() - backdate).await;
+        assert_eq!(reg.reap_idle(ttl).await, vec!["llama-server".to_string()]);
         assert!(!reg.supervisor.is_running("llama-server").await);
     }
 
@@ -2122,7 +2124,8 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let long_ago = Instant::now() - Duration::from_secs(120);
+        let ttl = Duration::from_secs(2);
+        let long_ago = Instant::now() - Duration::from_secs(4);
 
         for before_the_switch in [true, false] {
             let (reg, _dir) = registry("macos");
@@ -2144,25 +2147,25 @@ mod tests {
             let lease = early.unwrap_or_else(|| system.lease());
 
             reg.set_sidecar_last_used_for_test("llama-server", long_ago).await;
-            assert!(reg.reap_idle(Duration::from_secs(60)).await.is_empty(), "stopped while held (before_the_switch={before_the_switch})");
+            assert!(reg.reap_idle(ttl).await.is_empty(), "stopped while held (before_the_switch={before_the_switch})");
             assert!(matches!(reg.unload("llama-server").await, Err(Error::Conflict(_))), "before_the_switch={before_the_switch}");
 
             drop(lease);
             reg.set_sidecar_last_used_for_test("llama-server", long_ago).await;
-            assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-server".to_string()]);
+            assert_eq!(reg.reap_idle(ttl).await, vec!["llama-server".to_string()]);
         }
     }
 
     #[tokio::test]
     async fn idle_reaper_leaves_sidecars_that_serve_no_chat_or_embeddings() {
         let (reg, _dir) = registry("linux");
-        let long_ago = Instant::now() - Duration::from_secs(120);
+        let long_ago = Instant::now() - Duration::from_secs(4);
         // An RPC worker is used by another device, a speech server outside the chat path.
         for id in ["llama-rpc-worker", "whisper-server", "llama-server"] {
             reg.register_running_sidecar_for_test(id, "http://127.0.0.1:19999", None).await;
             reg.set_sidecar_last_used_for_test(id, long_ago).await;
         }
-        assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-server".to_string()]);
+        assert_eq!(reg.reap_idle(Duration::from_secs(2)).await, vec!["llama-server".to_string()]);
         assert!(reg.supervisor.is_running("llama-rpc-worker").await);
         assert!(reg.supervisor.is_running("whisper-server").await);
     }
@@ -2211,7 +2214,7 @@ mod tests {
         let (reg, _dir) = registry("linux");
         let gate = Arc::new(Notify::new());
         let bridge = Arc::new(UnloadableBridge {
-            loaded: StdMutex::new(Some(("qwen3-4b".into(), Instant::now() - Duration::from_secs(90)))),
+            loaded: StdMutex::new(Some(("qwen3-4b".into(), Instant::now() - Duration::from_secs(4)))),
             unloaded: AtomicBool::new(false),
             gate: gate.clone(),
         });
@@ -2239,9 +2242,9 @@ mod tests {
         assert!(info.loaded_models.is_empty());
 
         // Reload and verify reaper unloads the bridge after TTL.
-        *bridge.loaded.lock().unwrap() = Some(("qwen3-4b".into(), Instant::now() - Duration::from_secs(90)));
+        *bridge.loaded.lock().unwrap() = Some(("qwen3-4b".into(), Instant::now() - Duration::from_secs(4)));
         bridge.unloaded.store(false, Ordering::SeqCst);
-        assert_eq!(reg.reap_idle(Duration::from_secs(60)).await, vec!["llama-embedded".to_string()]);
+        assert_eq!(reg.reap_idle(Duration::from_secs(2)).await, vec!["llama-embedded".to_string()]);
         assert!(bridge.unloaded.load(Ordering::SeqCst));
     }
 }

@@ -486,11 +486,15 @@ async fn fake_sidecar(release: Arc<tokio::sync::Notify>, transcribing: Arc<tokio
     format!("http://{addr}/v1")
 }
 
-const ONE_HOUR: Duration = Duration::from_secs(3600);
+const IDLE_TTL: Duration = Duration::from_secs(2);
 
 async fn make_idle(e: &Engine, runtime: &str) {
-    let long_ago = std::time::Instant::now().checked_sub(ONE_HOUR * 2).expect("host up for two hours");
-    e.0.runtimes.set_sidecar_last_used_for_test(runtime, long_ago).await;
+    // Keep the backdate short so `Instant::checked_sub` never underflows on freshly booted CI VMs.
+    if let Some(long_ago) = std::time::Instant::now().checked_sub(IDLE_TTL * 2) {
+        e.0.runtimes.set_sidecar_last_used_for_test(runtime, long_ago).await;
+    } else {
+        tokio::time::sleep(IDLE_TTL + Duration::from_millis(50)).await;
+    }
 }
 
 /// A platform system model that is not ready (see `register_system_runtime`).
@@ -543,7 +547,7 @@ async fn a_run_that_fell_back_to_a_local_model_keeps_that_sidecar() {
         let approval = e.approvals().first().expect("approval was requested").id.clone();
 
         make_idle(&e, "llama-server").await;
-        assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty(), "stopped under a run that waits for approval");
+        assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty(), "stopped under a run that waits for approval");
         let err = e.0.runtimes.unload("llama-server").await.unwrap_err();
         assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
 
@@ -592,7 +596,7 @@ async fn a_run_waiting_for_approval_keeps_its_sidecar() {
     let approval = e.approvals().first().expect("approval was requested").id.clone();
 
     make_idle(&e, "llama-server").await;
-    assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty(), "stopped under a run that waits for approval");
+    assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty(), "stopped under a run that waits for approval");
     let err = e.0.runtimes.unload("llama-server").await.unwrap_err();
     assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
 
@@ -605,7 +609,7 @@ async fn a_run_waiting_for_approval_keeps_its_sidecar() {
     let mut reaped = Vec::new();
     for _ in 0..100 {
         make_idle(&e, "llama-server").await;
-        reaped = e.0.runtimes.reap_idle(ONE_HOUR).await;
+        reaped = e.0.runtimes.reap_idle(IDLE_TTL).await;
         if !reaped.is_empty() {
             break;
         }
@@ -629,14 +633,14 @@ async fn a_transcription_in_progress_keeps_its_sidecar() {
     transcribing.notified().await;
 
     make_idle(&e, "localai").await;
-    assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty(), "stopped during a transcription");
+    assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty(), "stopped during a transcription");
     let err = e.0.runtimes.unload("localai").await.unwrap_err();
     assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
 
     release.notify_one();
     assert_eq!(job.await.unwrap().unwrap().text, "ciao");
     // The transcription counted as use: the idle clock starts again from its end.
-    assert!(e.0.runtimes.reap_idle(ONE_HOUR).await.is_empty());
+    assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty());
     make_idle(&e, "localai").await;
-    assert_eq!(e.0.runtimes.reap_idle(ONE_HOUR).await, vec!["localai".to_string()]);
+    assert_eq!(e.0.runtimes.reap_idle(IDLE_TTL).await, vec!["localai".to_string()]);
 }

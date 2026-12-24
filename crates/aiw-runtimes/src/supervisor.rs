@@ -305,14 +305,14 @@ impl Supervisor {
         self.running.lock().await.get(id).map(|h| h.last_used.clone())
     }
 
-    #[cfg(feature = "testing")]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn set_last_used_for_test(&self, id: &str, at: Instant) {
         if let Some(h) = self.running.lock().await.get(id) {
             *h.last_used.lock().unwrap() = at;
         }
     }
 
-    #[cfg(feature = "testing")]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn insert_running_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
         let now = Instant::now();
         let handle = SidecarHandle {
