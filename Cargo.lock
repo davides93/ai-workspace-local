@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-agent"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "aiw-runtimes",
@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-cli"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "aiw-engine",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-core"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "dirs 6.0.0",
  "jiff",
@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-desktop"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "aiw-engine",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-engine"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-agent",
  "aiw-core",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-eval"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-agent",
  "aiw-core",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-hw"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "libc",
@@ -218,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-models"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "aiw-hw",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-runtimes"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "async-trait",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-server"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "aiw-engine",
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-tools"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "aiw-tools",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-winsandbox"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "aiw-workflow"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "async-trait",
@@ -6134,7 +6134,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-aiw-native"
-version = "0.5.0-beta.17"
+version = "0.5.0-beta.18"
 dependencies = [
  "aiw-core",
  "aiw-runtimes",

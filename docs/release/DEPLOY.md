@@ -17,7 +17,7 @@ Tutto si pubblica dentro il repository: **GitHub Releases** (installer e daemon)
 3. Actions → **Store** su `main` per TestFlight / Play.
 4. Se solo le immagini sono fallite: Actions → **Immagini su GHCR** → input `tag`. Senza `tag` costruisce senza pubblicare (prova).
 
-Tag delle immagini: `0.5.0-beta.17`, `beta` (pre-release) o `latest` (stabili), `sha-<commit>`.
+Tag delle immagini: `0.5.0-beta.18`, `beta` (pre-release) o `latest` (stabili), `sha-<commit>`.
 Il pacchetto GHCR nasce privato: la prima volta va reso visibile da Packages → Package settings se serve.
 
 ## Provare il daemon in contenitore
