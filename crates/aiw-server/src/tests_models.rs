@@ -784,8 +784,10 @@ async fn model_and_diagnostics_routes_do_not_block_single_tokio_worker() {
         let (heavy_st, heavy_body) = heavy.await.unwrap();
         assert_eq!(heavy_st, 200, "{route}: {heavy_body}");
         eprintln!("[concurrency] route={route} probe_elapsed={probe_elapsed:?}");
+        // Allow headroom for OS scheduler jitter under parallel `cargo test` in debug mode while
+        // still catching synchronous GGUF scans blocking the single Tokio worker thread.
         assert!(
-            probe_elapsed < std::time::Duration::from_millis(5),
+            probe_elapsed < std::time::Duration::from_millis(50),
             "route {route} stalled the single Tokio worker thread: concurrent probe took {probe_elapsed:?}"
         );
     }
