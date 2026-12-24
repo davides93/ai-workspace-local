@@ -63,7 +63,7 @@ impl Engine {
             .filter(|p| self.profile(p).is_ok())
             .map(|p| {
                 let (n, sum) = rewards.iter().find(|(id, ..)| id == p).map(|(_, n, s)| (*n, *s)).unwrap_or((0, 0.0));
-                RoutingCandidate { profile: p.clone(), n, reward_sum: sum, mean: (n > 0).then(|| sum / n as f64) }
+                RoutingCandidate { profile: p.clone(), n, reward_sum: sum, mean: (n > 0).then_some(sum / n as f64) }
             })
             .collect())
     }
