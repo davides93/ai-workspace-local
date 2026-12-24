@@ -8,13 +8,12 @@ import {
   type SchemaFieldRow,
   schemaToFlatFields,
 } from "../../../shared/lib/jsonSchema";
-import { Button, Field, Icon, IconButton, Input, Segmented, Select, Textarea } from "../../../shared/ui";
+import { useVisualJsonMode } from "../../../shared/lib/useVisualJsonMode";
+import { Button, Field, Icon, IconButton, Input, Select, Textarea, VisualJsonModeToggle } from "../../../shared/ui";
 import { parseSchemaText, schemaToText } from "../model/agents";
 import "./OutputSection.css";
 
 import { t } from "../../../shared/i18n";
-
-type Mode = "visual" | "json";
 
 function duplicateFieldName(rows: readonly SchemaFieldRow[]): string | null {
   const seen = new Set<string>();
@@ -47,12 +46,31 @@ export function OutputSection({
   const initialFlat = isFlatObjectSchema(initialObj);
   const initialParsed = initialFlat ? schemaToFlatFields(initialObj) : { fields: [], extraRoot: {} };
 
-  const [mode, setMode] = useState<Mode>(initialFlat ? "visual" : "json");
   const [text, setText] = useState(() => schemaToText(agent.output_schema));
   const [fields, setFields] = useState<SchemaFieldRow[]>(initialParsed.fields);
   const [extraRoot, setExtraRoot] = useState<Record<string, unknown>>(initialParsed.extraRoot);
   const [error, setError] = useState<string | null>(null);
   const [advancedNotice, setAdvancedNotice] = useState(!initialFlat);
+  const { mode, switchMode } = useVisualJsonMode({
+    initialVisual: () => initialFlat,
+    onEnterVisual: () => {
+      const r = parseSchemaText(text);
+      if (r.error) return { ok: false, error: r.error };
+      if (!isFlatObjectSchema(r.value)) {
+        setAdvancedNotice(true);
+        return { ok: false };
+      }
+      const converted = schemaToFlatFields(r.value);
+      setFields(converted.fields);
+      setExtraRoot(converted.extraRoot);
+      setAdvancedNotice(false);
+      return { ok: true };
+    },
+    onError: (msg) => {
+      setError(msg ?? null);
+      onError(msg ?? null);
+    },
+  });
 
   const commitFields = (nextFields: SchemaFieldRow[], root = extraRoot) => {
     setFields(nextFields);
@@ -81,31 +99,6 @@ export function OutputSection({
     }
   };
 
-  const switchMode = (nextMode: Mode) => {
-    if (nextMode === mode) return;
-    if (nextMode === "json") {
-      setMode("json");
-      return;
-    }
-    const r = parseSchemaText(text);
-    if (r.error) {
-      setError(r.error);
-      onError(r.error);
-      return;
-    }
-    if (!isFlatObjectSchema(r.value)) {
-      setAdvancedNotice(true);
-      return;
-    }
-    const converted = schemaToFlatFields(r.value);
-    setFields(converted.fields);
-    setExtraRoot(converted.extraRoot);
-    setAdvancedNotice(false);
-    setError(null);
-    onError(null);
-    setMode("visual");
-  };
-
   const updateRow = (id: string, patch: Partial<SchemaFieldRow>) => {
     commitFields(fields.map((f) => (f.id === id ? { ...f, ...patch } : f)));
   };
@@ -122,15 +115,7 @@ export function OutputSection({
     <div className="schema-builder">
       <div className="schema-head">
         <span className="hint">{t("agents.facoltativo_se_lo_imposti_la")}</span>
-        <Segmented
-          label={t("ui.mode_editor")}
-          value={mode}
-          onChange={switchMode}
-          options={[
-            { id: "visual", label: t("ui.mode_visual") },
-            { id: "json", label: t("ui.mode_json") },
-          ]}
-        />
+        <VisualJsonModeToggle value={mode} onChange={switchMode} />
       </div>
 
       {advancedNotice && (
