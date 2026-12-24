@@ -40,6 +40,9 @@ describe("DeviceChip", () => {
     expect(screen.getByText("Backend unreachable")).toBeInTheDocument();
     expect(screen.queryByText("Detecting…")).not.toBeInTheDocument();
     expect(container.querySelector(".led.crit")).toBeInTheDocument();
+    const offlineLink = screen.getByRole("link");
+    const offlineVisible = (offlineLink.textContent ?? "").replace(/\s+/g, " ").trim();
+    expect(offlineLink.getAttribute("aria-label")).toContain(offlineVisible);
   });
 
   it("shows Italian offline strings in simple mode when offline", async () => {
@@ -87,6 +90,8 @@ describe("DeviceChip", () => {
     expect(link.getAttribute("aria-label")).toContain("Studio-PC");
     expect(link.getAttribute("aria-label")).toContain("19.4 / 24 GB");
     expect(link.getAttribute("aria-label")).toContain("26 / 64 GB");
+    const onlineVisible = (link.textContent ?? "").replace(/\s+/g, " ").trim();
+    expect(link.getAttribute("aria-label")).toContain(onlineVisible);
   });
 
   it("renders crit tone above 85% and falls back to static VRAM when memory_used_mb is omitted", async () => {

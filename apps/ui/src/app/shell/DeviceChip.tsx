@@ -43,28 +43,35 @@ export function DeviceChip({ onNavigate }: { onNavigate?: () => void }) {
         <b className="ellipsis chip-text">{name}</b>
       </div>
       {lost ? (
-        <span className="muted mono ellipsis chip-text text-xs">{t("shell.backend_non_raggiungibile")}</span>
+        <>
+          {" "}
+          <span className="muted mono ellipsis chip-text text-xs">{t("shell.backend_non_raggiungibile")}</span>
+        </>
       ) : device ? (
-        <div className="device-chip-meters chip-text">
-          {vramText && (
-            <div className="device-chip-metric">
-              <div className="device-chip-metric-row">
-                <span className="device-chip-metric-label mono">{t("shell.vram")}</span>
-                <span className="device-chip-metric-val mono num">{vramText}</span>
+        <>
+          {" "}
+          <div className="device-chip-meters chip-text">
+            {vramText && (
+              <div className="device-chip-metric">
+                <div className="device-chip-metric-row">
+                  <span className="device-chip-metric-label mono">{t("shell.vram")}</span>{" "}
+                  <span className="device-chip-metric-val mono num">{vramText}</span>
+                </div>
+                {vram && <Meter label={t("shell.vram_usage")} value={vram.used} max={vram.total} tone={vram.tone} />}
               </div>
-              {vram && <Meter label={t("shell.vram_usage")} value={vram.used} max={vram.total} tone={vram.tone} />}
-            </div>
-          )}
-          {ram && ramText && (
-            <div className="device-chip-metric">
-              <div className="device-chip-metric-row">
-                <span className="device-chip-metric-label mono">{t("shell.ram_label")}</span>
-                <span className="device-chip-metric-val mono num">{ramText}</span>
+            )}
+            {vramText && ram && ramText ? " " : null}
+            {ram && ramText && (
+              <div className="device-chip-metric">
+                <div className="device-chip-metric-row">
+                  <span className="device-chip-metric-label mono">{t("shell.ram_label")}</span>{" "}
+                  <span className="device-chip-metric-val mono num">{ramText}</span>
+                </div>
+                <Meter label={t("shell.ram_usage")} value={ram.used} max={device.memory_mb} tone={ram.tone} />
               </div>
-              <Meter label={t("shell.ram_usage")} value={ram.used} max={device.memory_mb} tone={ram.tone} />
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        </>
       ) : null}
     </>
   );
