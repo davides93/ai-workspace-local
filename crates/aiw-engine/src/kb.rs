@@ -743,6 +743,10 @@ impl Engine {
                     }
                 }
             }
+            // Yield cooperatively between items so concurrent tasks (including cancellation
+            // requests) can observe `current` and stop mid-job even when items prepare without
+            // suspending (e.g. in-memory uploads or fast cached file reads).
+            tokio::task::yield_now().await;
         }
         if !pending.is_empty() {
             self.kb_flush_batch(job_id, collection_id, &mut pending, opts.force_rechunk);
