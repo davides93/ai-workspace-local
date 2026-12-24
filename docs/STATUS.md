@@ -1,6 +1,6 @@
 # Stato dell'app e come procedere
 
-> Aggiornamento 19 dicembre 2026 · release v0.5.0-beta.17, build store 5019. Le sezioni storiche v0.4 sotto restano riferimenti alla prima beta.
+> Aggiornamento 24 dicembre 2026 · versione v0.5.0-beta.18, build store 5020 (le novità sono provate solo con test automatici). Le sezioni storiche v0.4 sotto restano riferimenti alla prima beta.
 
 ## Catalogo: Inkling 2 Mini, Saluki e Poodle (scritto, non provato)
 
