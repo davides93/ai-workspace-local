@@ -94,6 +94,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   OptimizeRequest,
@@ -263,6 +264,8 @@ export interface Transport {
   /** Removes a finished job from the list. */
   clearDownload(id: string): Promise<void>;
   deleteModel(id: string): Promise<void>;
+  setModelLoadConfig(id: string, config: ModelLoadConfig): Promise<ModelLoadConfig | null>;
+  deleteModelLoadConfig(id: string): Promise<void>;
 
   profiles(): Promise<InferenceProfile[]>;
   saveProfile(p: InferenceProfile): Promise<InferenceProfile>;

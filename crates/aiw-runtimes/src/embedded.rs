@@ -54,12 +54,15 @@ impl Default for EmbeddedSettings {
 
 pub struct EmbeddedLlama {
     inner: Arc<Inner>,
-    /// Context window of the inference profile this view was made for (see
+    /// Context window of the inference profile / model load default this view was made for (see
     /// [`ChatBackend::with_context`]); it wins over `EmbeddedSettings::ctx_size`.
     ctx_override: Option<u32>,
-    /// GPU layer count of the routed request this view was made for (see
+    /// GPU layer count of the routed request / model load default this view was made for (see
     /// [`ChatBackend::with_gpu_layers`]); it wins over `EmbeddedSettings::gpu_layers`.
     gpu_layers_override: Option<u32>,
+    /// CPU thread count override of the profile / model load default this view was made for (see
+    /// [`ChatBackend::with_threads`]); it wins over `EmbeddedSettings::threads`.
+    threads_override: Option<i32>,
 }
 
 struct Inner {
@@ -82,6 +85,7 @@ impl EmbeddedLlama {
             }),
             ctx_override: None,
             gpu_layers_override: None,
+            threads_override: None,
         }
     }
 
@@ -117,15 +121,19 @@ fn normalize_gpu_layers(gpu_layers: i32) -> u32 {
     }
 }
 
-/// Settings of one generation: the runtime settings with the profile context and routed GPU
-/// layers applied over `ctx_size` (never below the 512 tokens `generate` needs) and `gpu_layers`.
-fn effective_settings(base: &EmbeddedSettings, ctx_override: Option<u32>, gpu_layers_override: Option<u32>) -> EmbeddedSettings {
+/// Settings of one generation: the runtime settings with per-model / profile / routed load
+/// overrides applied over `ctx_size` (never below the 512 tokens `generate` needs), `gpu_layers`,
+/// and `threads` (clamped to `1..=256`).
+fn effective_settings(base: &EmbeddedSettings, overrides: &crate::supervisor::LoadOverrides) -> EmbeddedSettings {
     let mut s = base.clone();
-    if let Some(c) = ctx_override {
+    if let Some(c) = overrides.ctx_size {
         s.ctx_size = c.max(512);
     }
-    if let Some(g) = gpu_layers_override {
-        s.gpu_layers = g.min(999);
+    if let Some(g) = overrides.gpu_layers {
+        s.gpu_layers = normalize_gpu_layers(g);
+    }
+    if let Some(t) = overrides.threads {
+        s.threads = Some(t.clamp(1, 256) as i32);
     }
     s
 }
@@ -372,14 +380,25 @@ impl ChatBackend for EmbeddedLlama {
     }
 
     fn served_context(&self) -> Option<u32> {
-        let settings = effective_settings(&self.inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
+        let overrides = crate::supervisor::LoadOverrides {
+            ctx_size: self.ctx_override,
+            gpu_layers: self.gpu_layers_override.map(|g| g as i32),
+            threads: self.threads_override.map(|t| t as u32),
+            ..Default::default()
+        };
+        let settings = effective_settings(&self.inner.settings.lock().unwrap(), &overrides);
         Some(settings.ctx_size.max(512))
     }
 
     /// Same engine and resident model, with the profile's context window instead of the
     /// `ctx_size` setting.
     fn with_context(&self, ctx: u32) -> Option<Arc<dyn ChatBackend>> {
-        Some(Arc::new(EmbeddedLlama { inner: self.inner.clone(), ctx_override: Some(ctx), gpu_layers_override: self.gpu_layers_override }))
+        Some(Arc::new(EmbeddedLlama {
+            inner: self.inner.clone(),
+            ctx_override: Some(ctx),
+            gpu_layers_override: self.gpu_layers_override,
+            threads_override: self.threads_override,
+        }))
     }
 
     /// Same engine, loading the model with the routed `gpu_layers` count instead of the runtime
@@ -389,6 +408,18 @@ impl ChatBackend for EmbeddedLlama {
             inner: self.inner.clone(),
             ctx_override: self.ctx_override,
             gpu_layers_override: Some(normalize_gpu_layers(gpu_layers)),
+            threads_override: self.threads_override,
+        }))
+    }
+
+    /// Same engine, running generations with an explicit CPU thread count instead of the runtime
+    /// setting.
+    fn with_threads(&self, threads: u32) -> Option<Arc<dyn ChatBackend>> {
+        Some(Arc::new(EmbeddedLlama {
+            inner: self.inner.clone(),
+            ctx_override: self.ctx_override,
+            gpu_layers_override: self.gpu_layers_override,
+            threads_override: Some(threads.clamp(1, 256) as i32),
         }))
     }
 
@@ -410,7 +441,13 @@ impl ChatBackend for EmbeddedLlama {
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
         crate::textproto::reject_embedded_images(&req)?;
         let inner = self.inner.clone();
-        let settings = effective_settings(&inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
+        let overrides = crate::supervisor::LoadOverrides {
+            ctx_size: self.ctx_override,
+            gpu_layers: self.gpu_layers_override.map(|g| g as i32),
+            threads: self.threads_override.map(|t| t as u32),
+            ..Default::default()
+        };
+        let settings = effective_settings(&inner.settings.lock().unwrap(), &overrides);
         // Model loading and generation run on a dedicated thread (blocking FFI).
         crate::textproto::spawn_delta_stream("aiw-llama", move |tx| {
             let result = inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx, cancel));
@@ -428,24 +465,48 @@ mod tests {
     #[test]
     fn profile_context_and_gpu_layers_override_the_runtime_settings() {
         let base = EmbeddedSettings { ctx_size: 8192, gpu_layers: 20, threads: Some(4) };
-        let s = effective_settings(&base, Some(16384), None);
+        let ov = crate::supervisor::LoadOverrides { ctx_size: Some(16384), ..Default::default() };
+        let s = effective_settings(&base, &ov);
         assert_eq!((s.ctx_size, s.gpu_layers, s.threads), (16384, 20, Some(4)));
-        assert_eq!(effective_settings(&base, None, None).ctx_size, 8192);
-        assert_eq!(effective_settings(&base, Some(100), None).ctx_size, 512);
+        assert_eq!(effective_settings(&base, &crate::supervisor::LoadOverrides::default()).ctx_size, 8192);
+        let small = crate::supervisor::LoadOverrides { ctx_size: Some(100), ..Default::default() };
+        assert_eq!(effective_settings(&base, &small).ctx_size, 512);
+        let full =
+            crate::supervisor::LoadOverrides { ctx_size: Some(12288), gpu_layers: Some(32), threads: Some(12), ..Default::default() };
+        let s_full = effective_settings(&base, &full);
+        assert_eq!((s_full.ctx_size, s_full.gpu_layers, s_full.threads), (12288, 32, Some(12)));
+        let cpu = crate::supervisor::LoadOverrides { gpu_layers: Some(0), threads: Some(999), ..Default::default() };
+        let s_cpu = effective_settings(&base, &cpu);
+        assert_eq!((s_cpu.gpu_layers, s_cpu.threads), (0, Some(256)));
         // Per-run gpu_layers override wins over base settings and clamps to 0..=999.
-        assert_eq!(effective_settings(&base, None, Some(0)).gpu_layers, 0);
-        assert_eq!(effective_settings(&base, Some(4096), Some(12)).gpu_layers, 12);
-        assert_eq!(effective_settings(&base, None, Some(2000)).gpu_layers, 999);
+        assert_eq!(
+            effective_settings(&base, &crate::supervisor::LoadOverrides { gpu_layers: Some(0), ..Default::default() }).gpu_layers,
+            0
+        );
+        assert_eq!(
+            effective_settings(
+                &base,
+                &crate::supervisor::LoadOverrides { ctx_size: Some(4096), gpu_layers: Some(12), ..Default::default() }
+            )
+            .gpu_layers,
+            12
+        );
+        assert_eq!(
+            effective_settings(&base, &crate::supervisor::LoadOverrides { gpu_layers: Some(2000), ..Default::default() }).gpu_layers,
+            999
+        );
         assert_eq!(normalize_gpu_layers(-1), 999);
         assert_eq!(normalize_gpu_layers(0), 0);
         assert_eq!(normalize_gpu_layers(16), 16);
         assert_eq!(normalize_gpu_layers(2000), 999);
-        // Views share the engine and preserve both overrides when chained.
+        // Views share the engine and preserve all overrides when chained.
         let engine = EmbeddedLlama::new(Arc::new(|_| None), base);
         assert_eq!(engine.served_context(), Some(8192));
         let view = engine.with_context(4096).expect("embedded engine supports per-profile context");
         assert_eq!(view.served_context(), Some(4096));
         let view = view.with_gpu_layers(8).expect("embedded engine supports per-run gpu_layers");
+        assert_eq!(view.served_context(), Some(4096));
+        let view = view.with_threads(6).expect("embedded engine supports per-run threads");
         assert_eq!(view.served_context(), Some(4096));
         assert_eq!(engine.with_context(100).unwrap().served_context(), Some(512));
         assert!(view.availability().is_ok());

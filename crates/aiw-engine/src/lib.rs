@@ -1401,7 +1401,8 @@ impl Engine {
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
-        for p in candidates {
+        for mut p in candidates {
+            self.apply_saved_context(&mut p);
             match self.resolve_runtime_with_options(p, mode, want_vision) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
@@ -1530,7 +1531,8 @@ impl Engine {
         use aiw_core::api::AdviserTask;
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
+        if let Some(mut p) = adviser::auto_profile(task, &rec, allow_remote) {
+            self.apply_saved_context(&mut p);
             return Ok(p);
         }
         if task != AdviserTask::Vision {
@@ -5359,15 +5361,20 @@ impl Engine {
     }
 
     /// Centralized backend-opening guard: enforces `privacy.allow_cloud_models` before opening any
-    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows.
+    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows, and merges
+    /// saved per-model load defaults underneath incoming profile/router `load` overrides
+    /// (`profile/router > model default > global runtime setting > manifest default`).
     pub(crate) async fn open_backend_with_privacy(
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        opts: aiw_runtimes::BackendOptions<'_>,
+        mut opts: aiw_runtimes::BackendOptions<'_>,
     ) -> Result<Arc<dyn ChatBackend>> {
         if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
             return Err(self.cloud_egress_blocked_error(runtime_id));
+        }
+        if let Some(cfg) = model.and_then(|m| self.model_load_config(m).ok().flatten()) {
+            opts.load = aiw_runtimes::LoadOverrides::from_model_config(&cfg).overlay(&opts.load);
         }
         self.0.runtimes.backend_for_with_privacy(runtime_id, model, opts).await
     }
@@ -5377,17 +5384,15 @@ impl Engine {
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
+        load: aiw_runtimes::LoadOverrides,
         adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
         self.open_backend_with_privacy(
             runtime_id,
             model,
             aiw_runtimes::BackendOptions {
-                ctx,
+                load,
                 adapters,
-                gpu_layers,
                 hooks: aiw_runtimes::PrivacyHooks::default(),
                 restart_policy: aiw_runtimes::RestartPolicy::Normal,
             },
@@ -5395,9 +5400,9 @@ impl Engine {
         .await
     }
 
-    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
+    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default overrides/adapters.
     pub(crate) async fn open_backend_simple(&self, runtime_id: &str, model: Option<&str>) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend(runtime_id, model, None, &[], None).await
+        self.open_backend(runtime_id, model, aiw_runtimes::LoadOverrides::default(), &[]).await
     }
 
     /// Resolves a gateway model name to a backend and the model to send to it.
@@ -5405,7 +5410,8 @@ impl Engine {
         match self.profile(model) {
             Ok(p) => {
                 self.ensure_runtime_allowed(&p.runtime_id, false)?;
-                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model));
+                let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model));
             }
             Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
@@ -5430,7 +5436,8 @@ impl Engine {
         }
         let p = self.fallback_profile()?;
         self.ensure_runtime_allowed(&p.runtime_id, false)?;
-        Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
+        let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+        Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the

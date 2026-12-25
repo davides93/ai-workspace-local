@@ -225,4 +225,10 @@ pub trait ChatBackend: Send + Sync {
     fn loaded_models(&self) -> Vec<String> {
         Vec::new()
     }
+    /// A view of this backend that runs generations with an explicit CPU thread count. Meant for
+    /// in-process engines; sidecars receive the thread count at launch instead, so the default is
+    /// `None` (no change).
+    fn with_threads(&self, _threads: u32) -> Option<std::sync::Arc<dyn ChatBackend>> {
+        None
+    }
 }

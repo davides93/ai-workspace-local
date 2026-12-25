@@ -314,6 +314,63 @@ fn default_route_priority() -> u32 {
 
 // ---------------------------------------------------------------- models
 
+/// Per-model hardware load defaults persisted in the engine store (`model_load_config`).
+/// All fields are optional: omitted fields inherit from global runtime settings and then manifest defaults.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelLoadConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx_size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_layers: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_attn: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
+}
+
+impl ModelLoadConfig {
+    /// Returns `true` when no override field is set.
+    pub fn is_empty(&self) -> bool {
+        self.ctx_size.is_none()
+            && self.gpu_layers.is_none()
+            && self.flash_attn.is_none()
+            && self.cache_type.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none()
+            && self.threads.is_none()
+    }
+
+    /// Normalizes blank `cache_type` strings to `None` and validates field ranges.
+    pub fn normalize_and_validate(&mut self) -> Result<(), String> {
+        if let Some(ct) = self.cache_type.as_deref() {
+            let trimmed = ct.trim();
+            if trimmed.is_empty() {
+                self.cache_type = None;
+            } else if !matches!(trimmed, "f16" | "q8_0" | "q4_0") {
+                return Err("cache_type deve essere uno tra f16, q8_0, q4_0".into());
+            } else if trimmed != ct {
+                self.cache_type = Some(trimmed.to_string());
+            }
+        }
+        if let Some(c) = self.ctx_size {
+            if !(512..=1_048_576).contains(&c) {
+                return Err("ctx_size deve essere compreso tra 512 e 1048576".into());
+            }
+        }
+        if let Some(g) = self.gpu_layers {
+            if !(-1..=999).contains(&g) {
+                return Err("gpu_layers deve essere compreso tra -1 e 999".into());
+            }
+        }
+        if let Some(t) = self.threads {
+            if !(1..=256).contains(&t) {
+                return Err("threads deve essere compreso tra 1 e 256".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct LocalModel {
     pub id: String,
@@ -351,6 +408,9 @@ pub struct LocalModel {
     pub fit: String,
     #[serde(default)]
     pub fit_detail: String,
+    /// Per-model hardware load defaults saved by the user, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_config: Option<ModelLoadConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1001,6 +1061,18 @@ pub struct InferenceParams {
     /// before streaming (load, context-overflow, or unsupported-capability errors).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_profile_id: Option<String>,
+    /// Optional per-profile GPU layer offload override (`-1` = full offload, `0` = CPU only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_layers: Option<i32>,
+    /// Optional per-profile Flash Attention override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_attn: Option<bool>,
+    /// Optional per-profile KV cache quantization override (`f16`, `q8_0`, `q4_0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_type: Option<String>,
+    /// Optional per-profile CPU thread count override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
 }
 
 /// A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT.

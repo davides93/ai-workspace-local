@@ -96,6 +96,14 @@ export function ProfileDialog({
 
   const availableModels = models.filter((model) => pickRuntime(model) !== null);
   const chosenModel = availableModels.find((model) => model.id === draft.model);
+  const selectedModel = models.find((model) => model.id === draft.model);
+  const modelLoad = selectedModel?.load_config;
+  const showHardwareOverrides = selectedModel?.origin !== "system" && runtime?.kind !== "remote";
+  const hasHardwareOverride =
+    draft.params.gpu_layers !== undefined ||
+    draft.params.flash_attn !== undefined ||
+    (draft.params.cache_type !== undefined && draft.params.cache_type !== "") ||
+    draft.params.threads !== undefined;
   const style = styleOf(draft.params);
   const thinking = effectiveThinking(undefined, draft.params.thinking);
   const hiddenErrors = hiddenProfileErrors(all);
@@ -364,7 +372,9 @@ export function ProfileDialog({
                     warn(issues, "context") ??
                     (draft.params.context
                       ? t("agents.circa", { p: formatContext(draft.params.context) })
-                      : t("agents.predefinito_del_runtime"))
+                      : modelLoad?.ctx_size
+                        ? t("agents.modello_predefinito_valore", { value: formatContext(modelLoad.ctx_size) })
+                        : t("agents.predefinito_del_runtime"))
                   }
                 >
                   <Input
@@ -374,6 +384,7 @@ export function ProfileDialog({
                     step={1024}
                     min={512}
                     list="pf-ctx-presets"
+                    placeholder={modelLoad?.ctx_size ? String(modelLoad.ctx_size) : undefined}
                     value={num(draft.params.context)}
                     onChange={(e) => setParam({ context: parse(e.target.value) })}
                   />
@@ -434,6 +445,100 @@ export function ProfileDialog({
                 </Field>
               </div>
             </fieldset>
+            {showHardwareOverrides && (
+              <details open={hasHardwareOverride || undefined}>
+                <summary>{t("agents.hardware_load_overrides")}</summary>
+                <div className="stack">
+                  <p className="field-hint">{t("agents.hardware_load_hint")}</p>
+                  <div className="param-grid">
+                    <Field
+                      label={t("agents.gpu_layers")}
+                      htmlFor="pf-gpu-layers"
+                      error={err(issues, "gpu_layers")}
+                      hint={
+                        modelLoad?.gpu_layers !== undefined
+                          ? t("agents.modello_predefinito_valore", { value: String(modelLoad.gpu_layers) })
+                          : t("agents.gpu_layers_hint")
+                      }
+                    >
+                      <Input
+                        id="pf-gpu-layers"
+                        className="num"
+                        type="number"
+                        step={1}
+                        min={-1}
+                        max={999}
+                        placeholder={modelLoad?.gpu_layers !== undefined ? String(modelLoad.gpu_layers) : undefined}
+                        value={num(draft.params.gpu_layers)}
+                        onChange={(e) => setParam({ gpu_layers: parse(e.target.value) })}
+                        aria-invalid={!!err(issues, "gpu_layers")}
+                      />
+                    </Field>
+                    <Field label={t("agents.flash_attn")} htmlFor="pf-flash-attn">
+                      <Select
+                        id="pf-flash-attn"
+                        value={draft.params.flash_attn === undefined ? "" : draft.params.flash_attn ? "on" : "off"}
+                        onChange={(e) =>
+                          setParam({
+                            flash_attn: e.target.value === "" ? undefined : e.target.value === "on",
+                          })
+                        }
+                      >
+                        <option value="">
+                          {modelLoad?.flash_attn !== undefined
+                            ? t("agents.flash_attn_inherit", {
+                                value: modelLoad.flash_attn ? t("agents.flash_attn_on") : t("agents.flash_attn_off"),
+                              })
+                            : t("agents.flash_attn_default")}
+                        </option>
+                        <option value="on">{t("agents.flash_attn_on")}</option>
+                        <option value="off">{t("agents.flash_attn_off")}</option>
+                      </Select>
+                    </Field>
+                    <Field label={t("agents.cache_type")} htmlFor="pf-cache-type" error={err(issues, "cache_type")}>
+                      <Select
+                        id="pf-cache-type"
+                        value={draft.params.cache_type ?? ""}
+                        onChange={(e) => setParam({ cache_type: e.target.value || undefined })}
+                        aria-invalid={!!err(issues, "cache_type")}
+                      >
+                        <option value="">
+                          {modelLoad?.cache_type
+                            ? t("agents.cache_type_inherit", { value: modelLoad.cache_type })
+                            : t("agents.cache_type_default")}
+                        </option>
+                        <option value="f16">f16</option>
+                        <option value="q8_0">q8_0</option>
+                        <option value="q4_0">q4_0</option>
+                      </Select>
+                    </Field>
+                    <Field
+                      label={t("agents.cpu_threads")}
+                      htmlFor="pf-threads"
+                      error={err(issues, "threads")}
+                      hint={
+                        modelLoad?.threads !== undefined
+                          ? t("agents.modello_predefinito_valore", { value: String(modelLoad.threads) })
+                          : t("agents.cpu_threads_hint")
+                      }
+                    >
+                      <Input
+                        id="pf-threads"
+                        className="num"
+                        type="number"
+                        step={1}
+                        min={1}
+                        max={256}
+                        placeholder={modelLoad?.threads !== undefined ? String(modelLoad.threads) : undefined}
+                        value={num(draft.params.threads)}
+                        onChange={(e) => setParam({ threads: parse(e.target.value) })}
+                        aria-invalid={!!err(issues, "threads")}
+                      />
+                    </Field>
+                  </div>
+                </div>
+              </details>
+            )}
             <Field
               label={t("agents.adapter_lora")}
               htmlFor="pf-adapter"

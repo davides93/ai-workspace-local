@@ -299,6 +299,7 @@ pub(crate) fn profile(description: String, runtime_id: &str, model: &str, ctx: u
             adapters: vec![],
             allow_remote,
             fallback_profile_id: None,
+            ..Default::default()
         },
     }
 }

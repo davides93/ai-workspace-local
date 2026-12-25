@@ -23,7 +23,7 @@ with open(child, "a") as f:
     f.write(f"{worker.pid}\n")
 time.sleep(0.4)  # a slow start widens the window of a concurrent second start
 with open(log, "a") as f:
-    f.write("start\n")
+    f.write(f"start {opt('--threads') if '--threads' in a else '-'}\n")
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -57,6 +57,10 @@ impl Fixture {
     fn starts(&self) -> usize {
         std::fs::read_to_string(self.log()).map(|s| s.lines().count()).unwrap_or(0)
     }
+    /// The `--threads` value of the process that was started last (`-`: not passed).
+    fn last_threads(&self) -> String {
+        std::fs::read_to_string(self.log()).unwrap_or_default().lines().last().and_then(|l| l.split(' ').nth(1)).unwrap_or_default().into()
+    }
     fn workers(&self) -> Vec<u32> {
         std::fs::read_to_string(self.dir.path().join("child.pids"))
             .unwrap_or_default()
@@ -84,12 +88,13 @@ fn fixture(local_model: Option<(&str, &Path)>) -> Fixture {
             "command": "fakesrv",
             "args": ["--port", "{port}", "--model", "{model}",
                      "--log", dir.path().join("start.log"), "--child", dir.path().join("child.pids")],
-            "settings_args": {"ctx_size": ["--ctx", "{value}"]},
+            "settings_args": {"ctx_size": ["--ctx", "{value}"], "threads": ["--threads", "{value}"]},
             "ready_timeout_s": 20, "requires_model": true
         },
         "adapters": {"format": "gguf", "args": ["--lora", "{path}"], "max": 2},
         "settings": {"type": "object", "properties": {
-            "ctx_size": {"type": "integer", "title": "ctx", "default": 4096, "minimum": 512, "maximum": 1048576}
+            "ctx_size": {"type": "integer", "title": "ctx", "default": 4096, "minimum": 512, "maximum": 1048576},
+            "threads": {"type": "integer", "title": "threads", "minimum": 1, "maximum": 256}
         }}
     });
     std::fs::write(manifests.join("fakesrv.json"), manifest.to_string()).unwrap();
@@ -212,6 +217,41 @@ async fn larger_context_does_not_restart_while_requests_are_in_flight() {
 }
 
 #[tokio::test]
+async fn threads_of_an_earlier_request_do_not_stay_on_the_running_process() {
+    let fx = fixture(None);
+    let three = aiw_runtimes::LoadOverrides { threads: Some(3), ..Default::default() };
+    let none = aiw_runtimes::LoadOverrides::default();
+    let backend = started(&fx, "start", fx.reg.backend_for("fakesrv", Some("m"), three, &[]).await).await;
+    assert_eq!((fx.starts(), fx.last_threads().as_str()), (1, "3"));
+
+    // With a request in flight nothing is cut.
+    let stream = backend.chat(ChatRequest { model: "m".into(), ..Default::default() }, CancellationToken::new()).await.unwrap();
+    started(&fx, "busy", fx.reg.backend_for("fakesrv", Some("m"), none.clone(), &[]).await).await;
+    assert_eq!(fx.starts(), 1, "no restart with a request in flight");
+    drop(stream);
+
+    // Idle: a request without a thread count gets the runtime's own setting (here: not passed).
+    started(&fx, "restart", fx.reg.backend_for("fakesrv", Some("m"), none.clone(), &[]).await).await;
+    assert_eq!((fx.starts(), fx.last_threads().as_str()), (2, "-"));
+    started(&fx, "same again", fx.reg.backend_for("fakesrv", Some("m"), none, &[]).await).await;
+    assert_eq!(fx.starts(), 2);
+    fx.reg.stop_all().await;
+}
+
+#[tokio::test]
+async fn threads_from_the_runtime_settings_do_not_restart_the_sidecar_again() {
+    let fx = fixture(None);
+    let settings = json!({"threads": 6}).as_object().unwrap().clone();
+    fx.reg.update_settings("fakesrv", settings).unwrap();
+    for _ in 0..2 {
+        started(&fx, "backend", fx.reg.backend_with("fakesrv", Some("m"), None).await).await;
+        started(&fx, "manual start", fx.reg.start_for("fakesrv", Some("m".into()), None, &[]).await).await;
+    }
+    assert_eq!((fx.starts(), fx.last_threads().as_str()), (1, "6"));
+    fx.reg.stop_all().await;
+}
+
+#[tokio::test]
 async fn a_change_of_adapters_restarts_the_sidecar_and_a_bad_one_never_starts_it() {
     use aiw_core::api::AdapterRef;
     let models = tempfile::tempdir().unwrap();
@@ -220,18 +260,19 @@ async fn a_change_of_adapters_restarts_the_sidecar_and_a_bad_one_never_starts_it
     std::fs::write(&b, b"x").unwrap();
     let adapter = |p: &Path| vec![AdapterRef { path: p.display().to_string(), scale: None }];
     let fx = fixture(None);
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&a), None).await).await;
+    let load = aiw_runtimes::LoadOverrides::default();
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), load.clone(), &adapter(&a)).await).await;
     assert_eq!(fx.starts(), 1);
     // The same adapters: the process is reused.
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&a), None).await).await;
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), load.clone(), &adapter(&a)).await).await;
     assert_eq!(fx.starts(), 1);
     // Another adapter, then none: each is a restart.
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&b), None).await).await;
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), load.clone(), &adapter(&b)).await).await;
     assert_eq!(fx.starts(), 2);
-    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), None, &[], None).await).await;
+    started(&fx, "backend_for", fx.reg.backend_for("fakesrv", Some("m"), load.clone(), &[]).await).await;
     assert_eq!(fx.starts(), 3);
     // A path that is not an adapter is refused before anything is stopped or started.
-    let err = fx.reg.backend_for("fakesrv", Some("m"), None, &adapter(&models.path().join("nope.gguf")), None).await.err().unwrap();
+    let err = fx.reg.backend_for("fakesrv", Some("m"), load, &adapter(&models.path().join("nope.gguf"))).await.err().unwrap();
     assert!(err.to_string().contains("non esiste"), "{err}");
     assert_eq!(fx.starts(), 3);
     fx.reg.stop_all().await;
