@@ -205,16 +205,6 @@ export const ACTION_LABEL: Record<PolicyAction, string> = {
   },
 };
 
-/** Moves the item at `from` by `delta` positions (clamped); returns a new array. */
-export function moveItem<T>(list: readonly T[], from: number, delta: number): T[] {
-  const to = Math.min(list.length - 1, Math.max(0, from + delta));
-  if (from < 0 || from >= list.length || to === from) return [...list];
-  const next = [...list];
-  const [item] = next.splice(from, 1);
-  next.splice(to, 0, item);
-  return next;
-}
-
 export type RuleIssueField = "tool" | "pattern" | "action";
 
 export interface RuleIssue {

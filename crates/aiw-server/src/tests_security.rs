@@ -493,6 +493,43 @@ async fn sse_resume_also_filters_the_live_part_of_a_running_run() {
     assert_eq!(std::fs::read_to_string(ws.path().join("nota.md")).unwrap(), "ciao");
 }
 
+#[tokio::test]
+async fn sse_resume_on_2000_event_run_replays_only_tail() {
+    let (app, _e, d, _ws) = fixture(vec![]).await;
+    let rid = "run_sse_2000";
+    let mut events: Vec<aiw_core::events::SeqEvent> = (0..1999u64)
+        .map(|seq| aiw_core::events::SeqEvent {
+            seq,
+            event: aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::TextMessageContent {
+                message_id: "m1".into(),
+                delta: "a".into(),
+            }),
+        })
+        .collect();
+    events.push(aiw_core::events::SeqEvent {
+        seq: 1999,
+        event: aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::RunFinished {
+            thread_id: "t".into(),
+            run_id: rid.into(),
+            result: None,
+        }),
+    });
+    let store = aiw_engine::store::Store::open(&aiw_core::paths::DataDirs::at(d.path()).db_file()).unwrap();
+    store.save_events(rid, &events).unwrap();
+
+    let uri = format!("/api/runs/{rid}/events");
+    let body_query = sse(&app, &format!("{uri}?after=1998"), &[]).await;
+    assert_eq!(sse_ids(&body_query), vec![1999]);
+    assert!(body_query.contains("RUN_FINISHED"));
+
+    let body_header = sse(&app, &uri, &[("last-event-id", "1998")]).await;
+    assert_eq!(sse_ids(&body_header), vec![1999]);
+    assert!(body_header.contains("RUN_FINISHED"));
+
+    let body_end = sse(&app, &format!("{uri}?after=1999"), &[]).await;
+    assert!(sse_ids(&body_end).is_empty());
+}
+
 // ------------------------------------------------------------------ delete and rename
 
 #[tokio::test]
