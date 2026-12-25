@@ -356,3 +356,224 @@ async fn read_only_and_workspace_restricted_runs_clamp_stored_yolo_session_mode(
         assert!(sys.contains("- Modalità di approvazione: plan."), "request #{idx} was not clamped to plan mode: {sys}");
     }
 }
+
+fn turn_test_msg(id: &str, role: &str, content: &str, ts: &str) -> ChatMessage {
+    ChatMessage {
+        id: id.into(),
+        role: role.into(),
+        content: content.into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        error_code: None,
+        error_params: None,
+        created_at: ts.into(),
+    }
+}
+
+#[test]
+fn turn_suffix_hashes_match_per_tail_hashes_and_detect_mutations() {
+    let msgs: Vec<(i64, ChatMessage)> = (0..6usize)
+        .map(|i| {
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            ((i + 1) as i64, turn_test_msg(&format!("m{i}"), role, &format!("contenuto {i}"), "2026-01-01T10:00:00Z"))
+        })
+        .collect();
+
+    let suffix_all = store::turn_suffix_hashes_from(&msgs, 0).unwrap();
+    assert_eq!(suffix_all.len(), msgs.len());
+    for i in 0..msgs.len() {
+        let tail: Vec<ChatMessage> = msgs[i..].iter().map(|(_, m)| m.clone()).collect();
+        let expected = store::turn_messages_content_hash(&tail).unwrap();
+        assert_eq!(suffix_all[i], expected, "suffix hash mismatch at index {i}");
+    }
+
+    let suffix_from_2 = store::turn_suffix_hashes_from(&msgs, 2).unwrap();
+    assert_eq!(suffix_from_2, suffix_all[2..]);
+
+    // Mutating message 3 changes suffixes 0..=3 and leaves suffixes 4.. unchanged.
+    let mut mutated = msgs.clone();
+    mutated[3].1.content = "contenuto modificato".into();
+    let mutated_hashes = store::turn_suffix_hashes_from(&mutated, 0).unwrap();
+    for i in 0..=3 {
+        assert_ne!(mutated_hashes[i], suffix_all[i], "suffix {i} must change when message 3 changes");
+    }
+    for i in 4..msgs.len() {
+        assert_eq!(mutated_hashes[i], suffix_all[i], "suffix {i} must stay identical");
+    }
+}
+
+#[tokio::test]
+async fn session_versions_uses_constant_query_count_and_never_selects_messages_json() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let s = e.create_session("operator", Some("Versioned".into())).unwrap();
+
+    // Seed 40 messages (20 user/assistant turns).
+    let msgs: Vec<ChatMessage> = (0..40usize)
+        .map(|i| {
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            turn_test_msg(&format!("msg_{i:03}"), role, &format!("Messaggio {i}"), &format!("2026-01-01T10:{:02}:00Z", i))
+        })
+        .collect();
+    e.0.store.append_messages(&s.id, &msgs).unwrap();
+
+    // Save 2 versions for 1 anchor.
+    let mut alt0 = msgs[0..].to_vec();
+    alt0[0].content = "Altra versione 0".into();
+    e.0.store.save_turn_version(&s.id, &msgs[0].id, &alt0).unwrap();
+
+    e.0.store.reset_query_count();
+    let sql_log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    e.0.store.trace_sql(Some(sql_log.clone()));
+    let res_1 = e.session_versions(&s.id).unwrap();
+    e.0.store.trace_sql(None);
+    let queries_for_1 = e.0.store.query_count();
+    assert_eq!(res_1.len(), 2, "anchor + assistant follower for 1 edited turn");
+    assert!(queries_for_1 > 0);
+    assert!(
+        sql_log.lock().unwrap().iter().all(|sql| !sql.contains("messages_json")),
+        "session_versions must never select messages_json: {:?}",
+        *sql_log.lock().unwrap()
+    );
+
+    // Now add saved versions across 15 anchors total (2 archived snapshots each).
+    for turn in 1..15usize {
+        let anchor_idx = turn * 2;
+        let anchor_id = &msgs[anchor_idx].id;
+        for v in 0..2usize {
+            let mut snap = msgs[anchor_idx..].to_vec();
+            snap[0].content = format!("Archivio {v} per turno {turn}");
+            e.0.store.save_turn_version(&s.id, anchor_id, &snap).unwrap();
+        }
+    }
+
+    e.0.store.reset_query_count();
+    sql_log.lock().unwrap().clear();
+    e.0.store.trace_sql(Some(sql_log.clone()));
+    let res_15 = e.session_versions(&s.id).unwrap();
+    e.0.store.trace_sql(None);
+    let queries_for_15 = e.0.store.query_count();
+
+    assert_eq!(res_15.len(), 30, "15 edited turns * (user anchor + assistant follower)");
+    assert_eq!(
+        queries_for_15, queries_for_1,
+        "Engine::session_versions must execute a constant number of SQLite queries regardless of edited anchor count"
+    );
+    assert!(
+        sql_log.lock().unwrap().iter().all(|sql| !sql.contains("messages_json")),
+        "session_versions must never select messages_json with 15 anchors: {:?}",
+        *sql_log.lock().unwrap()
+    );
+
+    // Single-anchor message_versions must also avoid reading messages_json.
+    sql_log.lock().unwrap().clear();
+    e.0.store.trace_sql(Some(sql_log.clone()));
+    let single = e.message_versions(&s.id, &msgs[2].id).unwrap();
+    e.0.store.trace_sql(None);
+    assert_eq!(single.total, 3);
+    assert_eq!(single.active_index, 3);
+    assert_eq!(single.versions.last().unwrap().id, "current");
+    assert!(
+        sql_log.lock().unwrap().iter().all(|sql| !sql.contains("messages_json")),
+        "message_versions must never select messages_json: {:?}",
+        *sql_log.lock().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn turn_versions_end_to_end_edit_regenerate_activate_and_current() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        ScriptedBackend::text_turn("Risposta iniziale"),
+        ScriptedBackend::text_turn("Risposta dopo modifica"),
+        ScriptedBackend::text_turn("Risposta rigenerata"),
+    ]));
+    e.register_native_runtime("llama-embedded", backend);
+
+    let s = e.create_session("operator", None).unwrap();
+    let r1 = e.start_run(&s.id, "Domanda 1".into()).await.unwrap();
+    wait_finished(&e, &r1).await;
+
+    let initial_msgs = e.messages(&s.id).unwrap();
+    assert_eq!(initial_msgs.len(), 2);
+    let user_id = initial_msgs[0].id.clone();
+
+    // Edit the user prompt -> archives v1, live tail is unarchived "current" (index 2).
+    let r2 = e.edit_message(&s.id, &user_id, "Domanda 1 modificata".into(), None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &r2).await;
+
+    let map_after_edit = e.session_versions(&s.id).unwrap();
+    let info_edit = map_after_edit.get(&user_id).expect("edited turn must appear in session_versions");
+    assert_eq!(info_edit.total, 2);
+    assert_eq!(info_edit.active_index, 2);
+    assert!(!info_edit.versions[0].active);
+    assert_eq!(info_edit.versions[1].id, "current");
+    assert!(info_edit.versions[1].active);
+    let v1_id = info_edit.versions[0].id.clone();
+
+    // Regenerate the assistant answer -> archives v2, live tail is unarchived "current" (index 3).
+    let after_edit_msgs = e.messages(&s.id).unwrap();
+    let assistant_id = after_edit_msgs[1].id.clone();
+    assert_eq!(map_after_edit.get(&assistant_id), Some(info_edit));
+
+    let r3 = e.regenerate_message(&s.id, &assistant_id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &r3).await;
+
+    let map_after_regen = e.session_versions(&s.id).unwrap();
+    let info_regen = map_after_regen.get(&user_id).unwrap();
+    assert_eq!(info_regen.total, 3);
+    assert_eq!(info_regen.active_index, 3);
+    assert_eq!(info_regen.versions[2].id, "current");
+
+    // Activate v1 -> archives the regenerated tail as v3, restores v1, and marks index 1 active (no "current").
+    let activated = e.activate_message_version(&s.id, &user_id, &v1_id).unwrap();
+    assert_eq!(activated.total, 3);
+    assert_eq!(activated.active_index, 1);
+    assert!(activated.versions[0].active);
+    assert!(activated.versions.iter().all(|v| v.id != "current"));
+
+    let restored_msgs = e.messages(&s.id).unwrap();
+    assert_eq!(restored_msgs[0].content, "Domanda 1");
+    assert_eq!(restored_msgs[1].content, "Risposta iniziale");
+    assert_eq!(e.session_versions(&s.id).unwrap().get(&user_id), Some(&activated));
+    assert_eq!(e.message_versions(&s.id, &user_id).unwrap(), activated);
+}
+
+#[tokio::test]
+async fn save_turn_version_deduplicates_via_content_hash_without_sql_blob_predicate() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let s = e.create_session("operator", None).unwrap();
+    let tail_a = vec![
+        turn_test_msg("u1", "user", "Ciao", "2026-01-01T10:00:00Z"),
+        turn_test_msg("a1", "assistant", "Salve", "2026-01-01T10:00:01Z"),
+    ];
+    let tail_b = vec![
+        turn_test_msg("u1", "user", "Ciao", "2026-01-01T10:00:00Z"),
+        turn_test_msg("a1", "assistant", "Buongiorno", "2026-01-01T10:00:02Z"),
+    ];
+
+    let sql_log = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    e.0.store.trace_sql(Some(sql_log.clone()));
+    let r1 = e.0.store.save_turn_version(&s.id, "u1", &tail_a).unwrap();
+    let r2 = e.0.store.save_turn_version(&s.id, "u1", &tail_a).unwrap();
+    let r3 = e.0.store.save_turn_version(&s.id, "u1", &tail_b).unwrap();
+    e.0.store.trace_sql(None);
+
+    assert_eq!(r1.id, r2.id, "identical tail must deduplicate to the existing row");
+    assert_eq!(r1.version_index, 1);
+    assert_eq!(r3.version_index, 2);
+    assert_ne!(r1.content_hash, r3.content_hash);
+    assert_eq!(r1.content_hash, store::turn_messages_content_hash(&tail_a).unwrap());
+
+    let traced = sql_log.lock().unwrap();
+    assert!(
+        traced.iter().any(|sql| sql.contains("content_hash=?3")),
+        "save_turn_version must look up candidates by content_hash: {traced:?}"
+    );
+    assert!(
+        traced.iter().all(|sql| !sql.contains("AND messages_json=")),
+        "save_turn_version must not compare full messages_json in SQL WHERE clause: {traced:?}"
+    );
+}
