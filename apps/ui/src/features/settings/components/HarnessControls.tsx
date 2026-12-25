@@ -65,8 +65,8 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
           {result.delegated_to && <Pill>{result.delegated_to}</Pill>}
         </p>
       )}
-      <details onToggle={(event) => setVersionsOpen(event.currentTarget.open)}>
-        <summary>{t("settings.h_versions")}</summary>
+      <details className="hv-details" onToggle={(event) => setVersionsOpen(event.currentTarget.open)}>
+        <summary className="hv-summary">{t("settings.h_versions")}</summary>
         {versionsOpen && <HarnessVersions />}
       </details>
     </div>

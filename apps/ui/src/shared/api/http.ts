@@ -5,6 +5,7 @@ import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from 
 import type {
   AdapterInfo,
   AgEvent,
+  AgentHarnessBinding,
   AgentProfile,
   ApiTokenCreate,
   ApiTokenCreated,
@@ -59,7 +60,10 @@ import type {
   EvalSuite,
   Feedback,
   FoldersInfo,
+  HarnessOrigin,
+  HarnessRefInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -947,8 +951,17 @@ export class HttpTransport implements Transport {
 
   harnesses = () => this.req<HarnessSummary[]>("GET", "/harness");
   importHarness = (agentId: string) => this.req<HarnessSummary>("POST", "/harness/import", { agent_id: agentId });
+  harnessVersion = (id: string, version: number) =>
+    this.req<HarnessVersionFiles>("GET", `/harness/${enc(id)}/versions/${version}`);
+  saveHarnessVersion = (id: string, files: Record<string, string>, origin: HarnessOrigin, parent?: HarnessRefInfo) =>
+    this.req<{ version: number }>(
+      "POST",
+      `/harness/${enc(id)}/versions`,
+      parent ? { files, origin, parent } : { files, origin },
+    );
   activateHarness = (id: string, version: number, expectedActive: number | null) =>
     this.req<HarnessSummary>("POST", `/harness/${enc(id)}/activate`, { version, expected_active: expectedActive });
+  agentHarness = (agentId: string) => this.req<AgentHarnessBinding>("GET", `/agents/${enc(agentId)}/harness`);
 
   config = () => this.req<ConfigView>("GET", "/config");
   setConfig = (layer: "global" | "device" | "workspace", key: string, value: unknown) =>

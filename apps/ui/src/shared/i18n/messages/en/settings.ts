@@ -3,14 +3,51 @@ import type { settingsIt } from "../it/settings";
 
 export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.h_versions": "Harness versions",
-  "settings.h_archive_hint": "Import an agent configuration and manage the saved versions in the harness store.",
+  "settings.h_archive_hint":
+    "Activating a version immediately updates the live prompt for bound agents. Unbound harnesses remain archive-only.",
   "settings.h_agent": "Agent configuration",
   "settings.h_import": "Import configuration",
   "settings.h_none": "No harnesses saved.",
-  "settings.h_active": "Active version: {version}",
+  "settings.h_empty_desc": "Import an agent configuration below to create the initial v0 snapshot.",
+  "settings.h_active": "Active: v{version}",
   "settings.h_no_active": "No active version",
-  "settings.h_activate": "Activate version {version}",
+  "settings.h_activate": "Activate v{version}",
+  "settings.h_activate_short": "Activate",
   "settings.h_archive_error": "Could not load or update the harness store.",
+  "settings.h_scope_agent": "Agent",
+  "settings.h_scope_domain": "Domain",
+  "settings.h_snapshots_one": "1 snapshot",
+  "settings.h_snapshots_many": "{count} snapshots",
+  "settings.h_live_bound": "Live: {agents}",
+  "settings.h_unbound": "Unbound · archive only",
+  "settings.h_save_snapshot": "Save snapshot",
+  "settings.h_snapshot_source":
+    "“Save snapshot” uses the prompt from the agent’s profile. Other files of the active version are kept.",
+  "settings.h_binding_unverified": "Link not verified",
+  "settings.h_unverified_warning":
+    "Link not verified: activating may immediately change the prompt of agents not listed here.",
+  "settings.h_inspect": "Inspect",
+  "settings.h_version_active": "v{version} (Active)",
+  "settings.h_version_label": "v{version}",
+  "settings.h_drawer_title": "{name} · Version v{version}",
+  "settings.h_no_files": "No files in this version.",
+  "settings.h_drawer_impact_live": "Live impact: {agents} will use v{version} on the next run.",
+  "settings.h_drawer_impact_unbound": "Archive only: no live agents are bound to this harness.",
+  "settings.h_confirm_title": "Activate v{version} for {name}?",
+  "settings.h_confirm_live_intro": "This change immediately updates the live prompt for bound agents:",
+  "settings.h_confirm_mode_own": "{agent} (own): replaces system_prompt with the active version's prompt.md.",
+  "settings.h_confirm_mode_inherit": "{agent} (inherit): appends the domain method to the agent's prompt.",
+  "settings.h_confirm_unbound":
+    "No live agents are bound to this harness. Activating updates only the archive pointer and leaves live prompts unchanged.",
+  "settings.h_snapshot_saved": "Snapshot v{version} saved.",
+  "settings.h_snapshot_refused": "Snapshot not saved.",
+  "settings.h_snapshot_missing_skills":
+    "The agent’s prompt does not name these skills of the active version: {skills}. Add their names to the agent’s prompt and try again.",
+  "settings.h_snapshot_too_long":
+    "prompt.md, guardrail.md, memoria.md and strumenti.md together exceed {limit} characters: shorten the agent’s prompt and try again.",
+  "settings.h_snapshot_secret":
+    "These files seem to contain a password, a key or personal data, such as an email address: {files}. Remove it and try again; prompt.md is the agent’s prompt.",
+  "settings.h_snapshot_other": "Other problems to fix in the files: {problems}.",
   "settings.h_local": "Local only",
   "settings.h_day": "day",
   "settings.h_review":
