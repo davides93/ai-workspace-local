@@ -1,4 +1,6 @@
+import type { RefObject } from "react";
 import { t } from "../../../shared/i18n";
+import { useDismissFocus } from "../../../shared/lib/useDismissFocus";
 import { Button, Icon, LiveStatus } from "../../../shared/ui";
 import "../inbox.css";
 
@@ -12,11 +14,15 @@ export function ProactiveHaltedBanner({
   disabled,
   hasDisabledChannels = false,
   onResume,
+  fallbackRef,
+  onFallback,
 }: {
   halted?: boolean;
   disabled: boolean;
   hasDisabledChannels?: boolean;
   onResume: () => void;
+  fallbackRef?: RefObject<HTMLElement | null>;
+  onFallback?: () => void;
 }) {
   const announcement = halted
     ? [
@@ -27,19 +33,32 @@ export function ProactiveHaltedBanner({
         .filter(Boolean)
         .join(" ")
     : "";
+  const { regionRef, markDismissed } = useDismissFocus<HTMLDivElement>({
+    active: halted,
+    fallbackRef,
+    onFallback,
+  });
 
   return (
     <>
       <LiveStatus message={announcement} />
       {halted && (
-        <div className="ib-halted">
+        <div ref={regionRef} className="ib-halted">
           <Icon name="alert" size={16} />
           <div className="ib-halted-body">
             <b>{t("inbox.proactive_halted_title")}</b>
             <span className="text-xs muted">{t("inbox.proactive_halted_hint")}</span>
             {hasDisabledChannels && <span className="text-xs muted">{t("inbox.proactive_halted_channels_hint")}</span>}
           </div>
-          <Button size="sm" variant="primary" disabled={disabled} onClick={onResume}>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={disabled}
+            onClick={() => {
+              markDismissed();
+              onResume();
+            }}
+          >
             {t("inbox.proactive_resume")}
           </Button>
         </div>

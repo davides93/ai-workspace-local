@@ -3,12 +3,30 @@ import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { useLiveAnnouncement } from "../lib/liveStatus";
 import { dismissToast, pauseToast, resumeToast, type ToastItem, useToasts } from "../lib/toast";
+import { useDismissFocus } from "../lib/useDismissFocus";
 import { IconButton } from "./Button";
 import { LiveAlert, LiveStatus } from "./LiveStatus";
+
+const FALLBACK_CONTROL_SELECTOR =
+  '.toasts .toast-close:not(:disabled), [role="dialog"] button:not(:disabled), main button:not(:disabled), button:not(:disabled), a[href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]';
+
+function focusNextAvailableControl(exclude: HTMLElement | null) {
+  const candidates = document.querySelectorAll<HTMLElement>(FALLBACK_CONTROL_SELECTOR);
+  for (const el of candidates) {
+    if (exclude?.contains(el)) continue;
+    if (el.closest("[inert]")) continue;
+    el.focus({ preventScroll: true });
+    return;
+  }
+}
 
 function ToastCard({ item }: { item: ToastItem }) {
   const hovered = useRef(false);
   const focused = useRef(false);
+  const { regionRef, markDismissed } = useDismissFocus<HTMLDivElement>({
+    restorePrevious: true,
+    onFallback: () => focusNextAvailableControl(regionRef.current),
+  });
 
   const onMouseEnter = () => {
     hovered.current = true;
@@ -35,12 +53,14 @@ function ToastCard({ item }: { item: ToastItem }) {
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
       e.stopPropagation();
+      markDismissed();
       dismissToast(item.id);
     }
   };
 
   return (
     <div
+      ref={regionRef}
       className={item.tone ? `toast ${item.tone}` : "toast"}
       data-own-keys=""
       onMouseEnter={onMouseEnter}
@@ -55,7 +75,10 @@ function ToastCard({ item }: { item: ToastItem }) {
         size={14}
         className="toast-close"
         aria-label={t("ui.chiudi")}
-        onClick={() => dismissToast(item.id)}
+        onClick={() => {
+          markDismissed();
+          dismissToast(item.id);
+        }}
       />
     </div>
   );

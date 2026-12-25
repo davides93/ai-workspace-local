@@ -43,7 +43,14 @@ describe("Solo locale derived routing ceiling across MoreSheet, ConversationOpti
     // MoreSheet shows routing locked to local-only, hybrid segments disabled, and privacy notice shown.
     const more = await screen.findByRole("dialog", { name: "Altro" });
     const routingSection = within(more).getByTestId("more-routing-section");
-    expect(within(routingSection).getByTestId("more-routing-privacy-notice")).toBeInTheDocument();
+    const privacyNotice = within(routingSection).getByTestId("more-routing-privacy-notice");
+    expect(privacyNotice).toBeInTheDocument();
+
+    // Activating the Simple-mode privacy notice button moves keyboard focus to the privacy panel.
+    const noticeLink = within(privacyNotice).getByRole("button", { name: "Privacy e controllo" });
+    await user.click(noticeLink);
+    expect(document.activeElement).toBe(within(more).getByTestId("privacy-panel"));
+
     expect(within(routingSection).getByRole("button", { name: "Solo sul dispositivo" })).toHaveAttribute(
       "aria-pressed",
       "true",

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import { useApi } from "../../../shared/api/context";
 import type { AttachmentKind } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
@@ -6,6 +6,7 @@ import { humanSize } from "../../../shared/lib/attachments";
 import { downloadBase64 } from "../../../shared/lib/download";
 import { errorMessage, isNotFound } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { Icon, IconButton } from "../../../shared/ui";
 import { useAttachmentData } from "../api";
 import type { UserAttachment } from "../model/items";
@@ -26,7 +27,7 @@ function useObjectUrl(file: File, enabled: boolean): string | undefined {
   return url;
 }
 
-function PendingChip({ item, onRemove }: { item: PendingFile; onRemove: (key: string) => void }) {
+function PendingChip({ item, onRemove }: { item: PendingFile; onRemove: () => void }) {
   const preview = useObjectUrl(item.file, item.kind === "image");
   const tooltip = item.sourceUrl ? `${item.name} — ${item.sourceUrl}` : item.name;
   return (
@@ -46,20 +47,41 @@ function PendingChip({ item, onRemove }: { item: PendingFile; onRemove: (key: st
         icon="close"
         size={14}
         className="ws-att-remove"
+        data-chip-remove=""
         aria-label={t("chat.rimuovi_l_allegato", { name: item.name })}
-        onClick={() => onRemove(item.key)}
+        onClick={onRemove}
       />
     </li>
   );
 }
 
 /** The files chosen for the message being written, above the box. */
-export function PendingAttachments({ items, onRemove }: { items: PendingFile[]; onRemove: (key: string) => void }) {
+export function PendingAttachments({
+  items,
+  onRemove,
+  fallbackRef,
+}: {
+  items: PendingFile[];
+  onRemove: (key: string) => void;
+  fallbackRef?: RefObject<HTMLElement | null>;
+}) {
+  const { listRef, markRemoved } = useListRemovalFocus<HTMLUListElement>(items.length, {
+    selector: "[data-chip-remove]",
+    onFallback: () => fallbackRef?.current?.focus({ preventScroll: true }),
+  });
+
   if (items.length === 0) return null;
   return (
-    <ul className="ws-att-chips" aria-label={t("chat.allegati_del_messaggio")}>
-      {items.map((f) => (
-        <PendingChip key={f.key} item={f} onRemove={onRemove} />
+    <ul ref={listRef} className="ws-att-chips" aria-label={t("chat.allegati_del_messaggio")}>
+      {items.map((f, idx) => (
+        <PendingChip
+          key={f.key}
+          item={f}
+          onRemove={() => {
+            markRemoved(idx);
+            onRemove(f.key);
+          }}
+        />
       ))}
     </ul>
   );

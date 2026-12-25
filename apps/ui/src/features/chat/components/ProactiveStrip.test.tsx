@@ -411,4 +411,48 @@ describe("ProactiveStrip", () => {
     const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
     expect(within(strip).getByText("Paused on battery")).toBeInTheDocument();
   });
+
+  it("restores focus to #composer when resuming from halted strip with no remaining items", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    await api.setConfig("global", "proactive.level", "propose");
+    await api.kill();
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflowRuns = async () => [];
+
+    const { user } = renderIn(
+      <>
+        <ProactiveStrip onOpenDrawer={vi.fn()} />
+        <textarea id="composer" aria-label="Message" />
+      </>,
+      api,
+    );
+
+    const resumeBtn = await screen.findByRole("button", { name: "Resume" });
+    resumeBtn.focus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
+  });
+
+  it("restores focus to Review button when resuming from halted strip while items remain", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    await api.setConfig("global", "proactive.level", "propose");
+    await api.kill();
+    api.proposals = async () => [makeProposal("prp_1")];
+    api.tasks = async () => [];
+    api.workflowRuns = async () => [];
+
+    const { user } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+
+    const resumeBtn = await screen.findByRole("button", { name: "Resume" });
+    resumeBtn.focus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review" }));
+  });
 });

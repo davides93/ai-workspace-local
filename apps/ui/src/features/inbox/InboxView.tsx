@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Link, navigate, useParams } from "../../app/router";
 import { Button, EmptyState, Page, PageHeader, type TabItem, TabPanel, Tabs } from "../../shared/ui";
 import { useWorkflowRuns, useWorkflows } from "../workflows/api";
@@ -21,6 +22,7 @@ export function InboxView() {
   const tab: InboxTab = param === "tasks" ? "tasks" : "suggestions";
   const { proposals, status, busyId, level, killed, approve, dismiss, tick, isTicking } = useProactiveProposals();
   const { resume, isPending: resuming } = useSetProactiveLevel();
+  const refreshBtnRef = useRef<HTMLButtonElement>(null);
   const openProposalCount = useOpenProposalCount();
   const tasks = useTasks();
   const workflows = useWorkflows();
@@ -61,7 +63,7 @@ export function InboxView() {
         subtitle={t("inbox.cose_che_l_assistente_ha")}
         actions={
           !off && (
-            <Button size="sm" icon="refresh" pending={isTicking} onClick={tick}>
+            <Button ref={refreshBtnRef} size="sm" icon="refresh" pending={isTicking} onClick={tick}>
               {t("inbox.controlla_adesso")}
             </Button>
           )
@@ -82,7 +84,13 @@ export function InboxView() {
           </>
         ) : (
           <>
-            <ProactiveHaltedBanner halted={killed} disabled={resuming} onResume={() => resume(level)} />
+            <ProactiveHaltedBanner
+              halted={killed}
+              disabled={resuming}
+              onResume={() => resume(level)}
+              fallbackRef={refreshBtnRef}
+              onFallback={() => document.getElementById("ib-tab-suggestions")?.focus({ preventScroll: true })}
+            />
             <ProposalSections
               proposals={proposals}
               variant="page"

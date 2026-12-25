@@ -13,6 +13,7 @@ import {
 import type { KbCollection, ThinkingMode, WebSearchMode } from "../../../shared/api/types";
 import { t, t as tr, tNode as trNode } from "../../../shared/i18n";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
 import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
 import { activeHashQuery, extractHashUrl, type HashMatch, stripHashToken } from "../model/knowledge";
@@ -149,6 +150,13 @@ export const Composer = memo(function Composer({
   const [localKbOpen, setLocalKbOpen] = useState(false);
   const [hashMatch, setHashMatch] = useState<HashMatch | null>(null);
   const [kbActiveIndex, setKbActiveIndex] = useState(0);
+  const { listRef: kbChipsListRef, markRemoved: markKbChipRemoved } = useListRemovalFocus<HTMLUListElement>(
+    knowledge?.selected.length ?? 0,
+    {
+      selector: "[data-chip-remove]",
+      onFallback: () => ref.current?.focus({ preventScroll: true }),
+    },
+  );
 
   const slashTrigger = useMemo(() => {
     if (disabled || !slashPrompts || slashPrompts.length === 0 || !onSelectSlashPrompt) return null;
@@ -346,18 +354,24 @@ export const Composer = memo(function Composer({
       }}
       onDrop={onDrop}
     >
-      {attachments && <PendingAttachments items={attachments.items} onRemove={attachments.onRemove} />}
+      {attachments && (
+        <PendingAttachments items={attachments.items} onRemove={attachments.onRemove} fallbackRef={ref} />
+      )}
       {knowledge && knowledge.selected.length > 0 && (
-        <ul className="ws-kb-chips" aria-label={t("chat.raccolte_selezionate")}>
-          {knowledge.selected.map((col) => (
+        <ul ref={kbChipsListRef} className="ws-kb-chips" aria-label={t("chat.raccolte_selezionate")}>
+          {knowledge.selected.map((col, idx) => (
             <li key={col.id} className="ws-kb-chip">
               <span className="ws-kb-chip-label">{`# ${col.name}`}</span>
               <IconButton
                 icon="close"
                 size={12}
                 className="ws-kb-chip-remove"
+                data-chip-remove=""
                 aria-label={t("chat.rimuovi_raccolta", { name: col.name })}
-                onClick={() => knowledge.onRemove(col.id)}
+                onClick={() => {
+                  markKbChipRemoved(idx);
+                  knowledge.onRemove(col.id);
+                }}
               />
             </li>
           ))}
