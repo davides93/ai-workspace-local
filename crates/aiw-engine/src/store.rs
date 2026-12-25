@@ -1763,6 +1763,20 @@ impl Store {
         }
         Ok(out)
     }
+    pub fn events_from(&self, run_id: &str, from_seq: u64) -> Result<Vec<SeqEvent>> {
+        let Ok(from) = i64::try_from(from_seq) else {
+            return Ok(Vec::new());
+        };
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT seq,json FROM events WHERE run_id=?1 AND seq>=?2 ORDER BY seq").map_err(db)?;
+        let rows = st.query_map(params![run_id, from], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r.map_err(db)?;
+            out.push(SeqEvent { seq: seq as u64, event: serde_json::from_str(&json)? });
+        }
+        Ok(out)
+    }
 
     // ---------------- audit & workflow runs
     pub fn add_audit(&self, e: &AuditEntry) -> Result<()> {
@@ -2114,5 +2128,50 @@ mod tests {
             "unexpected full scan of audit: {audit_for_session_runs_plan}"
         );
         assert!(!audit_for_session_runs_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_for_session_runs_plan}");
+    }
+
+    #[test]
+    fn events_from_uses_primary_key_and_skips_earlier_rows() {
+        let s = Store::in_memory().unwrap();
+        let plan: String = {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare("EXPLAIN QUERY PLAN SELECT seq,json FROM events WHERE run_id='run_1' AND seq>=10 ORDER BY seq").unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+        assert!(plan.contains("SEARCH events USING"), "expected indexed search on events: {plan}");
+        assert!(plan.contains("run_id=? AND seq>?"), "expected (run_id, seq) range predicate in query plan: {plan}");
+        assert!(!plan.contains("SCAN events"), "unexpected full table scan: {plan}");
+        assert!(!plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {plan}");
+
+        // Insert malformed JSON for seq 0..=2 and valid events for seq 3..=4.
+        // If events_from ever scans or parses rows with seq < from_seq, serde_json will fail.
+        let valid_ev = |delta: &str| {
+            serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::TextMessageContent {
+                message_id: "m1".into(),
+                delta: delta.into(),
+            }))
+            .unwrap()
+        };
+        {
+            let c = s.conn.lock().unwrap();
+            for seq in 0..=2i64 {
+                c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", seq, "{corrupt-json"]).unwrap();
+            }
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 3i64, valid_ev("a")]).unwrap();
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 4i64, valid_ev("b")]).unwrap();
+        }
+
+        // Full read hits the malformed earlier rows, proving the trap works.
+        assert!(s.events("run_1").is_err(), "full Store::events should fail on corrupt early rows");
+
+        // Offset read skips seq 0..=2 completely and parses only seq >= 3.
+        let tail = s.events_from("run_1", 3).unwrap();
+        let seqs: Vec<u64> = tail.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![3, 4]);
+
+        // Past-the-end and u64::MAX offsets return empty without wrapping to negative i64.
+        assert!(s.events_from("run_1", 5).unwrap().is_empty());
+        assert!(s.events_from("run_1", u64::MAX).unwrap().is_empty());
     }
 }

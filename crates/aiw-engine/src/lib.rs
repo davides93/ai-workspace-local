@@ -3134,6 +3134,19 @@ impl Engine {
         }
         self.0.store.events(run_id).unwrap_or_default()
     }
+    /// Events of a run with `seq >= from_seq` and whether the run is already finished.
+    /// Active runs read the unseen slice and `done` flag atomically under `self.0.runs`;
+    /// temporary sessions and SQLite only hold finished runs, so they return `done = true`.
+    pub fn run_events_from(&self, run_id: &str, from_seq: u64) -> (Vec<SeqEvent>, bool) {
+        if let Some(h) = self.0.runs.lock().unwrap().get(run_id) {
+            let start = h.events.partition_point(|e| e.seq < from_seq);
+            return (h.events[start..].to_vec(), h.done);
+        }
+        if let Some(evs) = self.0.temporary.lock().unwrap().run_events_from(run_id, from_seq) {
+            return (evs, true);
+        }
+        (self.0.store.events_from(run_id, from_seq).unwrap_or_default(), true)
+    }
     /// The screenshots tools produced in the runs of a session, oldest first. Events come from memory
     /// or the database (so they survive a restart); the total is capped at
     /// [`MAX_SESSION_IMAGE_CHARS`] of base64, keeping the most recent images.

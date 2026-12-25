@@ -557,7 +557,7 @@ export class HttpTransport implements Transport {
       callbacks?.onStatus?.("disconnected", { attempt: 0, maxAttempts: RUN_STREAM_MAX_RETRIES, error: err });
       return () => {};
     }
-    let lastSeq = -1;
+    let lastSeq = callbacks?.afterSeq !== undefined && callbacks.afterSeq >= 0 ? callbacks.afterSeq : -1;
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stabilityTimer: ReturnType<typeof setTimeout> | null = null;
@@ -611,15 +611,16 @@ export class HttpTransport implements Transport {
         clearStability();
         markConnected();
         const seq = m.lastEventId === "" ? NaN : Number(m.lastEventId);
-        if (!Number.isNaN(seq)) {
-          if (seq <= lastSeq) return;
-          lastSeq = seq;
-        }
+        if (!Number.isNaN(seq) && seq <= lastSeq) return;
         let ev: AgEvent;
         try {
           ev = JSON.parse(m.data) as AgEvent;
         } catch {
           return; // keep-alive frame
+        }
+        if (!Number.isNaN(seq)) {
+          lastSeq = seq;
+          callbacks?.onSeq?.(seq);
         }
         onEvent(ev);
         if (ev.type === "RUN_FINISHED" || ev.type === "RUN_ERROR") stop();

@@ -101,9 +101,12 @@ export function useConversation(
   const unsub = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
   const activeRunRef = useRef<string | null>(null);
+  const lastSeqRef = useRef<{ runId: string; seq: number } | null>(null);
   const inFlightReconcile = useRef<{ id: number; key: string; promise: Promise<ReconcileOutcome> } | null>(null);
   const reconcileSeq = useRef(0);
-  const attachRef = useRef<((id: string, forSession: string, initialStatus?: StreamStatus) => void) | null>(null);
+  const attachRef = useRef<
+    ((id: string, forSession: string, initialStatus?: StreamStatus, afterSeq?: number) => void) | null
+  >(null);
   const queueRef = useRef<AgEvent[]>([]);
   const rafRef = useRef<number | null>(null);
   // The run asked to hand the conversation over: the engine starts the next agent's run once this one is stored.
@@ -197,6 +200,7 @@ export function useConversation(
         unsub.current?.();
         unsub.current = null;
         activeRunRef.current = null;
+        lastSeqRef.current = null;
         setRunId(null);
         setStreamStatus("idle");
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -278,6 +282,7 @@ export function useConversation(
             unsub.current?.();
             unsub.current = null;
             activeRunRef.current = null;
+            lastSeqRef.current = null;
             setItems((prev) => settle(prev));
             setRunId(null);
             setStreamStatus("idle");
@@ -332,14 +337,22 @@ export function useConversation(
   );
 
   const attach = useCallback(
-    (id: string, forSession: string, initialStatus: StreamStatus = "connected") => {
+    (id: string, forSession: string, initialStatus: StreamStatus = "connected", afterSeq?: number) => {
       cancelPendingFlush();
       unsub.current?.();
       rememberRun(id, forSession);
       activeRunRef.current = id;
+      const resumeAfter = afterSeq !== undefined && afterSeq >= 0 ? afterSeq : undefined;
+      lastSeqRef.current = resumeAfter !== undefined ? { runId: id, seq: resumeAfter } : null;
       setRunId(id);
       setStreamStatus(initialStatus);
       unsub.current = api.subscribeRun(id, (e) => handle(forSession, e), {
+        ...(resumeAfter !== undefined ? { afterSeq: resumeAfter } : {}),
+        onSeq: (seq) => {
+          if (!mounted.current || current.current !== forSession || activeRunRef.current !== id) return;
+          if (lastSeqRef.current && lastSeqRef.current.runId === id && seq <= lastSeqRef.current.seq) return;
+          lastSeqRef.current = { runId: id, seq };
+        },
         onStatus: (status) => {
           if (!mounted.current || current.current !== forSession || activeRunRef.current !== id) return;
           if (status === "connected") {
@@ -392,6 +405,7 @@ export function useConversation(
     unsub.current?.();
     unsub.current = null;
     activeRunRef.current = null;
+    lastSeqRef.current = null;
     setRunId(null);
     setStreamStatus("idle");
     setRunState({});
@@ -621,7 +635,8 @@ export function useConversation(
   const retryStream = useCallback(() => {
     const { sessionId: sid, runId: rid, attach: join } = latest.current;
     if (sid && rid) {
-      join(rid, sid, "reconnecting");
+      const afterSeq = lastSeqRef.current?.runId === rid ? lastSeqRef.current.seq : undefined;
+      join(rid, sid, "reconnecting", afterSeq);
     } else {
       setReloadTick((n) => n + 1);
     }
