@@ -30,7 +30,7 @@ Heavier checks (`cargo clippy --all-targets -- -D warnings`, `cargo test`, Playw
 
 Run the commands below to match `.github/workflows/ci.yml` locally before opening or updating a pull request.
 
-### Local CI Checks (CI Scripts, Workflows, and Shell Scripts)
+### Local CI Checks (CI Scripts)
 
 Self-tests and unit tests (`workflow-pins`, `workflow-lint`, and `ci-scripts` jobs):
 
@@ -38,7 +38,6 @@ Self-tests and unit tests (`workflow-pins`, `workflow-lint`, and `ci-scripts` jo
 bash scripts/ci/check-workflow-pins.sh --self-test
 bash scripts/ci/check-dockerfile-pins.sh --self-test
 bash scripts/ci/check-workflow-timeouts.sh --self-test
-bash scripts/ci/select-targets.sh --self-test
 node --test scripts/ci/testflight-ready.test.mjs
 ```
 
@@ -48,11 +47,26 @@ Live guardrail scans against the repository:
 bash scripts/ci/check-workflow-pins.sh
 bash scripts/ci/check-dockerfile-pins.sh
 bash scripts/ci/check-workflow-timeouts.sh
+### Workflow and release tool pins (`workflow-pins` job)
+
+```sh
+bash scripts/ci/check-workflow-pins.sh
+bash scripts/ci/check-dockerfile-pins.sh
+bash scripts/ci/check-release-tool-pins.sh --self-test
+bash scripts/ci/check-release-tool-pins.sh
+```
+
+### Workflows and shell scripts (`workflow-pins` and `workflow-lint` jobs)
+
+```sh
+bash scripts/ci/check-workflow-pins.sh
+bash scripts/ci/check-dockerfile-pins.sh
+bash scripts/ci/check-workflow-timeouts.sh
 actionlint
 git ls-files -z '*.sh' | xargs -0 shellcheck
 ```
 
-When `shellcheck` is installed on `PATH`, `actionlint` automatically lints inline `run:` blocks in `.github/workflows/*.yml` as well.
+When `shellcheck` is installed on `PATH`, `actionlint` automatically lints inline `run:` blocks in `.github/workflows/*.yml` as well. The CI helper scripts also support `--self-test` (for example `bash scripts/ci/select-targets.sh --self-test`).
 
 ### Rust (`core` job)
 
@@ -69,6 +83,14 @@ cargo test -p aiw-agent -p aiw-engine -p aiw-server --bench shellparse --bench h
 - Formatting rules live in `rustfmt.toml` (`max_width = 140`, `use_small_heuristics = "Max"`).
 - Do not add `#[allow(...)]` attributes or disable Clippy rules to silence warnings; fix the underlying code instead.
 - On Linux, shell sandbox tests require `bubblewrap`.
+
+### Browser tools (`browser-tools` job)
+
+Requires Chrome or Chromium installed on `PATH` (or configured via `AIW_CHROME=/path/to/chrome`). On Linux, tests run headless automatically when `DISPLAY` and `WAYLAND_DISPLAY` are unset:
+
+```sh
+cargo test -p aiw-tools browser -- --ignored --test-threads=1
+```
 
 ### UI (`ui` job — in `apps/ui`, or via `npm --prefix apps/ui ...`)
 
@@ -121,13 +143,15 @@ cargo test -p tauri-plugin-aiw-native
 
 ### Dependency audits (`.github/workflows/audit.yml`)
 
-Triggered when lockfiles (`Cargo.lock`, `Cargo.toml`, `deny.toml`, `apps/ui/package-lock.json`, `apps/desktop/package-lock.json`) change:
+Triggered on pull requests and pushes to `main` when lockfiles (`Cargo.lock`, `Cargo.toml`, `deny.toml`, `apps/ui/package-lock.json`, `apps/desktop/package-lock.json`, `tests/agui-client/package-lock.json`, `tests/agui-copilotkit/package-lock.json`) change:
 
 ```sh
 cargo audit
 cargo deny check advisories bans licenses sources
 npm --prefix apps/ui audit --omit=dev --audit-level=high
-npm --prefix apps/desktop audit --omit=dev --audit-level=high
+npm --prefix apps/desktop audit --audit-level=high
+node scripts/ci/audit-agui.mjs tests/agui-client
+node scripts/ci/audit-agui.mjs tests/agui-copilotkit
 ```
 
 ## Repository conventions

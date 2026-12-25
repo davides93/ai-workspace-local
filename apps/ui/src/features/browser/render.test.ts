@@ -159,7 +159,7 @@ describe("HandoverCard markup", () => {
   const card = (seed?: BrowserState | null, panelOpen = false) =>
     render(
       createElement(
-        BrowserUiContext.Provider,
+        BrowserUiContext,
         { value: { panelOpen, openPanel: () => {} } },
         createElement(HandoverCard, { q }),
       ),

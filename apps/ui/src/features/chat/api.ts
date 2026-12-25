@@ -138,6 +138,8 @@ export function useBranchSession() {
     mutationFn: (v: { id: string } & BranchSessionInput) =>
       api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic }),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
+      if (s.ephemeral) return;
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
@@ -183,6 +185,7 @@ export function usePatchSession() {
   return useMutation({
     mutationFn: (v: { id: string; patch: SessionPatchInput }) => api.patchSession(v.id, v.patch),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },

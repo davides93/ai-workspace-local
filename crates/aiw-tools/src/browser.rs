@@ -395,6 +395,7 @@ impl BrowserManager {
             format!("--user-data-dir={}", self.profile_dir.display()),
             "--no-first-run".into(),
             "--no-default-browser-check".into(),
+            "--disable-background-networking".into(),
             "--window-size=1280,900".into(),
         ];
         if self.headless {

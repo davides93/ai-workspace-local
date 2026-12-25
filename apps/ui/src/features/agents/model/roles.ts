@@ -112,12 +112,3 @@ export function normalizeRoles(r: AgentRoles | undefined): AgentRoles | undefine
   for (const k of ROLE_KEYS) if (r[k]) out[k] = r[k];
   return Object.keys(out).length > 0 ? out : undefined;
 }
-
-/** One line for the list or the summary: what the roles mean for this agent. */
-export function rolesSummary(r: AgentRoles | undefined): string {
-  const mode = rolesMode(normalizeRoles(r));
-  if (mode === "single") return t("agents.un_solo_modello");
-  if (mode === "auto") return t("agents.ruoli_automatici");
-  const n = ROLE_KEYS.filter((k) => typeof r === "object" && r[k]).length;
-  return t("agents.ruoli_personalizzati", { n });
-}

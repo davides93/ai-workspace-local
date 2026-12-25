@@ -15,6 +15,8 @@ export const devicesEn: Record<keyof typeof devicesIt, string> = {
     "Automatic discovery works when LAN access is on. You can always pair by address.",
   "devices.memoria": "Memory",
   "devices.ram_in_uso": "RAM in use",
+  "devices.live": "Live",
+  "devices.vram_in_uso": "{kind} VRAM usage",
   "devices.usati_di": "{p} used of {p2}",
   "devices.budget_per_i_modelli": "Budget for models",
   "devices.modelli_che_ci_stanno": "Models that fit",

@@ -4,7 +4,7 @@
 //! PowerShell) simply yield fewer accelerators. Mobile shells can add accelerators reported by
 //! the platform plugin with [`DeviceProfile`] mutation before handing it to the engine.
 
-use aiw_core::api::{Accelerator, CpuInfo, DeviceProfile};
+use aiw_core::api::{Accelerator, AcceleratorMemory, CpuInfo, DeviceProfile};
 use std::time::Duration;
 
 mod containers;
@@ -31,6 +31,8 @@ pub fn probe() -> DeviceProfile {
         name: brand,
         vendor: None,
         memory_mb: None,
+        memory_used_mb: None,
+        memory_free_mb: None,
         driver: None,
         details: Some(format!("{cores} core / {threads} thread")),
     }];
@@ -127,6 +129,14 @@ pub fn available_memory_mb() -> u64 {
         // iOS does not expose free memory to apps; assume roughly half is usable.
         sysctl_u64("hw.memsize").unwrap_or(0) / (1024 * 1024) / 2
     }
+}
+
+/// Samples live VRAM usage for the accelerators in `profile`.
+/// Reads Linux DRM sysfs directly, derives Apple Silicon GPU pressure from host RAM against the
+/// Metal budget without spawning binaries, and runs short-timeout `nvidia-smi` / `rocm-smi` only
+/// when matching GPUs exist.
+pub fn sample_vram_usage(profile: &DeviceProfile, available_memory_mb: u64) -> Vec<AcceleratorMemory> {
+    probes::sample_vram_usage(profile, available_memory_mb)
 }
 
 #[cfg(target_os = "ios")]
@@ -428,7 +438,16 @@ mod tests {
     }
 
     fn gpu(kind: &str, memory_mb: Option<u64>) -> Accelerator {
-        Accelerator { kind: kind.into(), name: kind.into(), vendor: None, memory_mb, driver: None, details: None }
+        Accelerator {
+            kind: kind.into(),
+            name: kind.into(),
+            vendor: None,
+            memory_mb,
+            memory_used_mb: None,
+            memory_free_mb: None,
+            driver: None,
+            details: None,
+        }
     }
 
     #[test]
@@ -519,6 +538,8 @@ mod tests {
             name: "GPU".into(),
             vendor: None,
             memory_mb: Some(24 * 1024),
+            memory_used_mb: None,
+            memory_free_mb: None,
             driver: None,
             details: None,
         });
@@ -527,5 +548,33 @@ mod tests {
         p.accelerators.retain(|a| a.kind == "cpu");
         p.memory_mb = 8 * 1024;
         assert_eq!(tier_for(&p), "s");
+    }
+
+    #[test]
+    fn sample_vram_usage_derives_apple_silicon_pressure_and_omits_mobile_or_directml_counters() {
+        // Apple Silicon: derives GPU usage from host RAM usage clamped to Metal budget.
+        let mac = profile("macos", "aarch64", 64, vec![gpu("metal", Some(45875)), gpu("npu", None)]);
+        let samples = sample_vram_usage(&mac, 45 * 1024); // 19 GB host RAM used
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].kind, "metal");
+        assert_eq!(samples[0].memory_mb, Some(45875));
+        assert_eq!(samples[0].memory_used_mb, Some(19 * 1024));
+        assert_eq!(samples[0].memory_free_mb, Some(45875 - 19 * 1024));
+        assert_eq!(samples[1].kind, "npu");
+        assert_eq!(samples[1].memory_used_mb, None);
+
+        // Mobile (iOS) omits live VRAM counters and keeps static total.
+        let ios = profile("ios", "aarch64", 8, vec![gpu("metal", Some(5734))]);
+        let ios_samples = sample_vram_usage(&ios, 4096);
+        assert_eq!(ios_samples.len(), 1);
+        assert_eq!(ios_samples[0].memory_mb, Some(5734));
+        assert_eq!(ios_samples[0].memory_used_mb, None);
+
+        // Windows DirectML without NVIDIA omits live VRAM counters and keeps static total.
+        let win = profile("windows", "x86_64", 32, vec![gpu("directml", Some(8192))]);
+        let win_samples = sample_vram_usage(&win, 16 * 1024);
+        assert_eq!(win_samples.len(), 1);
+        assert_eq!(win_samples[0].memory_mb, Some(8192));
+        assert_eq!(win_samples[0].memory_used_mb, None);
     }
 }
