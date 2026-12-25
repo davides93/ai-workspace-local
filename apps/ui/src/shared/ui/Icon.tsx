@@ -17,6 +17,7 @@ const paths = {
   stop: "M6 6h8v8H6z",
   pause: "M7 4v12M13 4v12",
   power: "M10 3v7M6.2 5.8a6 6 0 1 0 7.6 0",
+  eject: "M10 5l-5.5 6.5h11L10 5zM4.5 15h11",
   play: "M7 5l8 5-8 5z",
   download: "M10 3v10M6 9l4 4 4-4M4 16h12",
   close: "M5 5l10 10M15 5L5 15",

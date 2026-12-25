@@ -267,7 +267,9 @@ describe("Idle ChatView zero-polling regression", () => {
             typeof val !== "function" ||
             prop === "subscribeRun" ||
             prop === "subscribeWorkspaceEvents" ||
-            prop === "emitWorkspaceEvent"
+            prop === "emitWorkspaceEvent" ||
+            // Live RAM/VRAM telemetry polls intentionally every 3s while the tab is visible.
+            prop === "telemetry"
           ) {
             return typeof val === "function" ? val.bind(target) : val;
           }

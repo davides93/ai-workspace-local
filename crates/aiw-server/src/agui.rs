@@ -396,8 +396,8 @@ impl Follow {
                 Ok(_) => {}
                 // The bus overran this reader: what it missed is still in the run log.
                 Err(RecvError::Lagged(_)) => {
-                    let next = self.next_seq;
-                    self.queue.extend(self.engine.run_events(&self.run_id).into_iter().filter(|e| e.seq >= next));
+                    let (missed, _) = self.engine.run_events_from(&self.run_id, self.next_seq);
+                    self.queue.extend(missed);
                 }
                 Err(RecvError::Closed) => return None,
             }
@@ -675,7 +675,8 @@ fn follow_run(s: &AppState, run_id: &str, from_seq: u64, wire: Wire, started: bo
     // Subscribe BEFORE the log is read: the bus keeps no history, and what the run emits in between is also in the
     // run log (the `seq` tells the two apart).
     let rx = s.engine.subscribe();
-    let queue: VecDeque<SeqEvent> = s.engine.run_events(run_id).into_iter().filter(|e| e.seq >= from_seq).collect();
+    let (events, _) = s.engine.run_events_from(run_id, from_seq);
+    let queue: VecDeque<SeqEvent> = events.into();
     Follow {
         rx,
         engine: s.engine.clone(),

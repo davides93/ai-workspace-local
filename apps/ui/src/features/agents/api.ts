@@ -3,6 +3,7 @@ import { useApi } from "../../shared/api/context";
 import type { AgentProfile, InferenceProfile } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
+import { upsert } from "../../shared/query/cache";
 import { qk } from "../../shared/query/keys";
 export function useAgents() {
   const api = useApi();
@@ -47,12 +48,6 @@ export function useInstalledModels() {
 export function useRuntimeList() {
   const api = useApi();
   return useQuery({ queryKey: qk.runtimes.list(), queryFn: () => api.runtimes() });
-}
-
-/** Puts `item` in a cached list by id, so the screen shows the saved value before the refetch. */
-function upsert<T extends { id: string }>(list: T[] | undefined, item: T): T[] {
-  const all = list ?? [];
-  return all.some((x) => x.id === item.id) ? all.map((x) => (x.id === item.id ? item : x)) : [...all, item];
 }
 
 export function useSaveAgent() {

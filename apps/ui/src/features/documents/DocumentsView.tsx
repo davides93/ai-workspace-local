@@ -47,6 +47,7 @@ export function DocumentsView() {
               {selected ? (
                 <>
                   <CollectionDetailPanel
+                    key={selected.id}
                     collection={selected}
                     jobs={jobs}
                     developer={uiMode === "developer"}
