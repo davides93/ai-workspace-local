@@ -276,8 +276,6 @@ export const agentsIt = {
   "agents.tutto_il_lavoro_lo_fa": "Tutto il lavoro lo fa il modello scelto in «Modello». È il comportamento di sempre.",
   "agents.scegli_tu_un_profilo_per":
     "Scegli tu un profilo per ogni ruolo; quelli lasciati vuoti usano il modello dell'agente.",
-  "agents.ruoli_automatici": "Ruoli automatici",
-  "agents.ruoli_personalizzati": "Ruoli personalizzati ({n})",
   "agents.preciso": "Preciso",
   "agents.risposte_sobrie_e_prevedibili": "Risposte sobrie e prevedibili.",
   "agents.bilanciato": "Bilanciato",

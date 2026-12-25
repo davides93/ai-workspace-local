@@ -13,4 +13,5 @@ export const commonEn: Record<keyof typeof commonIt, string> = {
   "common.error_timeout": "The request timed out. Please try again.",
   "error.cloud_egress_blocked":
     "Remote cloud models are blocked (Settings → Privacy → Local only): choose a local model or allow remote models to use {runtime_id}.",
+  "common.runtime_unloaded": "{name} unloaded from memory",
 };

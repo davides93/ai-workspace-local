@@ -3,8 +3,9 @@ import { useState } from "react";
 import { Link } from "../../../app/router";
 import type { DatasetInfo, TrainDoctor, TrainJob } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { errorMessage } from "../../../shared/lib/errors";
 import { formatDateTime, relTime } from "../../../shared/lib/format";
-import { Button, DecisionDialog, EmptyState, Meter, QueryState, Section, StatusPill } from "../../../shared/ui";
+import { Button, DecisionDialog, EmptyState, Icon, Meter, QueryState, Section, StatusPill } from "../../../shared/ui";
 import { useCancelTrainJob, useTrainLog } from "../api";
 import { isActive, jobPercent, METHOD_LABEL, metricsLine } from "../model/training";
 import { DoctorPanel } from "./DoctorPanel";
@@ -14,13 +15,30 @@ function JobLog({ job }: { job: TrainJob }) {
   const log = useTrainLog(job.id, isActive(job));
   const lines = log.data ?? [];
   return (
-    <pre className="tr-log mono" aria-label={t("training.log_dell_addestramento")} tabIndex={0}>
-      {lines.length > 0
-        ? lines.join("\n")
-        : log.isPending
-          ? t("training.carico_il_log")
-          : t("training.il_log_e_ancora_vuoto")}
-    </pre>
+    <>
+      {log.isError && (
+        <div className="tr-log-error" role="alert">
+          <div className="tr-log-error-head">
+            <Icon name="alert" size={16} />
+            <p className="tr-error">{t("training.impossibile_caricare_il_log", { error: errorMessage(log.error) })}</p>
+          </div>
+          <div>
+            <Button size="sm" icon="refresh" onClick={() => void log.refetch()} disabled={log.isFetching}>
+              {t("ui.riprova")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {(lines.length > 0 || !log.isError) && (
+        <pre className="tr-log mono" aria-label={t("training.log_dell_addestramento")} tabIndex={0}>
+          {lines.length > 0
+            ? lines.join("\n")
+            : log.isPending
+              ? t("training.carico_il_log")
+              : t("training.il_log_e_ancora_vuoto")}
+        </pre>
+      )}
+    </>
   );
 }
 

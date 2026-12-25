@@ -5,14 +5,24 @@ use super::*;
 use aiw_core::api::{Accelerator, CpuInfo};
 
 fn device(ram_gb: u64, vram_gb: Option<u64>) -> DeviceProfile {
-    let mut accelerators =
-        vec![Accelerator { kind: "cpu".into(), name: "cpu".into(), vendor: None, memory_mb: None, driver: None, details: None }];
+    let mut accelerators = vec![Accelerator {
+        kind: "cpu".into(),
+        name: "cpu".into(),
+        vendor: None,
+        memory_mb: None,
+        memory_used_mb: None,
+        memory_free_mb: None,
+        driver: None,
+        details: None,
+    }];
     if let Some(v) = vram_gb {
         accelerators.push(Accelerator {
             kind: "cuda".into(),
             name: "GPU".into(),
             vendor: None,
             memory_mb: Some(v * 1024),
+            memory_used_mb: None,
+            memory_free_mb: None,
             driver: None,
             details: None,
         });
@@ -122,4 +132,22 @@ async fn route_ranks_the_runtimes_for_a_model_with_reasons() {
     assert_eq!(st, 400, "{v}");
     let (st, _) = dispatch(app, "GET", "/api/route", None).await;
     assert_eq!(st, 400);
+}
+
+#[tokio::test]
+async fn system_telemetry_route_returns_live_memory_snapshot() {
+    let mut d = device(64, Some(24));
+    d.available_memory_mb = 38912;
+    d.accelerators[1].memory_used_mb = Some(19866);
+    d.accelerators[1].memory_free_mb = Some(4710);
+    let (app, _e, _d, _w) = app_on(Some(d)).await;
+    let (st, v) = dispatch(app, "GET", "/api/system/telemetry", None).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["memory_mb"].as_u64(), Some(64 * 1024));
+    assert_eq!(v["available_memory_mb"].as_u64(), Some(38912));
+    let accels = v["accelerators"].as_array().unwrap();
+    assert_eq!(accels.len(), 1);
+    assert_eq!(accels[0]["kind"], "cuda");
+    assert_eq!(accels[0]["memory_used_mb"].as_u64(), Some(19866));
+    assert_eq!(accels[0]["memory_free_mb"].as_u64(), Some(4710));
 }

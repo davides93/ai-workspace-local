@@ -87,6 +87,11 @@ const CONFIG_EN: Record<string, FieldText> = {
     description:
       "Things you ask it to remember stay on your device and are recalled in future conversations. When off, the assistant neither uses nor saves memories",
   },
+  "runtimes.idle_ttl_minutes": {
+    title: "Idle model unload timeout (minutes)",
+    description:
+      "Minutes of inactivity before unloading local models managed by AIW from RAM and VRAM. 0 = disabled (keep models loaded until manually ejected)",
+  },
   "learning.reflect": {
     title: "Agent reflection",
     description:

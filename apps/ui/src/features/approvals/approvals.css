@@ -209,6 +209,11 @@
 }
 
 /* Drawer */
+.apv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
 .apv-hints {
   margin: 0;
   display: flex;
