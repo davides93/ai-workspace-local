@@ -14,8 +14,11 @@ describe("Solo locale derived routing ceiling across MoreSheet, ConversationOpti
 
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
 
-    // While privacy.allow_cloud_models is false, ChatHeader hides the hybrid routing pill.
+    // While privacy.allow_cloud_models is false, ChatHeader hides the hybrid routing pill and shows the Local destination badge.
     expect(screen.queryByTestId("chat-routing-pill")).toBeNull();
+    const initialMeta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(within(initialMeta).getByText("Locale")).toBeInTheDocument();
+    expect(within(initialMeta).queryByText("Ibrido")).toBeNull();
 
     // Open ConversationOptions: privacy-lock notice is shown and hybrid options are disabled.
     const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
@@ -59,10 +62,13 @@ describe("Solo locale derived routing ceiling across MoreSheet, ConversationOpti
       expect(within(routingSection).getByRole("button", { name: "Automatico" })).toBeEnabled();
     });
 
-    // Close MoreSheet: ChatHeader restores the hybrid routing pill.
+    // Close MoreSheet: ChatHeader restores the hybrid routing pill and shows the neutral Hybrid destination badge.
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());
     expect(await screen.findByTestId("chat-routing-pill")).toBeInTheDocument();
+    const updatedMeta = screen.getByRole("list", { name: "Come lavora questa sessione" });
+    expect(within(updatedMeta).getByText("Ibrido")).toBeInTheDocument();
+    expect(within(updatedMeta).queryByText("Locale")).toBeNull();
   });
 });
 

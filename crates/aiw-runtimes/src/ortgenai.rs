@@ -16,7 +16,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 /// `OgaResult*`: null on success.
@@ -207,6 +207,9 @@ struct Inner {
     settings: Mutex<OrtGenAiSettings>,
     api: Mutex<Option<Arc<Api>>>,
     loaded: Mutex<Option<Loaded>>,
+    /// Name of the resident model. Apart from `loaded`, which a generation holds for the whole reply.
+    model_id: Mutex<Option<String>>,
+    last_used: Mutex<Option<Instant>>,
 }
 
 pub struct OrtGenAi {
@@ -215,7 +218,16 @@ pub struct OrtGenAi {
 
 impl OrtGenAi {
     pub fn new(resolver: ModelResolver, settings: OrtGenAiSettings) -> Self {
-        Self { inner: Arc::new(Inner { resolver, settings: Mutex::new(settings), api: Mutex::new(None), loaded: Mutex::new(None) }) }
+        Self {
+            inner: Arc::new(Inner {
+                resolver,
+                settings: Mutex::new(settings),
+                api: Mutex::new(None),
+                loaded: Mutex::new(None),
+                model_id: Mutex::new(None),
+                last_used: Mutex::new(None),
+            }),
+        }
     }
     pub fn set_settings(&self, s: OrtGenAiSettings) {
         *self.inner.settings.lock().unwrap() = s;
@@ -223,6 +235,26 @@ impl OrtGenAi {
     /// Loads the library now (to report availability); later calls reuse it.
     pub fn probe(&self) -> Result<()> {
         self.inner.api().map(|_| ())
+    }
+    /// Drops the resident ONNX GenAI model and tokenizer (if any) to free RAM/VRAM.
+    pub fn unload(&self) -> bool {
+        let old = self.inner.loaded.lock().unwrap().take();
+        *self.inner.model_id.lock().unwrap() = None;
+        *self.inner.last_used.lock().unwrap() = None;
+        if let Some(l) = old {
+            if let Some(api) = self.inner.api.lock().unwrap().clone() {
+                Inner::unload(&api, l);
+            }
+            return true;
+        }
+        false
+    }
+    /// How long the resident model has been idle (`None` if no model is loaded).
+    pub fn idle_duration(&self) -> Option<Duration> {
+        if self.inner.model_id.lock().unwrap().is_none() {
+            return None;
+        }
+        self.inner.last_used.lock().unwrap().map(|t| t.elapsed())
     }
 }
 
@@ -256,9 +288,11 @@ impl Inner {
         let key = (dir.clone(), provider.to_string());
         let mut slot = self.loaded.lock().unwrap();
         if slot.as_ref().map(|l| l.key == key).unwrap_or(false) {
+            *self.last_used.lock().unwrap() = Some(Instant::now());
             return Ok(());
         }
         if let Some(old) = slot.take() {
+            *self.model_id.lock().unwrap() = None;
             Self::unload(api, old);
         }
         unsafe {
@@ -281,6 +315,8 @@ impl Inner {
                 return Err(e);
             }
             *slot = Some(Loaded { key, model, tokenizer });
+            *self.model_id.lock().unwrap() = Some(model_id.to_string());
+            *self.last_used.lock().unwrap() = Some(Instant::now());
         }
         Ok(())
     }
@@ -412,11 +448,29 @@ impl ChatBackend for OrtGenAi {
 
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
         let inner = self.inner.clone();
-        textproto::spawn_delta_stream("aiw-ort-genai", move |tx| inner.api().and_then(|api| generate(&inner, &api, req, tx, cancel)))
+        textproto::spawn_delta_stream("aiw-ort-genai", move |tx| {
+            let result = inner.api().and_then(|api| generate(&inner, &api, req, tx, cancel));
+            if inner.loaded.lock().unwrap().is_some() {
+                *inner.last_used.lock().unwrap() = Some(Instant::now());
+            }
+            result
+        })
     }
 
     fn availability(&self) -> std::result::Result<(), String> {
         self.inner.api().map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    fn unload(&self) -> bool {
+        OrtGenAi::unload(self)
+    }
+
+    fn idle_duration(&self) -> Option<Duration> {
+        OrtGenAi::idle_duration(self)
+    }
+
+    fn loaded_models(&self) -> Vec<String> {
+        self.inner.model_id.lock().unwrap().iter().cloned().collect()
     }
 }
 
@@ -424,6 +478,26 @@ impl ChatBackend for OrtGenAi {
 mod tests {
     use super::*;
     use futures::StreamExt;
+
+    #[test]
+    fn unload_and_idle_duration_are_safe_when_no_model_is_loaded() {
+        let engine = OrtGenAi::new(Arc::new(|_| None), OrtGenAiSettings::default());
+        assert!(engine.idle_duration().is_none());
+        assert!(engine.loaded_models().is_empty());
+        assert!(!engine.unload());
+        assert!(engine.idle_duration().is_none());
+    }
+
+    #[test]
+    fn listing_loaded_models_does_not_wait_for_a_generation() {
+        let engine = OrtGenAi::new(Arc::new(|_| None), OrtGenAiSettings::default());
+        let inner = engine.inner.clone();
+        // `generate` holds this lock for the whole reply.
+        let _generating = inner.loaded.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(engine.loaded_models()));
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "the runtime list waited for the generation");
+    }
 
     #[test]
     fn missing_library_is_reported_with_the_paths_tried() {

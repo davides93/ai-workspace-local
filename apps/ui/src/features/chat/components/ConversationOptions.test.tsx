@@ -231,38 +231,6 @@ describe("ConversationOptions", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shows accurate privacy notices for local_only and strict_privacy web search locks", () => {
-    setLanguageSetting("en");
-    const { rerender } = renderIn(
-      <ConversationOptions
-        session={SESSION}
-        profile={PROFILE}
-        agent={AGENT}
-        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "local_only" }}
-        onClose={vi.fn()}
-      />,
-      new MockTransport(),
-    );
-
-    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
-    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
-    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Local only mode");
-
-    rerender(
-      <ConversationOptions
-        session={SESSION}
-        profile={PROFILE}
-        agent={AGENT}
-        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "strict_privacy" }}
-        onClose={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
-    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
-    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Strict privacy mode");
-  });
-
   it("supports full keyboard navigation in ExportChatMenu inside Sheet without closing Sheet on first Escape", async () => {
     setLanguageSetting("en");
     const onClose = vi.fn();
@@ -385,5 +353,102 @@ describe("ConversationOptions", () => {
     });
     await waitFor(() => expect(exportBtnAfterRename).not.toHaveAttribute("aria-busy"));
     expect(exportBtnAfterRename).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("saves customized session parameters as a new custom assistant", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const customizedSession: Session = {
+      ...SESSION,
+      system_prompt: "Always respond with bullet points.",
+      inference_overrides: { temperature: 0.25 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={{ ...AGENT, inference_profile: "balanced" }}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    const saveBtn = await screen.findByRole("button", { name: t("chat.salva_come_assistente") });
+    await user.click(saveBtn);
+
+    const nameInput = await screen.findByLabelText(t("chat.salva_come_assistente_nome"));
+    await user.type(nameInput, "Bullet Writer");
+    await user.click(screen.getByRole("button", { name: t("chat.salva_come_assistente_conferma") }));
+
+    await waitFor(async () => {
+      const all = await api.agents();
+      const created = all.find((a) => a.id === "bullet-writer");
+      expect(created).toBeDefined();
+      expect(created?.name).toBe("Bullet Writer");
+      expect(created?.system_prompt).toBe("Always respond with bullet points.");
+      expect(created?.inference_overrides).toEqual({ temperature: 0.25 });
+    });
+  });
+
+  it("hides Save as assistant for paired DEVICE-only daemon clients", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const baseSystem = await api.system();
+    api.system = vi.fn(async () => ({ ...baseSystem, mode: "daemon" as const, pairing_code: undefined }));
+    const customizedSession: Session = {
+      ...SESSION,
+      inference_overrides: { temperature: 0.3 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={AGENT}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    await waitFor(() => expect(api.system).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("chat.salva_come_assistente") })).toBeNull());
+    expect(screen.getByRole("button", { name: t("chat.ripristina_predefiniti") })).toBeInTheDocument();
+  });
+
+  it("shows accurate privacy notices for local_only and strict_privacy web search locks", () => {
+    setLanguageSetting("en");
+    const { rerender } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "local_only" }}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Local only mode");
+
+    rerender(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "strict_privacy" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Strict privacy mode");
   });
 });

@@ -118,6 +118,12 @@ describe("buildCommands", () => {
     expect(run(buildCommands(deps({ mode: "developer" })), "new-session")).toEqual(["new:operator"]);
     expect(run(buildCommands(deps({ mode: "developer", agents: undefined })), "new-session")).toEqual(["go:/agents"]);
   });
+  it("honors the active selectedAgent in both simple and developer modes", () => {
+    expect(run(buildCommands(deps({ mode: "simple", selectedAgent: "coder" })), "new-session")).toEqual(["new:coder"]);
+    expect(run(buildCommands(deps({ mode: "developer", selectedAgent: "coder" })), "new-session")).toEqual([
+      "new:coder",
+    ]);
+  });
   it("simple: «Scarica un modello» opens /models/explore directly without switching modes", () => {
     expect(run(buildCommands(deps()), "download-model")).toEqual(["go:/models/explore"]);
   });

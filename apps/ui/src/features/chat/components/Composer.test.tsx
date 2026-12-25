@@ -185,6 +185,10 @@ const sampleCollections: KbCollection[] = [
     documents: 3,
     chunks: 12,
     embedded_chunks: 12,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_2",
@@ -194,6 +198,10 @@ const sampleCollections: KbCollection[] = [
     documents: 5,
     chunks: 20,
     embedded_chunks: 20,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_3",
@@ -203,6 +211,10 @@ const sampleCollections: KbCollection[] = [
     documents: 1,
     chunks: 4,
     embedded_chunks: 4,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
 ];
 
