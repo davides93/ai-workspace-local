@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { InstallJob, RuntimeInfo } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
-import { Button, CopyField, Led, Meter } from "../../../shared/ui";
+import { Button, CopyField, Led, LiveStatus, Meter } from "../../../shared/ui";
 import { useInstallJob, useInstallPlan, useInstallRuntime } from "../api";
 import { installProgress } from "../model/runtimes";
 /** Installation of a runtime from inside the app: what will be run, one button, live progress.
@@ -11,7 +11,7 @@ import { installProgress } from "../model/runtimes";
 export function RuntimeInstall({ runtime: r }: { runtime: RuntimeInfo }) {
   const plan = useInstallPlan(r.id);
   const job = useInstallJob(r.id);
-  const install = useInstallRuntime();
+  const install = useInstallRuntime(true);
   const p = plan.data;
   const j = job.data ?? null;
   const running = j?.state === "running" || install.isPending;
@@ -98,16 +98,16 @@ export function InstallProgress({ job }: { job: InstallJob }) {
   }, [text]);
   const { value, max } = installProgress(job);
   return (
-    <div className="stack" aria-live="polite">
+    <div className="stack">
       <div className="row">
         <Led tone={job.state === "failed" ? "crit" : job.state === "done" ? "ok" : "run"} small decorative />
-        <span className="text-sm">
+        <LiveStatus visible className="text-sm">
           {job.state === "running"
             ? t("runtimes.installazione_in_corso_passo_di", { step: Math.max(job.step, 1), steps: job.steps })
             : job.state === "done"
               ? t("runtimes.installazione_completata_il_runtime_e")
               : t("runtimes.installazione_non_riuscita")}
-        </span>
+        </LiveStatus>
       </div>
       <Meter
         value={value}
@@ -129,6 +129,7 @@ export function InstallProgress({ job }: { job: InstallJob }) {
             tabIndex={0}
             role="log"
             aria-label={t("runtimes.output_dell_installazione")}
+            aria-live="off"
           >
             {text}
           </pre>
