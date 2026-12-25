@@ -428,6 +428,36 @@ describe("HttpTransport turn edit, regenerate, retry and versions", () => {
     expect(JSON.parse(calls[1].body!)).toEqual({ thinking: "auto" });
     expect(JSON.parse(calls[2].body!)).toEqual({});
   });
+
+  it("serializes optional web_search and knowledge_collections on edit, regenerate, and retry", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
+      return new Response(JSON.stringify({ run_id: "r" }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.editMessage("s 1", "m/1", "testo", "deep", "on", ["kb_1", "kb_2"]);
+    await t.regenerateMessage("s 1", "m/2", undefined, "off", ["kb_1"]);
+    await t.retryRun("s 1", "auto", "on", []);
+    expect(JSON.parse(calls[0].body!)).toEqual({
+      content: "testo",
+      thinking: "deep",
+      web_search: "on",
+      knowledge_collections: ["kb_1", "kb_2"],
+    });
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      web_search: "off",
+      knowledge_collections: ["kb_1"],
+    });
+    expect(JSON.parse(calls[2].body!)).toEqual({
+      thinking: "auto",
+      web_search: "on",
+    });
+  });
 });
 
 describe("HttpTransport memories", () => {

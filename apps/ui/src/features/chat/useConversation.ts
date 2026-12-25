@@ -691,7 +691,7 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
-        const { run_id } = await api.editMessage(sid, messageId, content, thinking.current);
+        const { run_id } = await api.editMessage(sid, messageId, content, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
           const idx = prev.findIndex((i) => i.kind === "user" && i.id === messageId);
@@ -719,7 +719,7 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
-        const { run_id } = await api.regenerateMessage(sid, messageId, thinking.current);
+        const { run_id } = await api.regenerateMessage(sid, messageId, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
           const idx = prev.findIndex((i) => i.kind === "text" && i.id === messageId);
@@ -752,7 +752,7 @@ export function useConversation(
     const { sessionId: sid, runId: rid, attach: join } = latest.current;
     if (!sid || rid) return false;
     try {
-      const { run_id } = await api.retryRun(sid, thinking.current);
+      const { run_id } = await api.retryRun(sid, thinking.current, webSearch.current);
       if (current.current !== sid) return false;
       setItems((prev) => {
         let lastUser = -1;
