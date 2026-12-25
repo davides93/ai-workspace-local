@@ -6,7 +6,8 @@
 //! limit trips the code is rotated, so the guesses made so far are worthless, and pairing is
 //! refused for a lockout that doubles every time it is hit again.
 
-use std::collections::{HashMap, VecDeque};
+use crate::client_limiter::{prune_window, ClientRateLimiter};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// Sliding window over which failures are counted.
@@ -32,26 +33,25 @@ pub enum PairOutcome {
     Locked { retry_after: Duration },
 }
 
-#[derive(Default)]
-struct Client {
-    failures: VecDeque<Instant>,
-    locked_until: Option<Instant>,
-}
-
 /// State of both limiters. All methods take the current time so that they can be tested.
-#[derive(Default)]
 pub(crate) struct PairGuard {
     failures: VecDeque<Instant>,
     locked_until: Option<Instant>,
     /// Consecutive global lockouts (decays after [`LOCKOUT_MAX`] without a new one).
     strikes: u32,
     last_strike: Option<Instant>,
-    clients: HashMap<String, Client>,
+    clients: ClientRateLimiter,
 }
 
-fn prune(q: &mut VecDeque<Instant>, now: Instant) {
-    while q.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
-        q.pop_front();
+impl Default for PairGuard {
+    fn default() -> Self {
+        Self {
+            failures: VecDeque::new(),
+            locked_until: None,
+            strikes: 0,
+            last_strike: None,
+            clients: ClientRateLimiter::new(WINDOW, MAX_FAILURES_PER_CLIENT, WINDOW, MAX_TRACKED_CLIENTS),
+        }
     }
 }
 
@@ -66,14 +66,8 @@ impl PairGuard {
                 self.locked_until = None;
             }
         }
-        if let Some(c) = client.and_then(|k| self.clients.get_mut(k)) {
-            if let Some(until) = c.locked_until {
-                if until > now {
-                    wait = wait.max(Some(until - now));
-                } else {
-                    c.locked_until = None;
-                }
-            }
+        if let Some(key) = client {
+            wait = wait.max(self.clients.check(key, now));
         }
         wait
     }
@@ -82,23 +76,9 @@ impl PairGuard {
     /// must rotate the code.
     pub fn record_failure(&mut self, client: Option<&str>, now: Instant) -> bool {
         if let Some(key) = client {
-            if self.clients.len() >= MAX_TRACKED_CLIENTS && !self.clients.contains_key(key) {
-                self.clients.retain(|_, c| {
-                    prune(&mut c.failures, now);
-                    !c.failures.is_empty() || c.locked_until.is_some_and(|u| u > now)
-                });
-            }
-            if self.clients.len() < MAX_TRACKED_CLIENTS || self.clients.contains_key(key) {
-                let c = self.clients.entry(key.to_string()).or_default();
-                prune(&mut c.failures, now);
-                c.failures.push_back(now);
-                if c.failures.len() >= MAX_FAILURES_PER_CLIENT {
-                    c.locked_until = Some(now + WINDOW);
-                    c.failures.clear();
-                }
-            }
+            let _ = self.clients.record_failure(key, now);
         }
-        prune(&mut self.failures, now);
+        prune_window(&mut self.failures, WINDOW, now);
         self.failures.push_back(now);
         if self.failures.len() < MAX_FAILURES {
             return false;
