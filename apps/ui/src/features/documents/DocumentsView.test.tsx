@@ -105,7 +105,7 @@ describe("Documents view and drawer collection switching", () => {
     const notesList = await screen.findByRole("list", { name: "File lasciati fuori" });
     expect(within(notesList).getByText(/vuoto\.txt/)).toBeInTheDocument();
 
-    const pathInput = document.getElementById("kb-path") as HTMLInputElement;
+    const pathInput = screen.getByLabelText("Percorso della cartella") as HTMLInputElement;
     fireEvent.change(pathInput, { target: { value: "/tmp/docs-a" } });
     expect(pathInput.value).toBe("/tmp/docs-a");
 
@@ -116,7 +116,7 @@ describe("Documents view and drawer collection switching", () => {
     expect((screen.getByRole("searchbox", { name: "Cosa cerchi?" }) as HTMLInputElement).value).toBe("");
     expect(screen.queryByText("Contenuto di Archivio A")).toBeNull();
     expect(screen.queryByText(/vuoto\.txt/)).toBeNull();
-    expect((document.getElementById("kb-path") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Percorso della cartella") as HTMLInputElement).value).toBe("");
   });
 
   it("resets search state and rejected notes when switching collections in DocumentsDrawer", async () => {

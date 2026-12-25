@@ -1185,6 +1185,7 @@ export type KbJobState = "running" | "done" | "cancelled";
 export interface KbJob {
   id: string;
   collection_id: string;
+  folder_id?: string;
   state: KbJobState;
   total: number;
   done: number;
@@ -1204,11 +1205,44 @@ export interface KbAddResult {
   job: KbJob;
 }
 
+export type KbWatchedFolderStatus = "ok" | "error" | "cancelled";
+
+export interface KbWatchedFolder {
+  id: string;
+  collection_id: string;
+  path: string;
+  auto_sync: boolean;
+  interval_secs: number;
+  last_synced_at?: string;
+  last_status?: KbWatchedFolderStatus;
+  last_error?: string;
+  file_count: number;
+  created_at: string;
+}
+
+export interface KbWatchedFolderCreate {
+  path: string;
+  auto_sync?: boolean;
+  interval_secs?: number;
+}
+
+export interface KbWatchedFolderPatch {
+  auto_sync?: boolean;
+  interval_secs?: number;
+}
+
+export interface KbWatchedFolderAddResult {
+  folder: KbWatchedFolder;
+  job: KbJob;
+}
+
 export interface KbStatus {
   /** The embedding model that gives search by meaning; absent = keywords only. */
   embedding_model?: string;
   /** Running jobs and the latest finished ones, newest first. */
   jobs: KbJob[];
+  /** Whether the caller is on the local host computer and allowed to link or manage folders. */
+  local?: boolean;
 }
 
 export interface KbSearchBody {

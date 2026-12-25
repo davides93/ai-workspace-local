@@ -71,7 +71,7 @@ export function ConversationLog({
   empty,
   sessionKey,
   targetMessageId,
-    feedback,
+  feedback,
   onBranch,
   onSelectCitation,
   onEdit,

@@ -100,6 +100,29 @@ describe("HttpTransport", () => {
     expect(JSON.parse(calls[6].body!)).toEqual({ action: "accept", content: { n: 1 } });
   });
 
+  it("calls the KB watched folder endpoints with encoded ids and bodies", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ method: init.method ?? "GET", url, body: init.body as string | undefined });
+      return new Response("{}", { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.kbWatchedFolders("col 1");
+    await t.addKbWatchedFolder("col 1", { path: "/tmp/docs", auto_sync: true, interval_secs: 300 });
+    await t.updateKbWatchedFolder("kbf 1", { auto_sync: false, interval_secs: 900 });
+    await t.syncKbWatchedFolder("kbf 1");
+    await t.deleteKbWatchedFolder("kbf 1");
+    expect(calls.map((c) => `${c.method} ${c.url.replace("http://h/api", "")}`)).toEqual([
+      "GET /kb/collections/col%201/folders",
+      "POST /kb/collections/col%201/folders",
+      "PATCH /kb/folders/kbf%201",
+      "POST /kb/folders/kbf%201/sync",
+      "DELETE /kb/folders/kbf%201",
+    ]);
+    expect(JSON.parse(calls[1].body!)).toEqual({ path: "/tmp/docs", auto_sync: true, interval_secs: 300 });
+    expect(JSON.parse(calls[2].body!)).toEqual({ auto_sync: false, interval_secs: 900 });
+  });
+
   it("calls setSessionMode with PATCH /sessions/:id", async () => {
     const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {

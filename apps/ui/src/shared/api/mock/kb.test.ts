@@ -104,4 +104,33 @@ describe("knowledge base in the demo", () => {
     const saved = await t.saveAgent({ ...agent, knowledge: ["kbk_demo_casa"] });
     expect(saved.knowledge).toEqual(["kbk_demo_casa"]);
   });
+
+  it("links, updates, syncs, and unlinks watched folders", async () => {
+    const t = new MockTransport();
+    const c = await t.createKbCollection({ name: "Archivio" });
+    expect(await t.kbWatchedFolders(c.id)).toEqual([]);
+    await expect(t.addKbWatchedFolder(c.id, { path: "relativo/dir" })).rejects.toMatchObject({ status: 400 });
+    await expect(t.addKbWatchedFolder(c.id, { path: "/tmp/docs", interval_secs: 10 })).rejects.toMatchObject({
+      status: 400,
+    });
+
+    const added = await t.addKbWatchedFolder(c.id, { path: "/tmp/docs", auto_sync: true, interval_secs: 300 });
+    expect(added.folder.path).toBe("/tmp/docs");
+    expect(added.job.folder_id).toBe(added.folder.id);
+    await vi.advanceTimersByTimeAsync(800);
+
+    const listed = await t.kbWatchedFolders(c.id);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ path: "/tmp/docs", last_status: "ok", auto_sync: true, interval_secs: 300 });
+
+    const patched = await t.updateKbWatchedFolder(added.folder.id, { auto_sync: false, interval_secs: 900 });
+    expect(patched).toMatchObject({ auto_sync: false, interval_secs: 900 });
+
+    const synced = await t.syncKbWatchedFolder(added.folder.id);
+    expect(synced.job.folder_id).toBe(added.folder.id);
+    await vi.advanceTimersByTimeAsync(800);
+
+    await t.deleteKbWatchedFolder(added.folder.id);
+    expect(await t.kbWatchedFolders(c.id)).toEqual([]);
+  });
 });

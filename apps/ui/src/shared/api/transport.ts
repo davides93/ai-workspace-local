@@ -78,6 +78,10 @@ import type {
   KbSearchBody,
   KbSearchResult,
   KbStatus,
+  KbWatchedFolder,
+  KbWatchedFolderAddResult,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
   KillResult,
   Lesson,
   LessonStatus,
@@ -392,6 +396,16 @@ export interface Transport {
   addKbFiles(collectionId: string, files: AttachmentUpload[]): Promise<KbAddResult>;
   /** A file or folder on this computer (only from this device); the work goes on in the background. */
   addKbPath(collectionId: string, path: string): Promise<KbAddResult>;
+  /** Persisted local folders linked to a collection (read-only on remote paired devices). */
+  kbWatchedFolders(collectionId: string): Promise<KbWatchedFolder[]>;
+  /** Links a local folder to a collection and starts its initial incremental sync (local host only). */
+  addKbWatchedFolder(collectionId: string, body: KbWatchedFolderCreate): Promise<KbWatchedFolderAddResult>;
+  /** Updates auto-sync toggle or cadence for a watched folder (local host only). */
+  updateKbWatchedFolder(id: string, patch: KbWatchedFolderPatch): Promise<KbWatchedFolder>;
+  /** Unlinks a watched folder without deleting files on disk (local host only). */
+  deleteKbWatchedFolder(id: string): Promise<void>;
+  /** Triggers an immediate incremental sync for a watched folder (local host only). */
+  syncKbWatchedFolder(id: string): Promise<KbAddResult>;
   /** Reads the files again and computes the vectors again. */
   reindexKbCollection(collectionId: string): Promise<KbAddResult>;
   deleteKbDocument(id: string): Promise<void>;

@@ -422,7 +422,10 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
             "/api/kb/collections/{id}/documents",
             get(kb_api::documents).post(kb_api::add_documents).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)),
         )
+        .route("/api/kb/collections/{id}/folders", get(kb_api::watched_folders).post(kb_api::add_watched_folder))
         .route("/api/kb/collections/{id}/reindex", post(kb_api::reindex))
+        .route("/api/kb/folders/{id}", patch(kb_api::patch_watched_folder).delete(kb_api::delete_watched_folder))
+        .route("/api/kb/folders/{id}/sync", post(kb_api::sync_watched_folder))
         .route("/api/kb/documents/{id}", delete(kb_api::delete_document))
         .route("/api/kb/jobs/{id}/cancel", post(kb_api::cancel_job))
         .route("/api/kb/search", post(kb_api::search))

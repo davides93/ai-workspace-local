@@ -1029,6 +1029,8 @@ async fn rest_replay_reloads_attachments_and_preserves_or_overrides_scoping() {
         assert!(!sys.contains("«rest_alpha»"), "req {idx} should not include rest_alpha: {sys}");
     }
 }
+
+#[tokio::test]
 async fn dedicated_sessions_search_endpoint_returns_snippets_and_message_ids() {
     let (app, e, _d, _w) = app().await;
     let s1 = e.create_session("operator", Some("Riordino PDF".into())).unwrap();
