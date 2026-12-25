@@ -76,8 +76,8 @@ export const ChatHeader = memo(function ChatHeader({
   profile: InferenceProfile | null;
   /** Simple interface: the role of the model («Intelligente»), shown before the model's own name; absent when unknown. */
   role?: string;
-  /** Whether the active runtime runs locally on this device or sends prompts to a remote cloud runtime. */
-  routing?: "local" | "cloud";
+  /** Whether the active runtime runs locally, can escalate via hybrid routing, or sends prompts to a remote cloud runtime. */
+  routing?: "local" | "hybrid" | "cloud";
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
   /** Whether the active local runtime currently has a model loaded in RAM/VRAM or has been unloaded. */
@@ -427,17 +427,27 @@ export const ChatHeader = memo(function ChatHeader({
             })()}
           {profile && routing && (
             <Meta
-              icon={routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : "device"}
+              icon={
+                routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : routing === "hybrid" ? "cloud" : "device"
+              }
               label={t("chat.destinazione_modello")}
-              tone={routing === "cloud" ? "warn" : localRuntimeState === "unloaded" ? "neutral" : "ok"}
+              tone={
+                routing === "cloud"
+                  ? "warn"
+                  : routing === "hybrid" || localRuntimeState === "unloaded"
+                    ? "neutral"
+                    : "ok"
+              }
               title={t(
                 routing === "cloud"
                   ? cloudMasked
                     ? "chat.badge_cloud_masked_hint"
                     : "chat.badge_cloud_hint"
-                  : localRuntimeState === "unloaded"
-                    ? "chat.badge_locale_unloaded_hint"
-                    : "chat.badge_locale_hint",
+                  : routing === "hybrid"
+                    ? "chat.badge_ibrido_hint"
+                    : localRuntimeState === "unloaded"
+                      ? "chat.badge_locale_unloaded_hint"
+                      : "chat.badge_locale_hint",
               )}
             >
               {t(
@@ -445,13 +455,15 @@ export const ChatHeader = memo(function ChatHeader({
                   ? cloudMasked
                     ? "chat.badge_cloud_masked"
                     : "chat.badge_cloud"
-                  : localRuntimeState === "unloaded"
-                    ? "chat.badge_locale_unloaded"
-                    : "chat.badge_locale",
+                  : routing === "hybrid"
+                    ? "chat.badge_ibrido"
+                    : localRuntimeState === "unloaded"
+                      ? "chat.badge_locale_unloaded"
+                      : "chat.badge_locale",
               )}
             </Meta>
           )}
-          {profile && routing === "local" && localRuntimeState === "loaded" && onEjectLocal && (
+          {profile && localRuntimeState === "loaded" && onEjectLocal && (
             <li>
               <button
                 type="button"

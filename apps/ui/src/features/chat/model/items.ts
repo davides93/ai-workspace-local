@@ -168,6 +168,9 @@ export const ATTACHMENTS_EVENT = "aiw.attachments";
 /** `name` of the custom event reporting count-only cloud privacy telemetry. */
 export const PRIVACY_EVENT = "aiw.privacy";
 
+/** `name` of the custom event emitted on pre-turn hybrid cloud escalation (`vision`, `long_context`). */
+export const ESCALATION_EVENT = "aiw.escalation";
+
 /** `name` of the custom event carrying per-message inference telemetry. */
 export const MESSAGE_STATS_EVENT = "aiw.message_stats";
 

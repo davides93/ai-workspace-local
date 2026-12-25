@@ -1626,6 +1626,14 @@ pub const BLOCKED_PROMPT_MESSAGE: &str = "aiw.blocked_prompt";
 /// next agent's run (`[Passaggio da …] summary`, sent to the model) and the `system` notes about a
 /// handoff that was not carried out (history only).
 pub const HANDOFF_MESSAGE: &str = "aiw.handoff";
+/// `name` of a stored `system` audit message recording a cloud escalation notice (`content` is
+/// count-/metadata-only JSON: provider, runtime, model, reason). Part of chat history, never sent
+/// to the model.
+pub const CLOUD_NOTICE_MESSAGE: &str = "aiw.cloud_notice";
+/// `name` of a stored `system` audit message recording count-only cloud privacy telemetry
+/// (`content` is JSON matching `aiw.privacy`: mode, image_policy, counts, optional runtime/model).
+/// Never carries raw secrets, PII values, or image bytes; never sent to the model.
+pub const PRIVACY_NOTICE_MESSAGE: &str = "aiw.privacy";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatMessage {

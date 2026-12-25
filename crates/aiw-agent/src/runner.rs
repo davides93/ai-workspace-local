@@ -26,6 +26,13 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+/// A later snapshot of a run: everything but `runtime` and `model`, which are sent only when the runner picks another
+/// one. The model router may have moved to another backend meanwhile (a cloud fallback) and announced it: repeating the
+/// runner's own choice would undo that in the clients, which merge the snapshots.
+fn progress(state: &RunState) -> RunState {
+    RunState { runtime: None, model: None, ..state.clone() }
+}
+
 pub const MAX_DEPTH: u32 = 2;
 pub const MESSAGE_STATS_EVENT: &str = "aiw.message_stats";
 const MAX_TOOL_OUTPUT: usize = 24_000;
@@ -946,6 +953,9 @@ impl AgentRunner {
                                                 role: Some(role),
                                             };
                                             escalation_reason = Some(reason);
+                                            state.runtime = Some(cloud_prof.runtime_id.clone());
+                                            state.model = Some(cloud_prof.model.clone());
+                                            ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
                                             ev.emit(AgEvent::Custom {
                                                 name: ESCALATION_EVENT.into(),
                                                 value: json!({
@@ -966,6 +976,14 @@ impl AgentRunner {
                         }
                     }
                 }
+            }
+
+            if state.runtime.as_deref() != Some(picked.profile.runtime_id.as_str())
+                || state.model.as_deref() != Some(picked.profile.model.as_str())
+            {
+                state.runtime = Some(picked.profile.runtime_id.clone());
+                state.model = Some(picked.profile.model.clone());
+                ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
             }
 
             let ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
@@ -1120,7 +1138,7 @@ impl AgentRunner {
                 acc.context_max = Some(ctx_max);
                 outcome.usage = acc;
                 state.usage = Some(outcome.usage.clone());
-                ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
+                ev.emit(AgEvent::StateSnapshot { snapshot: progress(&state) });
             } else if turn_is_cloud {
                 // Fallback accounting when a remote provider omits usage in its stream.
                 let est = est_prompt_tokens + (text.len() as u64 / 3);
@@ -1339,7 +1357,7 @@ impl AgentRunner {
                 for (i, tc, (out, new_todos)) in done {
                     if let Some(t) = new_todos {
                         state.todos = Some(t);
-                        ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
+                        ev.emit(AgEvent::StateSnapshot { snapshot: progress(&state) });
                     }
                     results.insert(i, (tc, out));
                 }
@@ -2056,7 +2074,7 @@ impl AgentRunner {
                     Ok((text, _)) => {
                         if let Some(shared) = snapshot {
                             // The root run carries its own state; a member only adds the shared object.
-                            let base = if input.root_run == input.run_id { state.clone() } else { RunState::default() };
+                            let base = if input.root_run == input.run_id { progress(state) } else { RunState::default() };
                             host.emit(&input.root_run, AgEvent::StateSnapshot { snapshot: RunState { shared: Some(shared), ..base } });
                         }
                         (ToolOutput::text(text), None)

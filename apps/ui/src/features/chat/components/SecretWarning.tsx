@@ -12,28 +12,35 @@ import { looksLikeSecret } from "../model/secretPattern";
 export function SecretWarning({
   text,
   remote = false,
+  hybrid = false,
   maskingActive = false,
   onAskProtectedField,
 }: {
   text: string;
   remote?: boolean;
+  hybrid?: boolean;
   maskingActive?: boolean;
   onAskProtectedField?: () => void;
 }) {
   const on = looksLikeSecret(text);
+  const cloudAware = remote || hybrid;
   const message = remote
     ? maskingActive
       ? t("chat.segreto_avviso_cloud_masked")
       : t("chat.segreto_avviso_cloud")
-    : t("chat.segreto_avviso");
+    : hybrid
+      ? maskingActive
+        ? t("chat.segreto_avviso_hybrid_masked")
+        : t("chat.segreto_avviso_hybrid")
+      : t("chat.segreto_avviso");
   return (
     <div
       className="ws-secret"
       data-on={on ? "" : undefined}
-      data-remote={remote ? "" : undefined}
-      data-masked={remote && maskingActive ? "" : undefined}
+      data-remote={cloudAware ? "" : undefined}
+      data-masked={cloudAware && maskingActive ? "" : undefined}
     >
-      {on && <Icon name={remote && maskingActive ? "shield" : "alert"} size={15} className="ws-secret-icon" />}
+      {on && <Icon name={cloudAware && maskingActive ? "shield" : "alert"} size={15} className="ws-secret-icon" />}
       <p role="status" className="ws-secret-text">
         {on ? message : ""}
       </p>

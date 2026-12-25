@@ -3472,6 +3472,132 @@ impl Engine {
     fn run_error_text(&self, run_id: &str) -> Option<String> {
         self.run_error(run_id).map(|(message, _, _)| message)
     }
+
+    /// Extracts count-only cloud escalation notices (`aiw.cloud_notice`) and privacy masking
+    /// telemetry (`aiw.privacy`) from a finished run's event stream, paired with the id of the
+    /// first assistant message (`TextMessageStart` / `ReasoningStart`) that followed each notice
+    /// so persisted rows stay in their original turn order on reload.
+    pub(crate) fn run_audit_messages(&self, run_id: &str) -> Vec<(Option<String>, ChatMessage)> {
+        let events = self.run_events(run_id);
+        let mut pending: Vec<ChatMessage> = Vec::new();
+        let mut out: Vec<(Option<String>, ChatMessage)> = Vec::new();
+        for se in &events {
+            match &se.event.event {
+                AgEvent::Custom { name, value } => {
+                    if let Some(msg) = self.audit_message_from_custom(name, value) {
+                        pending.push(msg);
+                    }
+                }
+                AgEvent::TextMessageStart { message_id, .. } | AgEvent::ReasoningStart { message_id } => {
+                    for msg in pending.drain(..) {
+                        out.push((Some(message_id.clone()), msg));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for msg in pending {
+            out.push((None, msg));
+        }
+        out
+    }
+
+    fn audit_message_from_custom(&self, name: &str, value: &Value) -> Option<ChatMessage> {
+        let obj = value.as_object()?;
+        let str_field = |k: &str| obj.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let resolve_provider = |runtime: Option<&str>| -> Option<String> {
+            if let Some(n) = str_field("provider").or_else(|| str_field("name")) {
+                return Some(n.to_string());
+            }
+            let rt = runtime?;
+            Some(self.0.runtimes.manifest(rt).map(|m| m.name).unwrap_or_else(|_| rt.to_string()))
+        };
+        let (msg_name, payload) = if name == router::RUNTIME_EVENT {
+            if obj.get("escalated").and_then(Value::as_bool) != Some(true) {
+                return None;
+            }
+            let runtime = str_field("runtime");
+            let provider = resolve_provider(runtime)?;
+            let model = str_field("model");
+            let reason = str_field("escalation_reason")
+                .or_else(|| {
+                    obj.get("fallback")
+                        .and_then(Value::as_object)
+                        .and_then(|f| f.get("note"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| str_field("reason"));
+            let mut m = Map::new();
+            m.insert("provider".into(), json!(provider));
+            if let Some(rt) = runtime {
+                m.insert("runtime".into(), json!(rt));
+            }
+            if let Some(model) = model {
+                m.insert("model".into(), json!(model));
+            }
+            if let Some(reason) = reason {
+                m.insert("reason".into(), json!(reason));
+            }
+            (CLOUD_NOTICE_MESSAGE, Value::Object(m))
+        } else if name == aiw_agent::ESCALATION_EVENT {
+            let runtime = str_field("runtime");
+            let provider = resolve_provider(runtime)?;
+            let model = str_field("model");
+            let reason = str_field("reason");
+            let mut m = Map::new();
+            m.insert("provider".into(), json!(provider));
+            if let Some(rt) = runtime {
+                m.insert("runtime".into(), json!(rt));
+            }
+            if let Some(model) = model {
+                m.insert("model".into(), json!(model));
+            }
+            if let Some(reason) = reason {
+                m.insert("reason".into(), json!(reason));
+            }
+            (CLOUD_NOTICE_MESSAGE, Value::Object(m))
+        } else if name == router::PRIVACY_EVENT {
+            let count = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let redacted_secrets = count("redacted_secrets");
+            let masked_pii = count("masked_pii");
+            let stripped_images = count("stripped_images");
+            let sent_images = count("sent_images");
+            if redacted_secrets == 0 && masked_pii == 0 && stripped_images == 0 && sent_images == 0 {
+                return None;
+            }
+            let mut m = Map::new();
+            m.insert("mode".into(), json!(str_field("mode").unwrap_or("mask")));
+            m.insert("image_policy".into(), json!(str_field("image_policy").unwrap_or("ask")));
+            m.insert("redacted_secrets".into(), json!(redacted_secrets));
+            m.insert("masked_pii".into(), json!(masked_pii));
+            m.insert("stripped_images".into(), json!(stripped_images));
+            m.insert("sent_images".into(), json!(sent_images));
+            if let Some(rt) = str_field("runtime") {
+                m.insert("runtime".into(), json!(rt));
+            }
+            if let Some(model) = str_field("model") {
+                m.insert("model".into(), json!(model));
+            }
+            (PRIVACY_NOTICE_MESSAGE, Value::Object(m))
+        } else {
+            return None;
+        };
+        Some(ChatMessage {
+            id: new_id("msg"),
+            role: "system".into(),
+            content: payload.to_string(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: Some(msg_name.into()),
+            attachments: None,
+            error_code: None,
+            error_params: None,
+            created_at: now_rfc3339(),
+        })
+    }
     /// The run currently in progress for a session, if any (lets clients re-attach).
     pub fn active_run(&self, session_id: &str) -> Option<String> {
         self.0.runs.lock().unwrap().iter().find(|(_, h)| !h.done && h.session_id.as_deref() == Some(session_id)).map(|(id, _)| id.clone())
@@ -4343,7 +4469,8 @@ impl Engine {
             drop(run_guard);
             // A task's run has written its messages to the session at every step already: only the rest is left.
             let already = task_ctx.as_ref().map_or(0, |c| c.saved.load(std::sync::atomic::Ordering::SeqCst));
-            let mut stored: Vec<ChatMessage> = out.new_messages.get(1 + already..).unwrap_or(&[]).to_vec();
+            let stored_raw: Vec<ChatMessage> = out.new_messages.get(1 + already..).unwrap_or(&[]).to_vec();
+            let mut stored = splice_audit_messages(stored_raw, engine.run_audit_messages(&rid));
             // A prompt refused by a UserPromptSubmit hook stays visible in the chat but must never
             // reach the model on a later turn.
             if engine.run_error_code(&rid).as_deref() == Some("hook_blocked") {
@@ -5875,6 +6002,30 @@ mod tests_web_search;
 mod tests_workflow;
 #[cfg(test)]
 mod tests_workspace_events;
+
+fn splice_audit_messages(stored: Vec<ChatMessage>, audits: Vec<(Option<String>, ChatMessage)>) -> Vec<ChatMessage> {
+    if audits.is_empty() {
+        return stored;
+    }
+    let mut by_msg_id: HashMap<String, Vec<ChatMessage>> = HashMap::new();
+    let mut trailing: Vec<ChatMessage> = Vec::new();
+    let stored_ids: HashSet<&str> = stored.iter().map(|m| m.id.as_str()).collect();
+    for (anchor, msg) in audits {
+        match anchor {
+            Some(id) if stored_ids.contains(id.as_str()) => by_msg_id.entry(id).or_default().push(msg),
+            _ => trailing.push(msg),
+        }
+    }
+    let mut out = Vec::with_capacity(stored.len() + trailing.len());
+    for msg in stored {
+        if let Some(prefix) = by_msg_id.remove(&msg.id) {
+            out.extend(prefix);
+        }
+        out.push(msg);
+    }
+    out.extend(trailing);
+    out
+}
 
 fn sandbox_rank(s: &str) -> u8 {
     match s {

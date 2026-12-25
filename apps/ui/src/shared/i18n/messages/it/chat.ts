@@ -332,6 +332,10 @@ export const chatIt = {
     "Sembra una chiave o un token. Non incollarlo nella chat: resterebbe nella cronologia. Chiedi all'assistente di usare il campo protetto.",
   "chat.segreto_avviso_cloud":
     "Sembra una chiave o un token e verrà inviato a un modello cloud remoto. Usa invece il campo protetto.",
+  "chat.segreto_avviso_hybrid":
+    "Sembra una chiave o un token. Il routing ibrido può inviare il messaggio a un modello cloud remoto. Usa invece il campo protetto.",
+  "chat.segreto_avviso_hybrid_masked":
+    "Sembra una chiave o un token. Il routing ibrido può inviare il messaggio a un modello cloud; il mascheramento locale lo oscurerà prima dell'invio, oppure usa il campo protetto.",
   "chat.segreto_chiedi_il_campo": "Togli il testo e chiedi il campo protetto",
   "chat.segreto_richiesta_testo": "Devo inserire una chiave o un token: chiedimelo con il campo protetto.",
   "chat.destinazione_modello": "Destinazione del modello",
@@ -344,6 +348,8 @@ export const chatIt = {
   "chat.eject_hint": "Scarica il modello locale da RAM e VRAM adesso",
   "chat.eject_disabled_running": "Attendi la fine della risposta prima di scaricare il modello",
   "chat.auto_unload_label": "Scarica dopo {m}m",
+  "chat.badge_ibrido": "Ibrido",
+  "chat.badge_ibrido_hint": "Questa conversazione gira in locale e può passare a un runtime cloud remoto.",
   "chat.badge_cloud": "Cloud",
   "chat.badge_cloud_hint": "Questa conversazione invia i messaggi a un runtime remoto.",
   "chat.rivedi_la_lezione": "Rivedi la lezione",

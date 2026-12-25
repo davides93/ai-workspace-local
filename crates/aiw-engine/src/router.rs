@@ -1930,6 +1930,18 @@ impl crate::Engine {
                     &rid,
                     aiw_core::events::AgEvent::Custom { name: RUNTIME_EVENT.into(), value: runtime_event(&plan2, Some((to, note, from))) },
                 );
+                engine.emit(
+                    &rid,
+                    aiw_core::events::AgEvent::StateSnapshot {
+                        snapshot: aiw_core::api::RunState {
+                            runtime: Some(to.runtime_id.clone()),
+                            model: (!to.model.is_empty()).then(|| to.model.clone()),
+                            todos: None,
+                            usage: None,
+                            shared: None,
+                        },
+                    },
+                );
             })
         };
         let confirm_remote: Option<RemoteConfirmer> = if self.routing_mode_for_session(session_id.as_deref()).requires_confirmation() {

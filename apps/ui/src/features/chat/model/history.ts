@@ -1,4 +1,9 @@
-import { type ChatMessage, RUN_ERROR_MESSAGE } from "../../../shared/api/types";
+import {
+  type ChatMessage,
+  CLOUD_NOTICE_MESSAGE,
+  PRIVACY_NOTICE_MESSAGE,
+  RUN_ERROR_MESSAGE,
+} from "../../../shared/api/types";
 import {
   ASK_TOOL,
   HANDOVER_TOOL,
@@ -24,6 +29,7 @@ import {
   type ToolImage,
   type ToolItem,
 } from "./items";
+import { parseCloudNotice, parsePrivacyEvent } from "./reduce";
 import { runErrorCode } from "./runNotice";
 import { resultStatus } from "./tools";
 
@@ -93,6 +99,21 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
           stored: true,
         });
       } else if (m.name === HANDOFF) items.push({ kind: "note", id: m.id, text: m.content });
+      else if (m.name === CLOUD_NOTICE_MESSAGE) {
+        try {
+          const notice = parseCloudNotice(JSON.parse(m.content));
+          if (notice) items.push({ kind: "cloud_notice", id: m.id, ...notice });
+        } catch {
+          /* skip malformed legacy or corrupted audit message */
+        }
+      } else if (m.name === PRIVACY_NOTICE_MESSAGE) {
+        try {
+          const notice = parsePrivacyEvent(JSON.parse(m.content));
+          if (notice) items.push({ kind: "privacy", id: m.id, notice });
+        } catch {
+          /* skip malformed legacy or corrupted audit message */
+        }
+      }
     } else if (m.role === "tool") {
       const idx = items.findIndex((i) => i.kind === "tool" && i.id === m.tool_call_id);
       const card = items[idx] as ToolItem | undefined;

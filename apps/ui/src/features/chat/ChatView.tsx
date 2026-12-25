@@ -46,7 +46,9 @@ import { autoProfileFromAdvice, isAutoProfile } from "../models/model/adviser";
 import { useRuntimeAction, useRuntimes } from "../runtimes/api";
 import { useConfig } from "../settings/api";
 import {
+  cloudMaskingMode,
   cloudPrivacySummary,
+  configuredRemoteRuntimes,
   isExternalRuntime,
   isLocalOnly,
   isMaskingActiveForRuntime,
@@ -1219,13 +1221,22 @@ export function ChatView() {
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
-  const routing: "local" | "cloud" | undefined = profile
+  const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
+  const cloudBlocked = isCloudModelsBlocked(config.data);
+  const privacySummary = config.data?.effective ? cloudPrivacySummary(config.data.effective) : undefined;
+  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
+  const routingCeiling = chatRoutingCeiling(config.data);
+  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
+  const routingOverridden = active?.routing_mode !== undefined;
+  const routing: "local" | "hybrid" | "cloud" | undefined = profile
     ? activeRuntime && isExternalRuntime(activeRuntime)
       ? "cloud"
-      : "local"
+      : effectiveChatRouting !== "local_only"
+        ? "hybrid"
+        : "local"
     : undefined;
   const localRuntimeState: "loaded" | "unloaded" | undefined =
-    routing === "local" && activeRuntime
+    routing && routing !== "cloud" && activeRuntime
       ? activeRuntime.status === "running" && activeRuntime.loaded_models.length > 0
         ? "loaded"
         : "unloaded"
@@ -1237,13 +1248,14 @@ export function ChatView() {
     runtimeActionMutate({ runtime: activeRuntime, action: "unload" });
   }, [activeRuntime, runtimeActionMutate]);
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
-  const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
-  const cloudBlocked = isCloudModelsBlocked(config.data);
-  const privacySummary = config.data?.effective ? cloudPrivacySummary(config.data.effective) : undefined;
-  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
-  const routingCeiling = chatRoutingCeiling(config.data);
-  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
-  const routingOverridden = active?.routing_mode !== undefined;
+  const hybridMaskingActive = (() => {
+    const remotes = configuredRemoteRuntimes(runtimes.data);
+    if (remotes.length > 0) return remotes.every((r) => isMaskingActiveForRuntime(r, config.data?.effective));
+    return cloudMaskingMode(config.data?.effective) !== "off";
+  })();
+  const secretMaskingActive = routing === "cloud" ? cloudMasked : routing === "hybrid" ? hybridMaskingActive : false;
+  const composerRuntimeId = conv.runState.runtime ?? profile?.runtime_id;
+  const composerModel = conv.runState.model ?? profile?.model;
   const headerRoutingMode = useMemo(
     () => ({ effective: effectiveChatRouting, overridden: routingOverridden, locked: cloudBlocked }),
     [effectiveChatRouting, routingOverridden, cloudBlocked],
@@ -1564,7 +1576,8 @@ export function ChatView() {
             <SecretWarning
               text={input}
               remote={routing === "cloud"}
-              maskingActive={cloudMasked}
+              hybrid={routing === "hybrid"}
+              maskingActive={secretMaskingActive}
               onAskProtectedField={
                 canRequestSecret(agent)
                   ? () => {
@@ -1637,7 +1650,11 @@ export function ChatView() {
               localOnly={localOnly}
               privacySummary={privacySummary}
               onOpenPrivacy={simple ? openPrivacyMenu : undefined}
-              modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
+              modelLabel={
+                profile
+                  ? `${composerRuntimeId ?? profile.runtime_id} · ${composerModel || t("chat.nessun_modello")}`
+                  : undefined
+              }
               placeholder={
                 !openId
                   ? temporaryDraft

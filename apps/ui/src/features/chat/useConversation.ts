@@ -24,6 +24,7 @@ import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
 import {
   type ApprovalItem,
+  ESCALATION_EVENT,
   HANDOFF,
   type Item,
   type QuestionItem,
@@ -199,7 +200,29 @@ export function useConversation(
       }
       if (e.type === "RUN_STARTED") rememberRun(e.runId, forSession);
       // A member of a team sends a snapshot with only the shared state: merge, so the plan and usage stay.
-      if (e.type === "STATE_SNAPSHOT") setRunState((prev) => ({ ...prev, ...e.snapshot }));
+      // Avoid reverting an already-resolved concrete runtime back to "auto" on subsequent usage/todo snapshots.
+      if (e.type === "STATE_SNAPSHOT") {
+        setRunState((prev) => {
+          const next = { ...prev, ...e.snapshot };
+          if (e.snapshot.runtime === "auto" && prev.runtime && prev.runtime !== "auto") {
+            next.runtime = prev.runtime;
+            if (prev.model) next.model = prev.model;
+          }
+          return next;
+        });
+      }
+      if (e.type === "CUSTOM" && (e.name === "aiw.runtime" || e.name === ESCALATION_EVENT)) {
+        const v = (e.value ?? {}) as { runtime?: unknown; model?: unknown };
+        const runtime = typeof v.runtime === "string" && v.runtime.trim() ? v.runtime.trim() : undefined;
+        const model = typeof v.model === "string" && v.model.trim() ? v.model.trim() : undefined;
+        if (runtime || model) {
+          setRunState((prev) => ({
+            ...prev,
+            ...(runtime ? { runtime } : {}),
+            ...(model ? { model } : {}),
+          }));
+        }
+      }
       if (e.type === "CUSTOM" && e.name === HANDOFF) handoffSeen.current = true;
       if (e.type === "CUSTOM" && e.name === "aiw.image") {
         const img = parseImageEvent(e.value);

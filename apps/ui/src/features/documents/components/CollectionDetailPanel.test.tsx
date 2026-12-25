@@ -1,7 +1,8 @@
+import { fireEvent } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { KbCollection } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
-import { fireEvent, renderIn, screen } from "../../../test-utils/render";
+import { renderIn, screen } from "../../../test-utils/render";
 import { CollectionDetailPanel } from "./CollectionDetailPanel";
 
 const baseCollection: KbCollection = {

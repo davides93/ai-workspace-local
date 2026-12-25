@@ -1477,6 +1477,18 @@ export interface ToolCall {
  */
 export const RUN_ERROR_MESSAGE = "aiw.run_error";
 
+/**
+ * `name` of a stored `system` audit message recording a cloud escalation notice (`content` is JSON with
+ * provider, runtime, model, reason). Part of the history, never of the model's context (api.rs `CLOUD_NOTICE_MESSAGE`).
+ */
+export const CLOUD_NOTICE_MESSAGE = "aiw.cloud_notice";
+
+/**
+ * `name` of a stored `system` audit message recording count-only cloud privacy telemetry (`content` is JSON
+ * matching `aiw.privacy`). Part of the history, never of the model's context (api.rs `PRIVACY_NOTICE_MESSAGE`).
+ */
+export const PRIVACY_NOTICE_MESSAGE = "aiw.privacy";
+
 export interface ChatMessage {
   id: string;
   /** A `system` message named `RUN_ERROR_MESSAGE` is the error that ended a run. */

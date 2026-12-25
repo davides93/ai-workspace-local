@@ -331,6 +331,10 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
     "This looks like a key or a token. Do not paste it into the chat: it would stay in your chat history. Ask the assistant to use the protected field.",
   "chat.segreto_avviso_cloud":
     "This looks like a secret and will be sent to a cloud model. Use a protected field instead.",
+  "chat.segreto_avviso_hybrid":
+    "This looks like a secret. Hybrid routing may send this prompt to a remote cloud model. Use a protected field instead.",
+  "chat.segreto_avviso_hybrid_masked":
+    "This looks like a secret. Hybrid routing may send this prompt to a cloud model; local privacy masking will redact it before sending, or use a protected field instead.",
   "chat.segreto_chiedi_il_campo": "Remove the text and ask for the protected field",
   "chat.segreto_richiesta_testo": "I need to enter a key or a token: ask me for it with the protected field.",
   "chat.destinazione_modello": "Model routing",
@@ -342,6 +346,8 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.eject_hint": "Unload the local model from RAM and VRAM now",
   "chat.eject_disabled_running": "Wait for the active reply to finish before unloading the model",
   "chat.auto_unload_label": "Auto-unload {m}m",
+  "chat.badge_ibrido": "Hybrid",
+  "chat.badge_ibrido_hint": "This conversation runs locally and may escalate to a remote cloud runtime.",
   "chat.badge_cloud": "Cloud",
   "chat.badge_cloud_hint": "This conversation sends prompts to a remote cloud runtime.",
   "chat.rivedi_la_lezione": "Review the lesson",

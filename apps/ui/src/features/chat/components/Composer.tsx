@@ -75,8 +75,8 @@ export const Composer = memo(function Composer({
   placeholder: string;
   /** `runtime · model` of the session, shown under the box. */
   modelLabel?: string;
-  /** Whether the active runtime runs locally or in the cloud. */
-  routing?: "local" | "cloud";
+  /** Whether the active runtime runs locally, can escalate via hybrid routing, or runs in the cloud. */
+  routing?: "local" | "hybrid" | "cloud";
   /** Whether local privacy masking is active for the cloud runtime. */
   cloudMasked?: boolean;
   /** Whether Local only mode is currently active (shown in the quiet Simple UI footer). */
@@ -852,14 +852,16 @@ export const Composer = memo(function Composer({
           <span className="ws-composer-route">
             {routing && (
               <Pill
-                tone={routing === "cloud" ? "warn" : "ok"}
+                tone={routing === "cloud" ? "warn" : routing === "hybrid" ? "neutral" : "ok"}
                 className="ws-composer-badge"
                 title={t(
                   routing === "cloud"
                     ? cloudMasked
                       ? "chat.badge_cloud_masked_hint"
                       : "chat.badge_cloud_hint"
-                    : "chat.badge_locale_hint",
+                    : routing === "hybrid"
+                      ? "chat.badge_ibrido_hint"
+                      : "chat.badge_locale_hint",
                 )}
               >
                 {routing === "cloud" && cloudMasked && <Icon name="shield" size={12} />}
@@ -868,7 +870,9 @@ export const Composer = memo(function Composer({
                     ? cloudMasked
                       ? "chat.badge_cloud_masked"
                       : "chat.badge_cloud"
-                    : "chat.badge_locale",
+                    : routing === "hybrid"
+                      ? "chat.badge_ibrido"
+                      : "chat.badge_locale",
                 )}
               </Pill>
             )}
