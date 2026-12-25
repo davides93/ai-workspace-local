@@ -109,16 +109,6 @@ pub fn same_origin(a: &Url, b: &Url) -> bool {
     )
 }
 
-pub fn http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(15))
-        // A token or a code never follows a redirect to somewhere else.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(Error::other)
-}
-
 /// Vets `raw` against the scheme, loopback, and IP rules, resolving non-literal hostnames via
 /// `resolve` and returning the vetted addresses to pin on the HTTP client.
 pub(crate) async fn vet_url_with<R, F>(raw: &str, what: &str, allow_loopback: bool, resolve: R) -> Result<Vetted>

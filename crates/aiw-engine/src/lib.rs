@@ -17,6 +17,7 @@ pub use browser_live::{Frame as BrowserFrame, HumanInput as BrowserInput, LiveSt
 pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserViewStatus};
 pub mod channels;
 pub mod chat_io;
+mod client_limiter;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
@@ -400,6 +401,9 @@ pub(crate) struct Inner {
     pub reflecting: Mutex<HashSet<String>>,
     /// A background pass that computes memory embeddings is running (see `memory`).
     pub embedding_busy: std::sync::atomic::AtomicBool,
+    /// Set when new or edited rows arrive while an embedding pass is already running, so the active
+    /// pass restarts from cursor 0 before exiting (see `memory`).
+    pub embedding_dirty: std::sync::atomic::AtomicBool,
     /// An embedding provider that replaces the adviser's choice (see `Engine::use_embedder`).
     pub embedder_override: RwLock<Option<memory::EmbedTarget>>,
     /// Indexing jobs of the knowledge base (see `kb`).
@@ -644,6 +648,7 @@ impl Engine {
             session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
+            embedding_dirty: Default::default(),
             embedder_override: Default::default(),
             kb_jobs: Default::default(),
             bus,
@@ -3164,6 +3169,19 @@ impl Engine {
             return evs;
         }
         self.0.store.events(run_id).unwrap_or_default()
+    }
+    /// Events of a run with `seq >= from_seq` and whether the run is already finished.
+    /// Active runs read the unseen slice and `done` flag atomically under `self.0.runs`;
+    /// temporary sessions and SQLite only hold finished runs, so they return `done = true`.
+    pub fn run_events_from(&self, run_id: &str, from_seq: u64) -> (Vec<SeqEvent>, bool) {
+        if let Some(h) = self.0.runs.lock().unwrap().get(run_id) {
+            let start = h.events.partition_point(|e| e.seq < from_seq);
+            return (h.events[start..].to_vec(), h.done);
+        }
+        if let Some(evs) = self.0.temporary.lock().unwrap().run_events_from(run_id, from_seq) {
+            return (evs, true);
+        }
+        (self.0.store.events_from(run_id, from_seq).unwrap_or_default(), true)
     }
     /// The screenshots tools produced in the runs of a session, oldest first. Events come from memory
     /// or the database (so they survive a restart); the total is capped at

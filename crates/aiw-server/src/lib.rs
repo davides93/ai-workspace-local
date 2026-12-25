@@ -1136,15 +1136,21 @@ async fn branch_session(
             "separare un thread cancella messaggi dalla chat originale: serve l'accesso completo di questo computer".into(),
         )));
     }
-    ok(s.engine.fork_session(
-        &id,
-        aiw_engine::BranchOptions {
-            fork_message_id: b.fork_message_id.as_deref(),
-            title: b.title,
-            mode: b.mode.unwrap_or_default(),
-            topic: b.topic,
-        },
-    )?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        e.fork_session(
+            &id,
+            aiw_engine::BranchOptions {
+                fork_message_id: b.fork_message_id.as_deref(),
+                title: b.title,
+                mode: b.mode.unwrap_or_default(),
+                topic: b.topic,
+            },
+        )
+    })
+    .await
+    .map_err(Error::other)??;
+    ok(out)
 }
 async fn route_message(
     State(s): State<AppState>,
@@ -1179,13 +1185,19 @@ async fn worktree_discard(State(s): State<AppState>, Path(id): Path<String>) -> 
     ok(json!({}))
 }
 async fn session_checkpoints(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::CheckpointInfo>> {
-    ok(s.engine.session_checkpoints(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_checkpoints(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn run_checkpoint(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::CheckpointInfo> {
-    ok(s.engine.checkpoint_info(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.checkpoint_info(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn run_rewind(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::RewindResult> {
-    ok(s.engine.rewind(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.rewind(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn delete_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     let e = s.engine.clone();
@@ -1650,22 +1662,22 @@ async fn run_events_sse(
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let after = q.after.or_else(|| headers.get("last-event-id").and_then(|h| h.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()));
     let rx = s.engine.subscribe();
-    let full = s.engine.run_events(&id);
-    let last_seq = full.last().map(|e| e.seq as i64).unwrap_or(-1);
-    // An unknown run has nothing to wait for: close the stream instead of keeping it open forever.
-    let finished = full.iter().any(|e| e.event.event.is_terminal()) || (full.is_empty() && s.engine.run_done(&id));
+    let from_seq = after.map_or(0, |a| a.saturating_add(1));
+    let (replay, done) = s.engine.run_events_from(&id, from_seq);
+    let next_seq = replay.last().map_or(from_seq, |e| e.seq.saturating_add(1));
+    // An unknown or already-finished run has nothing to wait for: close the stream instead of keeping it open forever.
+    let finished = done || replay.iter().any(|e| e.event.event.is_terminal());
     let to_event = |ev: &aiw_core::events::TimedEvent, seq: u64| {
         Event::default().id(seq.to_string()).data(serde_json::to_string(ev).unwrap_or_default())
     };
-    let replay_stream =
-        stream::iter(full.iter().filter(|e| after.is_none_or(|a| e.seq > a)).map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
+    let replay_stream = stream::iter(replay.iter().map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
     let run_id = id.clone();
     let live = tokio_stream::wrappers::BroadcastStream::new(rx)
         .filter_map(move |m| {
             let run_id = run_id.clone();
             async move {
                 match m {
-                    Ok(m) if m.run_id == run_id && (m.seq as i64) > last_seq => Some(m),
+                    Ok(m) if m.run_id == run_id && m.seq >= next_seq => Some(m),
                     _ => None,
                 }
             }
@@ -2355,10 +2367,14 @@ async fn train_doctor(State(s): State<AppState>) -> ApiResult<aiw_engine::train:
     ok(s.engine.train_doctor().await)
 }
 async fn datasets(State(s): State<AppState>) -> ApiResult<Vec<aiw_core::api::DatasetInfo>> {
-    ok(s.engine.datasets()?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.datasets()).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn build_dataset(State(s): State<AppState>, Json(spec): Json<aiw_core::api::DatasetSpec>) -> ApiResult<aiw_core::api::DatasetInfo> {
-    ok(s.engine.build_dataset(&spec)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.build_dataset(&spec)).await.map_err(Error::other)??;
+    ok(out)
 }
 #[derive(Deserialize)]
 struct SftImport {
@@ -2367,14 +2383,19 @@ struct SftImport {
 }
 
 async fn import_sft_dataset(State(s): State<AppState>, Json(input): Json<SftImport>) -> ApiResult<DatasetInfo> {
-    ok(s.engine.import_sft_dataset(&input.name, &input.jsonl)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.import_sft_dataset(&input.name, &input.jsonl)).await.map_err(Error::other)??;
+    ok(out)
 }
 
 async fn dataset(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::DatasetInfo> {
-    ok(s.engine.dataset(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.dataset(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn delete_dataset(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.delete_dataset(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.delete_dataset(&id)).await.map_err(Error::other)??;
     ok(json!({"deleted": true}))
 }
 async fn train_jobs(State(s): State<AppState>) -> ApiResult<Vec<aiw_core::api::TrainJob>> {

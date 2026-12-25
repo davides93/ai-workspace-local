@@ -682,6 +682,23 @@ describe("HttpTransport.subscribeRun", () => {
     vi.advanceTimersByTime(10_000);
     expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES + 1);
   });
+
+  it("opens immediately with ?after=<afterSeq>, filters older events, and reports delivered seqs via onSeq", () => {
+    const got: AgEvent[] = [];
+    const seqs: number[] = [];
+    new HttpTransport("", null).subscribeRun("run_resume", (e) => got.push(e), {
+      afterSeq: 4,
+      onSeq: (seq) => seqs.push(seq),
+    });
+    const es = FakeEventSource.instances[0];
+    expect(es.url).toBe("/api/runs/run_resume/events?after=4");
+    es.emit(3, text("old1"));
+    es.emit(4, text("old2"));
+    es.emit(5, text("new1"));
+    es.emit(6, text("new2"));
+    expect(seqs).toEqual([5, 6]);
+    expect(got).toHaveLength(2);
+  });
 });
 
 describe("HttpTransport channels and mail accounts", () => {
@@ -919,7 +936,9 @@ describe("HttpTransport channels and mail accounts", () => {
       expect((e as ApiError).status).toBe(403);
       expect((e as ApiError).code).toBe("cloud_egress_blocked");
       expect((e as ApiError).params).toEqual({ runtime_id: "remote-openai" });
-      expect((e as ApiError).message).toBe("Remote cloud models are blocked");
+      expect((e as ApiError).message).toBe(
+        "Remote cloud models are blocked (Settings → Privacy → Local only): choose a local model or allow remote models to use remote-openai.",
+      );
     }
     expect(seenHeaders[0]["Accept-Language"]).toBe("en");
     forceLocale("it");

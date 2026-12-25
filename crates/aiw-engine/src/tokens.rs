@@ -13,6 +13,7 @@
 //!   (a new secret replaces the old one, which stops working) and expires on its date if it has one.
 //! * Bad tokens are rate limited per client address, like the pairing code.
 
+use crate::client_limiter::ClientRateLimiter;
 use crate::pairing::constant_time_eq;
 use crate::store::TokenRow;
 use crate::Engine;
@@ -20,7 +21,7 @@ use aiw_core::api::{ApiTokenCreated, ApiTokenInfo};
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
@@ -134,19 +135,18 @@ pub enum TokenCheck {
 pub const MAX_BAD_TOKENS: usize = 10;
 const MAX_TRACKED: usize = 512;
 
-/// Sliding-window limiter of the bad tokens of each client address (the same approach as the
-/// pairing code's [`crate::pairing::PairGuard`]): after [`MAX_BAD_TOKENS`] failures an address is
-/// refused for [`TokenGuard::LOCKOUT`], and a right token from it is refused too until the wait is
-/// over, so guessing in bulk does not pay.
-#[derive(Default)]
+/// Sliding-window limiter of the bad tokens of each client address (sharing
+/// [`crate::client_limiter::ClientRateLimiter`] with [`crate::pairing::PairGuard`]): after
+/// [`MAX_BAD_TOKENS`] failures an address is refused for [`TokenGuard::LOCKOUT`], and a right
+/// token from it is refused too until the wait is over, so guessing in bulk does not pay.
 pub(crate) struct TokenGuard {
-    clients: HashMap<String, Client>,
+    clients: ClientRateLimiter,
 }
 
-#[derive(Default)]
-struct Client {
-    failures: VecDeque<Instant>,
-    locked_until: Option<Instant>,
+impl Default for TokenGuard {
+    fn default() -> Self {
+        Self { clients: ClientRateLimiter::new(Self::WINDOW, MAX_BAD_TOKENS, Self::LOCKOUT, MAX_TRACKED) }
+    }
 }
 
 impl TokenGuard {
@@ -155,41 +155,12 @@ impl TokenGuard {
 
     /// `Some(wait)` while `client` is refused.
     pub fn check(&mut self, client: &str, now: Instant) -> Option<Duration> {
-        let c = self.clients.get_mut(client)?;
-        match c.locked_until {
-            Some(until) if until > now => Some(until - now),
-            Some(_) => {
-                c.locked_until = None;
-                None
-            }
-            None => None,
-        }
+        self.clients.check(client, now)
     }
 
     /// Records a bad token. `true` when this failure tripped the limit.
     pub fn record_failure(&mut self, client: &str, now: Instant) -> bool {
-        if self.clients.len() >= MAX_TRACKED && !self.clients.contains_key(client) {
-            self.clients.retain(|_, c| {
-                while c.failures.front().is_some_and(|t| now.duration_since(*t) >= Self::WINDOW) {
-                    c.failures.pop_front();
-                }
-                !c.failures.is_empty() || c.locked_until.is_some_and(|u| u > now)
-            });
-            if self.clients.len() >= MAX_TRACKED {
-                return false;
-            }
-        }
-        let c = self.clients.entry(client.to_string()).or_default();
-        while c.failures.front().is_some_and(|t| now.duration_since(*t) >= Self::WINDOW) {
-            c.failures.pop_front();
-        }
-        c.failures.push_back(now);
-        if c.failures.len() >= MAX_BAD_TOKENS {
-            c.locked_until = Some(now + Self::LOCKOUT);
-            c.failures.clear();
-            return true;
-        }
-        false
+        self.clients.record_failure(client, now)
     }
 }
 
