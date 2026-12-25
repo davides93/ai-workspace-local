@@ -93,7 +93,7 @@ export function CodeBlock({
   lang?: string;
   streaming?: boolean;
 }) {
-  const tokens = useHighlight(code, lang);
+  const tokens = useHighlight(code, lang, !streaming);
   const grammar = grammarFor(lang);
   const kind = previewKindFor(lang);
   const regionLabel = label?.trim() || title?.trim() || t("ui.blocco_di_codice");

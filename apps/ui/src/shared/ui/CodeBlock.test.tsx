@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forceLocale } from "../i18n";
 import { CodeBlock, CopyButton, CopyField } from "./CodeBlock";
 import * as codePreview from "./codePreview";
+import { loadHighlighter } from "./highlight/useHighlight";
 import { Markdown } from "./Markdown";
 
 class FakeResizeObserver {
@@ -164,6 +165,37 @@ describe("CodeBlock", () => {
     expect(container.querySelector(".tok-str")?.textContent).toBe("'abc'");
     expect(code(container).textContent).toBe("const a = 'abc'; let b");
   });
+
+  it("defers syntax highlighting while streaming and tokenizes once when streaming ends", async () => {
+    const engine = await loadHighlighter();
+    const tokenizeSpy = vi.spyOn(engine, "tokenize");
+    try {
+      const { container, rerender } = render(<CodeBlock code="const a = 1;" lang="ts" streaming />);
+      expect(code(container).textContent).toBe("const a = 1;");
+      expect(container.querySelector("[class^='tok-']")).toBeNull();
+      expect(tokenizeSpy).not.toHaveBeenCalled();
+
+      rerender(<CodeBlock code={"const a = 1;\nconst b = 'hello';"} lang="ts" streaming />);
+      expect(code(container).textContent).toBe("const a = 1;\nconst b = 'hello';");
+      expect(container.querySelector("[class^='tok-']")).toBeNull();
+      expect(tokenizeSpy).not.toHaveBeenCalled();
+
+      const finalCode = "const a = 1;\nconst b = 'hello';\nreturn a;";
+      rerender(<CodeBlock code={finalCode} lang="ts" streaming />);
+      expect(code(container).textContent).toBe(finalCode);
+      expect(container.querySelector("[class^='tok-']")).toBeNull();
+      expect(tokenizeSpy).not.toHaveBeenCalled();
+
+      rerender(<CodeBlock code={finalCode} lang="ts" streaming={false} />);
+      expect(tokenizeSpy).toHaveBeenCalledTimes(1);
+      expect(tokenizeSpy).toHaveBeenCalledWith(finalCode, "ts");
+      expect(container.querySelector(".tok-kw")?.textContent).toBe("const");
+      expect(container.querySelector(".tok-str")?.textContent).toBe("'hello'");
+      expect(code(container).textContent).toBe(finalCode);
+    } finally {
+      tokenizeSpy.mockRestore();
+    }
+  });
 });
 
 describe("Markdown code fences", () => {
@@ -180,6 +212,28 @@ describe("Markdown code fences", () => {
     const { container } = render(<Markdown text={"```\nconst a = 1\n```"} />);
     await new Promise((r) => setTimeout(r, 30));
     expect(container.querySelector("[class^='tok-']")).toBeNull();
+  });
+
+  it("highlights completed earlier fences while keeping the active streaming fence plain until streaming ends", async () => {
+    const first = "```ts\nconst done = 1;\n```\n\n";
+    const secondPart1 = "```ts\nconst active = 'a";
+    const secondPart2 = "```ts\nconst active = 'abc';\n```";
+
+    const { container, rerender } = render(<Markdown text={first + secondPart1} streaming />);
+    await waitFor(() => {
+      const blocks = container.querySelectorAll("pre code");
+      expect(blocks).toHaveLength(2);
+      expect(blocks[0].querySelector(".tok-kw")?.textContent).toBe("const");
+    });
+
+    const blocksStreaming = container.querySelectorAll("pre code");
+    expect(blocksStreaming[1].textContent).toBe("const active = 'a");
+    expect(blocksStreaming[1].querySelector("[class^='tok-']")).toBeNull();
+
+    rerender(<Markdown text={first + secondPart2} streaming={false} />);
+    const blocksDone = container.querySelectorAll("pre code");
+    expect(blocksDone[1].querySelector(".tok-kw")?.textContent).toBe("const");
+    expect(blocksDone[1].querySelector(".tok-str")?.textContent).toBe("'abc'");
   });
 
   it("renders HTML preview in a sandboxed srcdoc iframe with opt-in scripts and never allow-same-origin", async () => {
