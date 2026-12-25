@@ -56,6 +56,18 @@ bash scripts/ci/check-release-tool-pins.sh --self-test
 bash scripts/ci/check-release-tool-pins.sh
 ```
 
+### Workflows and shell scripts (`workflow-pins` and `workflow-lint` jobs)
+
+```sh
+bash scripts/ci/check-workflow-pins.sh
+bash scripts/ci/check-dockerfile-pins.sh
+bash scripts/ci/check-workflow-timeouts.sh
+actionlint
+git ls-files -z '*.sh' | xargs -0 shellcheck
+```
+
+When `shellcheck` is installed on `PATH`, `actionlint` automatically lints inline `run:` blocks in `.github/workflows/*.yml` as well. The CI helper scripts also support `--self-test` (for example `bash scripts/ci/select-targets.sh --self-test`).
+
 ### Rust (`core` job)
 
 ```sh

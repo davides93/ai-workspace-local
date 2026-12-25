@@ -39,7 +39,7 @@ jobs:
         run: bash scripts/ci/check-release-tool-pins.sh
 
   workflow-lint:
-    name: Workflow job timeouts
+    name: Workflow and shell lint
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -48,6 +48,13 @@ jobs:
         run: bash scripts/ci/check-workflow-timeouts.sh --self-test
       - name: Verify workflow job timeouts
         run: bash scripts/ci/check-workflow-timeouts.sh
+      - name: Lint workflows with actionlint
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          shellcheck: true
+      - name: Lint shell scripts with shellcheck
+        shell: bash
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
 
   ci-scripts:
     name: CI scripts (unit tests)
@@ -122,7 +129,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export AIW_HOME="$(mktemp -d)"
+          AIW_HOME="$(mktemp -d)"
+          export AIW_HOME
           aiw=./target/debug/aiw
           # The state of Docker on this runner, in words, before anything else (a daemon that is off here is a finding, not a mystery).
           docker version || true
@@ -135,8 +143,14 @@ jobs:
           grep -q "browser · running" up.txt
           url="$(grep -o 'http://127.0.0.1:[0-9]*' up.txt | head -1)"
           echo "browser su $url"
-          for i in $(seq 1 20); do curl -fsS "$url/json/version" && break || sleep 2; done
-          curl -fsS "$url/json/version" | grep -q Chrom
+          for _ in {1..20}; do
+            if curl -fsS "$url/json/version"; then
+              break
+            fi
+            sleep 2
+          done
+          version_json="$(curl -fsS "$url/json/version")"
+          grep -q Chrom <<<"$version_json"
           # published on the loopback only
           ! ss -ltn | grep -E ':(0\.0\.0\.0|\*|\[::\]):'"${url##*:}"'\b'
 
