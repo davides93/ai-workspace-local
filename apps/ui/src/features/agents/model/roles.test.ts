@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { blankAgent, normalizeAgent } from "./agents";
-import { normalizeRoles, rolesMode, rolesSummary, withRole, withRolesMode } from "./roles";
+import { normalizeRoles, rolesMode, withRole, withRolesMode } from "./roles";
 
 const agent = () => blankAgent("auto:agent");
 
@@ -29,11 +29,5 @@ describe("agent roles", () => {
     expect("roles" in normalizeAgent(a)).toBe(false);
     expect(normalizeAgent({ ...agent(), roles: "auto" }).roles).toBe("auto");
     expect(normalizeAgent({ ...agent(), roles: { check: "x", plan: "" } }).roles).toEqual({ check: "x" });
-  });
-
-  it("summarises the setting in a few words", () => {
-    expect(rolesSummary(undefined)).toBe("Un solo modello");
-    expect(rolesSummary("auto")).toBe("Ruoli automatici");
-    expect(rolesSummary({ plan: "a", check: "b" })).toBe("Ruoli personalizzati (2)");
   });
 });

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "./items";
-import { reduce, reduceRuntime } from "./reduce";
+import { reduce } from "./reduce";
+
+const applyRuntime = (items: Item[], value: unknown): Item[] =>
+  reduce(items, { type: "CUSTOM", name: "aiw.runtime", value });
 
 const first = {
   requested: "auto",
@@ -16,7 +19,7 @@ const first = {
 
 describe("aiw.runtime", () => {
   it("the choice is a row for Developer mode, with the reasons and the alternatives", () => {
-    const items = reduceRuntime([], first);
+    const items = applyRuntime([], first);
     expect(items).toHaveLength(1);
     const row = items[0] as Extract<Item, { kind: "route" }>;
     expect(row.kind).toBe("route");
@@ -30,7 +33,7 @@ describe("aiw.runtime", () => {
   });
 
   it("a fallback is a note for everybody, with the plain sentence", () => {
-    const items = reduceRuntime(reduceRuntime([], first), {
+    const items = applyRuntime(applyRuntime([], first), {
       ...first,
       runtime: "llama-embedded",
       name: "motore interno",
@@ -42,11 +45,11 @@ describe("aiw.runtime", () => {
   });
 
   it("an event without details still gives a row", () => {
-    expect(reduceRuntime([], {})).toHaveLength(1);
+    expect(applyRuntime([], {})).toHaveLength(1);
   });
 
   it("a direct cloud escalation emits a Simple-visible cloud_notice plus the Developer route row", () => {
-    const items = reduceRuntime([], {
+    const items = applyRuntime([], {
       requested: "auto",
       runtime: "remote-openai",
       name: "OpenAI Remote",
@@ -66,7 +69,7 @@ describe("aiw.runtime", () => {
   });
 
   it("a fallback cloud escalation emits a cloud_notice with escalation_reason and does not duplicate a plain note", () => {
-    const items = reduceRuntime(reduceRuntime([], first), {
+    const items = applyRuntime(applyRuntime([], first), {
       requested: "auto",
       runtime: "remote-openai",
       name: "OpenAI Remote",

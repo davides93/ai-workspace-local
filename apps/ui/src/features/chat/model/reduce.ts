@@ -341,15 +341,6 @@ function runtimeRows(length: number, value: unknown): Item[] {
   return [routeRow];
 }
 
-/**
- * The runtime router (`aiw.runtime`): the first event says what it chose and why (a Developer-mode row); a
- * later one says that it moved on to another runtime, and that is a note for everybody. Whenever the router
- * escalates to a cloud model (`escalated: true`), a compact cloud notice is shown in Simple mode too.
- */
-export function reduceRuntime(items: Item[], value: unknown): Item[] {
-  return [...items, ...runtimeRows(items.length, value)];
-}
-
 function routeLines(v: RuntimeEvent): string[] {
   const lines = [
     v.reason ? tr("chat.perche", { reason: v.reason }) : "",
