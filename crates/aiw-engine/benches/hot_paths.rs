@@ -7,7 +7,7 @@
 //! The corpus comes from a fixed-seed generator, so two runs measure the same data.
 
 use aiw_core::api::{
-    Attachment, AttachmentKind, AttachmentUpload, AuditEntry, ChatMessage, InferenceParams, InferenceProfile, KbAddBody,
+    Attachment, AttachmentKind, AttachmentUpload, AuditEntry, ChatImportRequest, ChatMessage, InferenceParams, InferenceProfile, KbAddBody,
     KbCollectionCreate, RouteMessageRequest, Session,
 };
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
@@ -88,7 +88,10 @@ fn write_corpus(dir: &std::path::Path, rng: &mut Rng, vocab: &[String], docs: us
 
 /// Indexes a folder the way the "add a folder" button does, and waits for the job to finish.
 async fn add_folder(engine: &Engine, collection: &str, dir: &std::path::Path) {
-    let r = engine.kb_add(collection, KbAddBody { files: None, path: Some(dir.to_string_lossy().into_owned()) }, true).await.unwrap();
+    let r = engine
+        .kb_add(collection, KbAddBody { files: None, path: Some(dir.to_string_lossy().into_owned()), urls: None }, true)
+        .await
+        .unwrap();
     engine.kb_wait_idle().await;
     let job = engine.kb_job(&r.job.id).unwrap();
     assert_eq!(job.state, "done", "indexing the synthetic corpus failed: {job:?}");
@@ -995,6 +998,98 @@ fn run_lifecycle(c: &mut Criterion) {
     g.finish();
 }
 
+// ------------------------------------------------------------------------------ chat_io_bulk
+
+fn chat_io_bulk(c: &mut Criterion) {
+    const SESSIONS: usize = 500;
+    const MSGS_PER_SESSION: usize = 40; // 20,000 messages total
+
+    let rt = runtime();
+    let export_data = tempfile::tempdir().unwrap();
+    let export_ws = tempfile::tempdir().unwrap();
+    let dirs = DataDirs::at(export_data.path());
+    dirs.ensure().unwrap();
+    {
+        let st = Store::open(&dirs.db_file()).unwrap();
+        let mut msg_idx = 0usize;
+        for s_idx in 0..SESSIONS {
+            let mut s = session(s_idx);
+            s.updated_at = format!("2026-01-01T{:02}:{:02}:{:02}Z", (s_idx / 3600) % 24, (s_idx / 60) % 60, s_idx % 60);
+            st.upsert_session(&s).unwrap();
+            let msgs: Vec<ChatMessage> = (0..MSGS_PER_SESSION)
+                .map(|m_idx| {
+                    msg_idx += 1;
+                    ChatMessage {
+                        id: format!("msg_{msg_idx:08}"),
+                        role: if m_idx % 2 == 0 { "user" } else { "assistant" }.into(),
+                        content: format!("Conversation {s_idx} turn {m_idx}: checking workspace backup throughput."),
+                        reasoning: None,
+                        tool_calls: None,
+                        tool_call_id: None,
+                        name: None,
+                        attachments: None,
+                        error_code: None,
+                        error_params: None,
+                        created_at: s.updated_at.clone(),
+                    }
+                })
+                .collect();
+            st.append_messages(&s.id, &msgs).unwrap();
+        }
+    }
+    let export_engine = rt.block_on(async {
+        Engine::new(EngineOptions {
+            data_dir: Some(export_data.path().to_path_buf()),
+            workspace_root: Some(export_ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+    });
+    let exported = export_engine.export_all_sessions(false).unwrap();
+    assert_eq!(exported.session_count, SESSIONS);
+    let import_req = ChatImportRequest { content: exported.content, agent_id: Some("operator".into()) };
+
+    let mut g = c.benchmark_group("chat_io_bulk");
+    g.sample_size(10).measurement_time(Duration::from_secs(10));
+    g.bench_function("export_all_sessions_500x40", |b| {
+        b.iter(|| {
+            let out = export_engine.export_all_sessions(black_box(false)).unwrap();
+            black_box(out.session_count)
+        })
+    });
+    g.bench_function("import_sessions_500x40", |b| {
+        b.iter_batched(
+            || {
+                let data = tempfile::tempdir().unwrap();
+                let ws = tempfile::tempdir().unwrap();
+                let engine = rt.block_on(async {
+                    Engine::new(EngineOptions {
+                        data_dir: Some(data.path().to_path_buf()),
+                        workspace_root: Some(ws.path().to_path_buf()),
+                        mode: "embedded".into(),
+                        offline: true,
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap()
+                });
+                (engine, data, ws)
+            },
+            |(engine, _data, _ws)| {
+                let rep = engine.import_sessions(black_box(&import_req)).unwrap();
+                assert_eq!(rep.imported, SESSIONS);
+                assert_eq!(rep.failed, 0);
+                black_box(rep.imported)
+            },
+            BatchSize::PerIteration,
+        )
+    });
+    g.finish();
+}
+
 criterion_group!(
     benches,
     kb_search,
@@ -1006,6 +1101,7 @@ criterion_group!(
     attachments,
     models_hot_paths,
     memory_semantic_search,
-    run_lifecycle
+    run_lifecycle,
+    chat_io_bulk
 );
 criterion_main!(benches);

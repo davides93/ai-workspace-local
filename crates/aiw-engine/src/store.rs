@@ -1,7 +1,7 @@
 //! SQLite persistence: documents (agents, profiles, workflows, MCP servers, settings), sessions,
 //! messages, run events (replay), audit trail and workflow runs.
 
-use aiw_core::api::{AuditEntry, ChatMessage, Feedback, Session, WorkflowRun};
+use aiw_core::api::{AuditEntry, ChatMessage, Feedback, Session, SessionSearchHit, WorkflowRun};
 use aiw_core::events::SeqEvent;
 use aiw_core::sealed::{is_sealed, SecretCodec, SecretRead};
 use aiw_core::{Error, Result};
@@ -51,7 +51,7 @@ mod kb;
 mod migration_tests;
 mod proposals;
 mod tokens;
-pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
+pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbFolderDocMeta, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 pub use tokens::TokenRow;
 
 /// Refusals of a comparison resolution, shared by the check made before asking a model and by the one made while writing.
@@ -177,13 +177,13 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 type Step = fn(&Connection) -> Result<()>;
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 16] = [
+const MIGRATIONS: [(i64, &str, Step); 17] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -202,7 +202,8 @@ const MIGRATIONS: [(i64, &str, Step); 16] = [
     (13, "indice degli eventi immagine per sessione", migrate_v13),
     (14, "indice su run_id e ts per audit", migrate_v14),
     (15, "versioni dei turni per modifica e rigenerazione", migrate_v15),
-    (16, "confronto tra modelli per turno (compare_groups e compare_candidates)", migrate_v16),
+    (16, "cartelle collegate e metadati di sincronizzazione incrementale per la base di conoscenza", kb::migrate_watched_folders),
+    (17, "confronto tra modelli per turno (compare_groups e compare_candidates)", migrate_v17),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -345,6 +346,88 @@ fn fts_match_query(raw: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Safe marker delimiters used in search snippets (STX / ETX) so the UI can render `<mark>` spans without HTML parsing.
+pub const SNIPPET_MARK_START: char = '\u{0002}';
+pub const SNIPPET_MARK_END: char = '\u{0003}';
+
+fn sanitize_snippet_text(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| c != SNIPPET_MARK_START && c != SNIPPET_MARK_END)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn build_fallback_snippet(content: &str, needle: &str) -> String {
+    let clean = sanitize_snippet_text(content);
+    if clean.is_empty() {
+        return String::new();
+    }
+    let clean_chars: Vec<char> = clean.chars().collect();
+    let needle_lower: Vec<char> = sanitize_snippet_text(needle).to_lowercase().chars().collect();
+    let match_pos = if needle_lower.is_empty() {
+        None
+    } else {
+        let lower_chars: Vec<char> = clean_chars.iter().flat_map(|c| c.to_lowercase()).collect();
+        if lower_chars.len() == clean_chars.len() {
+            lower_chars.windows(needle_lower.len()).position(|w| w == needle_lower.as_slice())
+        } else {
+            None
+        }
+    };
+
+    const CONTEXT_BEFORE: usize = 48;
+    const CONTEXT_AFTER: usize = 72;
+    const MAX_PLAIN: usize = 120;
+
+    let Some(start_idx) = match_pos else {
+        let mut out: String = clean_chars.iter().take(MAX_PLAIN).collect();
+        if clean_chars.len() > MAX_PLAIN {
+            out.push('…');
+        }
+        return out;
+    };
+
+    let end_idx = (start_idx + needle_lower.len()).min(clean_chars.len());
+    let win_start = start_idx.saturating_sub(CONTEXT_BEFORE);
+    let win_end = (end_idx + CONTEXT_AFTER).min(clean_chars.len());
+    let mut out = String::new();
+    if win_start > 0 {
+        out.push('…');
+    }
+    for &c in &clean_chars[win_start..start_idx] {
+        out.push(c);
+    }
+    out.push(SNIPPET_MARK_START);
+    for &c in &clean_chars[start_idx..end_idx] {
+        out.push(c);
+    }
+    out.push(SNIPPET_MARK_END);
+    for &c in &clean_chars[end_idx..win_end] {
+        out.push(c);
+    }
+    if win_end < clean_chars.len() {
+        out.push('…');
+    }
+    out
+}
+
 const SESSION_COLUMNS: &str =
     "id, title, agent_id, created_at, updated_at, last_status, kind, parent_id, fork_message_id, topic, pinned_at, archived_at";
 
@@ -435,7 +518,7 @@ fn migrate_v15(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
-fn migrate_v16(conn: &Connection) -> Result<()> {
+fn migrate_v17(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS compare_groups (
              id TEXT PRIMARY KEY,
@@ -603,6 +686,12 @@ impl Store {
     /// The schema version of this database (always [`SCHEMA_VERSION`] once it is open).
     pub fn schema_version(&self) -> Result<i64> {
         user_version(&self.conn.lock().unwrap())
+    }
+
+    /// Executes arbitrary SQL on the underlying connection for regression tests (e.g. injecting triggers).
+    #[cfg(test)]
+    pub(crate) fn exec_test_sql(&self, sql: &str) {
+        self.conn.lock().unwrap().execute_batch(sql).expect("exec_test_sql");
     }
 
     /// Installs (or clears when `None`) a SQLite `trace_v2` statement hook for regression tests.
@@ -1326,6 +1415,234 @@ impl Store {
         let rows = st.query_map(params![like], session_row).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
+
+    /// Full-text search across user messages (with FTS5 `snippet()` and `bm25()` ranking) plus
+    /// substring fallback for punctuation/symbol queries and title/topic-only session matches.
+    pub fn search_messages(
+        &self,
+        query: &str,
+        limit: usize,
+        include_archived: bool,
+        include_internal: bool,
+    ) -> Result<Vec<SessionSearchHit>> {
+        #[cfg(test)]
+        self.count_query();
+        let trimmed = query.trim();
+        if trimmed.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let c = self.conn.lock().unwrap();
+        let mut conds: Vec<&str> = Vec::new();
+        if !include_internal {
+            conds.push("s.kind = 'user'");
+        }
+        if !include_archived {
+            conds.push("s.archived_at IS NULL");
+        }
+        let base_where = if conds.is_empty() { "1=1".to_string() } else { conds.join(" AND ") };
+        let like = format!("%{}%", escape_like(&trimmed.to_lowercase()));
+        let mut hits: Vec<SessionSearchHit> = Vec::new();
+        let mut seen = std::collections::HashSet::<String>::new();
+
+        if self.msg_fts {
+            if let Some(fts_q) = fts_match_query(trimmed) {
+                let sql = format!(
+                    "WITH raw AS (
+                       SELECT
+                         messages_fts.session_id AS session_id,
+                         messages_fts.message_id AS message_id,
+                         snippet(messages_fts, 2, char(2), char(3), '…', 18) AS snippet,
+                         bm25(messages_fts) AS rank,
+                         s.title AS session_title,
+                         s.agent_id AS agent_id,
+                         s.updated_at AS updated_at
+                       FROM messages_fts
+                       JOIN sessions s ON s.id = messages_fts.session_id
+                       WHERE {base_where}
+                         AND messages_fts MATCH ?1
+                     ),
+                     ranked AS (
+                       SELECT
+                         session_id,
+                         session_title,
+                         agent_id,
+                         message_id,
+                         snippet,
+                         updated_at,
+                         rank,
+                         ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY rank ASC, message_id DESC) AS rn,
+                         COUNT(*) OVER (PARTITION BY session_id) AS match_count
+                       FROM raw
+                     )
+                     SELECT session_id, session_title, agent_id, message_id, snippet, updated_at, match_count
+                     FROM ranked
+                     WHERE rn = 1
+                     ORDER BY rank ASC, updated_at DESC
+                     LIMIT ?2"
+                );
+                let mut st = c.prepare(&sql).map_err(db)?;
+                let rows = st
+                    .query_map(params![fts_q, limit as i64], |r| {
+                        Ok(SessionSearchHit {
+                            session_id: r.get(0)?,
+                            session_title: r.get(1)?,
+                            agent_id: r.get(2)?,
+                            message_id: r.get(3)?,
+                            snippet: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                            updated_at: r.get(5)?,
+                            match_count: r.get::<_, i64>(6)?.max(1) as usize,
+                        })
+                    })
+                    .map_err(db)?;
+                for row in rows {
+                    let hit = row.map_err(db)?;
+                    seen.insert(hit.session_id.clone());
+                    hits.push(hit);
+                }
+            } else {
+                // Punctuation/symbol-only query: fall back to case-insensitive substring matching on message contents.
+                let sql = format!(
+                    "SELECT s.id, s.title, s.agent_id, m.id, COALESCE(json_extract(m.json, '$.content'), ''), s.updated_at
+                     FROM messages m
+                     JOIN sessions s ON s.id = m.session_id
+                     WHERE {base_where}
+                       AND LOWER(COALESCE(json_extract(m.json, '$.content'), '')) LIKE ?1 ESCAPE '\\'
+                     ORDER BY s.updated_at DESC, m.seq DESC"
+                );
+                let mut st = c.prepare(&sql).map_err(db)?;
+                let rows = st
+                    .query_map(params![&like], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
+                        ))
+                    })
+                    .map_err(db)?;
+                let mut by_session: HashMap<String, usize> = HashMap::new();
+                for row in rows {
+                    let (session_id, session_title, agent_id, message_id, content, updated_at) = row.map_err(db)?;
+                    if let Some(&idx) = by_session.get(&session_id) {
+                        hits[idx].match_count += 1;
+                    } else if hits.len() < limit {
+                        let idx = hits.len();
+                        by_session.insert(session_id.clone(), idx);
+                        seen.insert(session_id.clone());
+                        hits.push(SessionSearchHit {
+                            session_id,
+                            session_title,
+                            agent_id,
+                            message_id,
+                            snippet: build_fallback_snippet(&content, trimmed),
+                            updated_at,
+                            match_count: 1,
+                        });
+                    }
+                }
+            }
+        } else {
+            // FTS5 unavailable: substring matching on message contents.
+            let sql = format!(
+                "SELECT s.id, s.title, s.agent_id, m.id, COALESCE(json_extract(m.json, '$.content'), ''), s.updated_at
+                 FROM messages m
+                 JOIN sessions s ON s.id = m.session_id
+                 WHERE {base_where}
+                   AND LOWER(COALESCE(json_extract(m.json, '$.content'), '')) LIKE ?1 ESCAPE '\\'
+                 ORDER BY s.updated_at DESC, m.seq DESC"
+            );
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let rows = st
+                .query_map(params![&like], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                    ))
+                })
+                .map_err(db)?;
+            let mut by_session: HashMap<String, usize> = HashMap::new();
+            for row in rows {
+                let (session_id, session_title, agent_id, message_id, content, updated_at) = row.map_err(db)?;
+                if let Some(&idx) = by_session.get(&session_id) {
+                    hits[idx].match_count += 1;
+                } else if hits.len() < limit {
+                    let idx = hits.len();
+                    by_session.insert(session_id.clone(), idx);
+                    seen.insert(session_id.clone());
+                    hits.push(SessionSearchHit {
+                        session_id,
+                        session_title,
+                        agent_id,
+                        message_id,
+                        snippet: build_fallback_snippet(&content, trimmed),
+                        updated_at,
+                        match_count: 1,
+                    });
+                }
+            }
+        }
+
+        // Also include sessions whose title, topic, or agent_id match when not already present via message hits.
+        if hits.len() < limit {
+            let remaining = limit - hits.len();
+            let sql = format!(
+                "SELECT s.id, s.title, s.agent_id, COALESCE(s.topic, ''), s.updated_at
+                 FROM sessions s
+                 WHERE {base_where}
+                   AND (
+                     LOWER(s.title) LIKE ?1 ESCAPE '\\'
+                     OR LOWER(COALESCE(s.topic, '')) LIKE ?1 ESCAPE '\\'
+                     OR LOWER(s.agent_id) LIKE ?1 ESCAPE '\\'
+                   )
+                 ORDER BY s.updated_at DESC
+                 LIMIT ?2"
+            );
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let rows = st
+                .query_map(params![&like, (remaining + seen.len()) as i64], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                    ))
+                })
+                .map_err(db)?;
+            for row in rows {
+                if hits.len() >= limit {
+                    break;
+                }
+                let (session_id, session_title, agent_id, topic, updated_at) = row.map_err(db)?;
+                if !seen.insert(session_id.clone()) {
+                    continue;
+                }
+                let source = if !topic.is_empty() && topic.to_lowercase().contains(&trimmed.to_lowercase()) {
+                    topic.as_str()
+                } else {
+                    session_title.as_str()
+                };
+                let snippet = build_fallback_snippet(source, trimmed);
+                hits.push(SessionSearchHit {
+                    session_id,
+                    session_title,
+                    agent_id,
+                    message_id: String::new(),
+                    snippet,
+                    updated_at,
+                    match_count: 1,
+                });
+            }
+        }
+
+        Ok(hits)
+    }
     /// Every session, most recently active first (no cap, includes internal and archived): for exports and diagnostics.
     pub fn all_sessions(&self) -> Result<Vec<Session>> {
         self.all_sessions_filtered(None, None)
@@ -1376,6 +1693,82 @@ impl Store {
         }
         tx.commit().map_err(db)
     }
+    /// Loads all exportable user sessions (`updated_at DESC`) and their messages (`seq ASC`)
+    /// in a single `Store::conn` lock acquisition and at most two batched SQLite queries.
+    /// Excludes internal sessions (`kind = 'internal'`), proactive sessions (`agent_id LIKE 'proactive:%'`),
+    /// and archived sessions unless `include_archived` is true.
+    pub fn exportable_sessions_with_messages(&self, include_archived: bool) -> Result<Vec<(Session, Vec<ChatMessage>)>> {
+        let c = self.conn.lock().unwrap();
+        #[cfg(test)]
+        self.count_query();
+        let sessions_sql = if include_archived {
+            format!(
+                "SELECT {SESSION_COLUMNS} FROM sessions
+                 WHERE kind != 'internal' AND agent_id NOT LIKE 'proactive:%'
+                 ORDER BY updated_at DESC"
+            )
+        } else {
+            format!(
+                "SELECT {SESSION_COLUMNS} FROM sessions
+                 WHERE kind != 'internal' AND agent_id NOT LIKE 'proactive:%' AND archived_at IS NULL
+                 ORDER BY updated_at DESC"
+            )
+        };
+        let sessions: Vec<Session> = {
+            let mut st = c.prepare_cached(&sessions_sql).map_err(db)?;
+            let rows = st.query_map([], session_row).map_err(db)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?
+        };
+        if sessions.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        #[cfg(test)]
+        self.count_query();
+        let messages_sql = if include_archived {
+            "SELECT m.session_id, m.json
+             FROM messages m
+             JOIN sessions s ON s.id = m.session_id
+             WHERE s.kind != 'internal' AND s.agent_id NOT LIKE 'proactive:%'
+             ORDER BY m.session_id, m.seq"
+        } else {
+            "SELECT m.session_id, m.json
+             FROM messages m
+             JOIN sessions s ON s.id = m.session_id
+             WHERE s.kind != 'internal' AND s.agent_id NOT LIKE 'proactive:%' AND s.archived_at IS NULL
+             ORDER BY m.session_id, m.seq"
+        };
+        let mut by_session: HashMap<String, Vec<ChatMessage>> = HashMap::with_capacity(sessions.len());
+        {
+            let mut st = c.prepare_cached(messages_sql).map_err(db)?;
+            let mut rows = st.query([]).map_err(db)?;
+            let mut current_sid: Option<String> = None;
+            let mut current_msgs: Vec<ChatMessage> = Vec::new();
+            while let Some(row) = rows.next().map_err(db)? {
+                let sid = row.get_ref(0).map_err(db)?.as_str().map_err(db)?;
+                let json = row.get_ref(1).map_err(db)?.as_str().map_err(db)?;
+                let msg: ChatMessage = serde_json::from_str(json)?;
+                if current_sid.as_deref() != Some(sid) {
+                    if let Some(prev_sid) = current_sid.replace(sid.to_owned()) {
+                        by_session.insert(prev_sid, std::mem::take(&mut current_msgs));
+                    }
+                }
+                current_msgs.push(msg);
+            }
+            if let Some(prev_sid) = current_sid {
+                by_session.insert(prev_sid, current_msgs);
+            }
+        }
+        drop(c);
+
+        Ok(sessions
+            .into_iter()
+            .map(|s| {
+                let msgs = by_session.remove(&s.id).unwrap_or_default();
+                (s, msgs)
+            })
+            .collect())
+    }
     /// Persists a newly imported session and all its ordered messages in a single SQLite transaction.
     /// Existing rows are never overwritten; `messages_ai` trigger indexes every message into `messages_fts`.
     pub fn import_session_with_messages(&self, s: &Session, msgs: &[ChatMessage]) -> Result<()> {
@@ -1409,6 +1802,79 @@ impl Store {
             .map_err(db)?;
         }
         tx.commit().map_err(db)
+    }
+    /// Persists a batch of imported sessions and their ordered messages in a single SQLite transaction
+    /// using cached prepared statements. Each session is wrapped in a `SAVEPOINT` so a persistence
+    /// error rolls back only that session and returns `Err` at its index while valid sessions commit together.
+    /// Existing rows are never overwritten; `messages_ai` trigger indexes every committed message into `messages_fts`.
+    pub fn import_sessions_with_messages(&self, items: &[(Session, Vec<ChatMessage>)]) -> Result<Vec<Result<()>>> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Pre-serialize message JSON before acquiring the SQLite connection lock.
+        let serialized: Vec<Result<Vec<String>>> =
+            items.iter().map(|(_, msgs)| msgs.iter().map(|m| serde_json::to_string(m).map_err(Error::from)).collect()).collect();
+
+        let mut c = self.conn.lock().unwrap();
+        let mut tx = c.transaction().map_err(db)?;
+        let mut outcomes = Vec::with_capacity(items.len());
+        for ((s, msgs), msg_jsons) in items.iter().zip(serialized) {
+            let msg_jsons = match msg_jsons {
+                Ok(v) => v,
+                Err(e) => {
+                    outcomes.push(Err(e));
+                    continue;
+                }
+            };
+            let sp = tx.savepoint().map_err(db)?;
+            let res: Result<()> = (|| {
+                let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
+                {
+                    let mut insert_session = sp
+                        .prepare_cached(
+                            "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                        )
+                        .map_err(db)?;
+                    insert_session
+                        .execute(params![
+                            s.id,
+                            s.title,
+                            s.agent_id,
+                            s.created_at,
+                            s.updated_at,
+                            s.last_status,
+                            kind,
+                            s.parent_id,
+                            s.fork_message_id,
+                            s.topic,
+                            s.pinned_at,
+                            s.archived_at
+                        ])
+                        .map_err(db)?;
+                }
+                if !msgs.is_empty() {
+                    let mut insert_message =
+                        sp.prepare_cached("INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)").map_err(db)?;
+                    for (i, (m, json)) in msgs.iter().zip(msg_jsons.iter()).enumerate() {
+                        insert_message.execute(params![m.id, s.id, (i + 1) as i64, json]).map_err(db)?;
+                    }
+                }
+                Ok(())
+            })();
+            match res {
+                Ok(()) => {
+                    sp.commit().map_err(db)?;
+                    outcomes.push(Ok(()));
+                }
+                Err(e) => {
+                    sp.finish().map_err(db)?;
+                    outcomes.push(Err(e));
+                }
+            }
+        }
+        tx.commit().map_err(db)?;
+        Ok(outcomes)
     }
     /// Rewrites a stored message in place (same id and position).
     pub fn replace_message(&self, session_id: &str, m: &ChatMessage) -> Result<()> {
@@ -2104,6 +2570,20 @@ impl Store {
         }
         Ok(out)
     }
+    pub fn events_from(&self, run_id: &str, from_seq: u64) -> Result<Vec<SeqEvent>> {
+        let Ok(from) = i64::try_from(from_seq) else {
+            return Ok(Vec::new());
+        };
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT seq,json FROM events WHERE run_id=?1 AND seq>=?2 ORDER BY seq").map_err(db)?;
+        let rows = st.query_map(params![run_id, from], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r.map_err(db)?;
+            out.push(SeqEvent { seq: seq as u64, event: serde_json::from_str(&json)? });
+        }
+        Ok(out)
+    }
 
     // ---------------- audit & workflow runs
     pub fn add_audit(&self, e: &AuditEntry) -> Result<()> {
@@ -2455,5 +2935,139 @@ mod tests {
             "unexpected full scan of audit: {audit_for_session_runs_plan}"
         );
         assert!(!audit_for_session_runs_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_for_session_runs_plan}");
+    }
+
+    #[test]
+    fn events_from_uses_primary_key_and_skips_earlier_rows() {
+        let s = Store::in_memory().unwrap();
+        let plan: String = {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare("EXPLAIN QUERY PLAN SELECT seq,json FROM events WHERE run_id='run_1' AND seq>=10 ORDER BY seq").unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+        assert!(plan.contains("SEARCH events USING"), "expected indexed search on events: {plan}");
+        assert!(plan.contains("run_id=? AND seq>?"), "expected (run_id, seq) range predicate in query plan: {plan}");
+        assert!(!plan.contains("SCAN events"), "unexpected full table scan: {plan}");
+        assert!(!plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {plan}");
+
+        // Insert malformed JSON for seq 0..=2 and valid events for seq 3..=4.
+        // If events_from ever scans or parses rows with seq < from_seq, serde_json will fail.
+        let valid_ev = |delta: &str| {
+            serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::TextMessageContent {
+                message_id: "m1".into(),
+                delta: delta.into(),
+            }))
+            .unwrap()
+        };
+        {
+            let c = s.conn.lock().unwrap();
+            for seq in 0..=2i64 {
+                c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", seq, "{corrupt-json"]).unwrap();
+            }
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 3i64, valid_ev("a")]).unwrap();
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 4i64, valid_ev("b")]).unwrap();
+        }
+
+        // Full read hits the malformed earlier rows, proving the trap works.
+        assert!(s.events("run_1").is_err(), "full Store::events should fail on corrupt early rows");
+
+        // Offset read skips seq 0..=2 completely and parses only seq >= 3.
+        let tail = s.events_from("run_1", 3).unwrap();
+        let seqs: Vec<u64> = tail.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![3, 4]);
+
+        // Past-the-end and u64::MAX offsets return empty without wrapping to negative i64.
+        assert!(s.events_from("run_1", 5).unwrap().is_empty());
+        assert!(s.events_from("run_1", u64::MAX).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_messages_returns_fts5_snippets_counts_and_respects_filters() {
+        let s = Store::in_memory().unwrap();
+        let mk_msg = |id: &str, role: &str, content: &str| ChatMessage {
+            id: id.into(),
+            role: role.into(),
+            content: content.into(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            created_at: aiw_core::now_rfc3339(),
+            error_code: None,
+            error_params: None,
+        };
+        let s1 = Session {
+            id: "ses_1".into(),
+            title: "Riordino PDF in Downloads".into(),
+            agent_id: "operator".into(),
+            created_at: "2026-01-01T10:00:00Z".into(),
+            updated_at: "2026-01-01T12:00:00Z".into(),
+            last_status: Some("succeeded".into()),
+            kind: "user".into(),
+            parent_id: None,
+            fork_message_id: None,
+            topic: Some("Documenti".into()),
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
+            worktree: None,
+            channel: None,
+            profile: None,
+            mode: None,
+            routing_mode: None,
+            ephemeral: false,
+            inference_overrides: None,
+            system_prompt: None,
+        };
+        let mut s_arch = s1.clone();
+        s_arch.id = "ses_arch".into();
+        s_arch.title = "Archivio casa".into();
+        s_arch.archived_at = Some("2026-01-01T11:00:00Z".into());
+        let mut s_internal = s1.clone();
+        s_internal.id = "ses_int".into();
+        s_internal.title = "Proactive check".into();
+        s_internal.kind = "internal".into();
+
+        s.upsert_session(&s1).unwrap();
+        s.upsert_session(&s_arch).unwrap();
+        s.upsert_session(&s_internal).unwrap();
+
+        s.append_messages(
+            "ses_1",
+            &[
+                mk_msg("m1", "user", "Controlla progetto-casa-2026.pdf nei download"),
+                mk_msg("m2", "assistant", "Il file progetto-casa-2026.pdf pesa 12.8 MB e usa :: separator"),
+            ],
+        )
+        .unwrap();
+        s.append_messages("ses_arch", &[mk_msg("m_a1", "user", "Vecchio progetto-casa archiviato")]).unwrap();
+        s.append_messages("ses_int", &[mk_msg("m_i1", "assistant", "progetto-casa interno")]).unwrap();
+
+        // Default excludes archived and internal sessions, returns snippet markers and match_count = 2.
+        let hits = s.search_messages("progetto-casa", 10, false, false).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].session_id, "ses_1");
+        assert_eq!(hits[0].match_count, 2);
+        assert!(hits[0].message_id == "m1" || hits[0].message_id == "m2");
+        assert!(hits[0].snippet.contains(SNIPPET_MARK_START), "snippet should contain start marker: {:?}", hits[0].snippet);
+        assert!(hits[0].snippet.contains(SNIPPET_MARK_END), "snippet should contain end marker: {:?}", hits[0].snippet);
+
+        // include_archived=true surfaces the archived session while still hiding internal sessions.
+        let with_archived = s.search_messages("progetto-casa", 10, true, false).unwrap();
+        assert_eq!(with_archived.len(), 2);
+        assert!(with_archived.iter().any(|h| h.session_id == "ses_arch"));
+        assert!(!with_archived.iter().any(|h| h.session_id == "ses_int"));
+
+        // Punctuation-only query falls back to substring matching with markers.
+        let punct = s.search_messages("::", 10, false, false).unwrap();
+        assert_eq!(punct.len(), 1);
+        assert_eq!(punct[0].session_id, "ses_1");
+        assert_eq!(punct[0].message_id, "m2");
+        assert!(punct[0].snippet.contains(&format!("{SNIPPET_MARK_START}::{SNIPPET_MARK_END}")));
+
+        // Empty/whitespace query returns empty list.
+        assert!(s.search_messages("   ", 10, false, false).unwrap().is_empty());
     }
 }

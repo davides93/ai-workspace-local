@@ -336,13 +336,6 @@ export function dropReferences(steps: readonly StepDraft[], id: string): StepDra
   );
 }
 
-/** Steps a condition sends control to, in the order of the list. */
-export function gatedIds(steps: readonly StepDraft[]): Set<string> {
-  const out = new Set<string>();
-  for (const s of steps) if (s.kind === "condition") for (const id of [...s.then, ...s.else]) out.add(id);
-  return out;
-}
-
 /** One line that says what the step does, for the collapsed card. */
 export function stepSummary(s: StepDraft): string {
   switch (s.kind) {

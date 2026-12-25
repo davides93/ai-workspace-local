@@ -94,4 +94,75 @@ describe("ProfileDialog ARIA associations", () => {
     expect(document.getElementById(adapterErrId)?.getAttribute("role")).toBe("alert");
     expect(adapterScale).toHaveAttribute("aria-invalid", "false");
   });
+
+  it("shows inherited model load_config hints and saves profile-level hardware load overrides", async () => {
+    applyMockUiMode("developer");
+    const onSave = vi.fn();
+    const modelWithLoad: LocalModel = {
+      ...model,
+      load_config: {
+        ctx_size: 16384,
+        gpu_layers: 28,
+        flash_attn: true,
+        cache_type: "q8_0",
+        threads: 6,
+      },
+    };
+    const profileNoOverride: InferenceProfile = {
+      ...baseProfile,
+      params: { temperature: 0.7, max_tokens: 512 },
+    };
+    renderIn(
+      <ProfileDialog
+        profile={profileNoOverride}
+        profiles={[profileNoOverride]}
+        runtimes={[runtime]}
+        models={[modelWithLoad]}
+        saving={false}
+        onSave={onSave}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(document.getElementById("pf-ctx")).not.toBeNull());
+    expect(document.getElementById("pf-ctx")).toHaveAttribute("placeholder", "16384");
+    expect(document.getElementById("pf-gpu-layers")).toHaveAttribute("placeholder", "28");
+    expect(document.getElementById("pf-threads")).toHaveAttribute("placeholder", "6");
+
+    // Override gpu_layers, flash_attn, cache_type, and threads in the profile
+    fireEvent.change(document.getElementById("pf-gpu-layers")!, { target: { value: "0" } });
+    fireEvent.change(document.getElementById("pf-flash-attn")!, { target: { value: "off" } });
+    fireEvent.change(document.getElementById("pf-cache-type")!, { target: { value: "q4_0" } });
+    fireEvent.change(document.getElementById("pf-threads")!, { target: { value: "4" } });
+
+    const saveBtn = document.querySelector(".overlay-foot .btn.primary") as HTMLButtonElement;
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const saved = onSave.mock.calls[0][0] as InferenceProfile;
+    expect(saved.params.gpu_layers).toBe(0);
+    expect(saved.params.flash_attn).toBe(false);
+    expect(saved.params.cache_type).toBe("q4_0");
+    expect(saved.params.threads).toBe(4);
+  });
+
+  it("hides hardware load overrides for remote runtimes", async () => {
+    applyMockUiMode("developer");
+    const remoteRuntime: RuntimeInfo = { ...runtime, id: "openai-remote", kind: "remote" };
+    const remoteProfile: InferenceProfile = { ...baseProfile, runtime_id: "openai-remote" };
+    renderIn(
+      <ProfileDialog
+        profile={remoteProfile}
+        profiles={[remoteProfile]}
+        runtimes={[remoteRuntime]}
+        models={[model]}
+        saving={false}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(document.getElementById("pf-temp")).not.toBeNull());
+    expect(document.getElementById("pf-gpu-layers")).toBeNull();
+  });
 });

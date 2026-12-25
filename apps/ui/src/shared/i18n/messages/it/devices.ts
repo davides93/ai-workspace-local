@@ -13,6 +13,8 @@ export const devicesIt = {
     "La scoperta automatica funziona con l'accesso dalla LAN attivo. Puoi sempre accoppiare per indirizzo.",
   "devices.memoria": "Memoria",
   "devices.ram_in_uso": "RAM in uso",
+  "devices.live": "Live",
+  "devices.vram_in_uso": "Uso VRAM {kind}",
   "devices.usati_di": "{p} usati di {p2}",
   "devices.budget_per_i_modelli": "Budget per i modelli",
   "devices.modelli_che_ci_stanno": "Modelli che ci stanno",

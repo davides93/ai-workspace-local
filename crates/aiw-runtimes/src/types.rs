@@ -1,3 +1,4 @@
+pub use aiw_core::api::{JsonSchemaFormat, ResponseFormat};
 use aiw_core::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -127,6 +128,9 @@ pub struct ChatRequest {
     /// backend translates it as its manifest says ([`crate::thinking`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingRequest>,
+    /// Optional structured output constraint (`text`, `json_object`, or `json_schema`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<ResponseFormat>,
 }
 
 /// Reasoning asked for one model call, already resolved from the profile and the run
@@ -161,6 +165,9 @@ pub enum ChatDelta {
 }
 
 pub type DeltaStream = BoxStream<'static, Result<ChatDelta>>;
+
+/// Opaque hold on the server behind a backend, released on drop (see [`ChatBackend::lease`]).
+pub type Lease = Box<dyn std::any::Any + Send + Sync>;
 
 /// One inference backend (an adapter instance bound to an endpoint or a native engine).
 #[async_trait]
@@ -197,6 +204,31 @@ pub trait ChatBackend: Send + Sync {
     /// layers on GPU, `0` = CPU only). Meant for in-process engines; sidecars receive the
     /// offload count at launch instead, so the default is `None` (no change).
     fn with_gpu_layers(&self, _gpu_layers: i32) -> Option<std::sync::Arc<dyn ChatBackend>> {
+        None
+    }
+    /// Keeps the server behind this backend running while the returned value lives, also between
+    /// requests (an agent run waiting for an approval). `None` when there is nothing to hold.
+    fn lease(&self) -> Option<crate::types::Lease> {
+        None
+    }
+    /// Drops any resident model from an in-process cache to free RAM/VRAM.
+    /// Returns `true` if a loaded model was unloaded.
+    fn unload(&self) -> bool {
+        false
+    }
+    /// How long an in-process resident model has been idle (`None` when no model is loaded
+    /// or the backend does not manage an in-process cache).
+    fn idle_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+    /// Models currently resident in an in-process cache (empty when unloaded or not applicable).
+    fn loaded_models(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// A view of this backend that runs generations with an explicit CPU thread count. Meant for
+    /// in-process engines; sidecars receive the thread count at launch instead, so the default is
+    /// `None` (no change).
+    fn with_threads(&self, _threads: u32) -> Option<std::sync::Arc<dyn ChatBackend>> {
         None
     }
 }

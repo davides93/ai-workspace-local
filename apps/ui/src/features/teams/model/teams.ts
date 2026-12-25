@@ -11,6 +11,7 @@ import {
   type TeamStrategy,
 } from "../../../shared/api/types";
 import { tFields, t as tr } from "../../../shared/i18n";
+import { uniqueCopyName } from "../../../shared/lib/copyName";
 import { slugify as slug, uniqueSlug } from "../../../shared/lib/slug";
 import { cleanBudget } from "../../agents/model/agents";
 /** URL segment of a team that does not exist yet (`#/teams/new`); never used as a real id. */
@@ -50,18 +51,11 @@ export function blankTeam(): TeamDef {
   return { id: "", name: "", description: "", strategy: "supervisor", members: [] };
 }
 
-const copyName = (name: string, existing: readonly string[]): string => {
-  const base = tr("teams.copy_of", { name });
-  const taken = new Set(existing.map((n) => n.toLowerCase()));
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let n = 2; ; n++) if (!taken.has(`${base} (${n})`.toLowerCase())) return `${base} (${n})`;
-};
-
 export const duplicateTeam = (src: TeamDef, existing: readonly TeamDef[]): TeamDef => ({
   ...structuredClone(src),
   id: "",
-  name: copyName(
-    src.name,
+  name: uniqueCopyName(
+    tr("teams.copy_of", { name: src.name }),
     existing.map((t) => t.name),
   ),
 });
@@ -157,7 +151,7 @@ export function validateTeam(t: TeamDef, ctx: TeamContext): TeamIssue[] {
   return issues;
 }
 
-export const hasErrors = (issues: readonly TeamIssue[]): boolean => issues.some((i) => i.level === "error");
+export { hasErrors } from "../../../shared/lib/validation";
 
 /** One choice of the member picker: a local agent, or a remote one. */
 export interface AgentOption {

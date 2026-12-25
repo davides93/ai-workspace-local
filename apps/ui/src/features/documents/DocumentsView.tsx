@@ -1,29 +1,20 @@
-import { useState } from "react";
 import { Link } from "../../app/router";
 import { useUiMode } from "../../app/useUiMode";
+import { t } from "../../shared/i18n";
 import { Icon, QueryState } from "../../shared/ui";
-import { useKbCollections, useKbStatus, useKbSync } from "./api";
-import { AddDocuments } from "./components/AddDocuments";
+import { CollectionDetailPanel } from "./components/CollectionDetailPanel";
 import { CollectionList } from "./components/CollectionList";
-import { DocumentList } from "./components/DocumentList";
-import { SearchBox } from "./components/SearchBox";
-import { coverageText, keywordsOnlyBanner, pickCollection, runningJobs } from "./model/kb";
+import { keywordsOnlyBanner } from "./model/kb";
+import { useDocumentsWorkspace } from "./useDocumentsWorkspace";
 import "./documents.css";
 
-import { t } from "../../shared/i18n";
 /**
  * `#/documents` — "Documenti": the local knowledge base. Collections of files the assistant can search, with
  * what is indexed, a box to try the search and (developer mode) a folder added by path.
  */
 export function DocumentsView() {
-  const collections = useKbCollections();
-  const status = useKbStatus();
+  const { collections, jobs, local, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
   const [uiMode] = useUiMode();
-  const [wanted, setWanted] = useState<string | null>(null);
-  useKbSync(runningJobs(status.data).length);
-  const selectedId = pickCollection(collections.data, wanted);
-  const selected = collections.data?.find((c) => c.id === selectedId);
-  const keywordsOnly = status.data !== undefined && !status.data.embedding_model;
 
   return (
     <div className="kb">
@@ -50,20 +41,14 @@ export function DocumentsView() {
             </aside>
             <section className="kb-main">
               {selected ? (
-                <>
-                  <div className="kb-title">
-                    <h2>{selected.name}</h2>
-                    {selected.description && <p className="muted text-sm">{selected.description}</p>}
-                    {coverageText(selected) && <p className="faint text-xs">{coverageText(selected)}</p>}
-                  </div>
-                  <AddDocuments
-                    collectionId={selected.id}
-                    jobs={status.data?.jobs ?? []}
-                    developer={uiMode === "developer"}
-                  />
-                  <DocumentList collectionId={selected.id} />
-                  <SearchBox collectionName={selected.name} />
-                </>
+                <CollectionDetailPanel
+                  key={selected.id}
+                  collection={selected}
+                  jobs={jobs}
+                  local={local}
+                  developer={uiMode === "developer"}
+                  showHeading
+                />
               ) : (
                 <p className="muted">{t("documents.crea_la_prima_raccolta_qui")}</p>
               )}

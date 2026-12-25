@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import type { SavedPrompt } from "../../../shared/api/types";
+import type { AgentProfile, SavedPrompt } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { Button, EmptyState, Icon, SkeletonLines } from "../../../shared/ui";
 import { SimpleFirstRunPanel } from "../../home/components/SimpleFirstRun";
@@ -66,6 +66,8 @@ function ProactiveOptIn() {
  */
 export function SimpleEmpty({
   noSession,
+  agent,
+  selectedAgentId,
   onPick,
   pinnedPrompts,
   onPickPrompt,
@@ -75,6 +77,8 @@ export function SimpleEmpty({
   fallback,
 }: {
   noSession: boolean;
+  agent?: AgentProfile | null;
+  selectedAgentId?: string;
   onPick: (text: string) => void;
   pinnedPrompts?: SavedPrompt[];
   onPickPrompt?: (prompt: SavedPrompt) => void;
@@ -91,6 +95,7 @@ export function SimpleEmpty({
           {fallback ?? (
             <ChatEmpty
               simple
+              agent={agent}
               onPick={onPick}
               pinnedPrompts={pinnedPrompts}
               onPickPrompt={onPickPrompt}
@@ -118,6 +123,7 @@ export function SimpleEmpty({
           profile={first.profile}
           device={first.device}
           followsAdviser={first.followsAdviser}
+          selectedAgentId={selectedAgentId}
         />
       </div>
     );
@@ -126,6 +132,7 @@ export function SimpleEmpty({
     <>
       <ChatEmpty
         simple
+        agent={agent}
         onPick={onPick}
         pinnedPrompts={pinnedPrompts}
         onPickPrompt={onPickPrompt}

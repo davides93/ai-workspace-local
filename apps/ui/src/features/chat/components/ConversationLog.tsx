@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, type ReactNode, useImperativeHandle, useMemo, useRef } from "react";
+import { Fragment, type ReactNode, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { ApprovalRequest, CompareGroup, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { isUnauthorized } from "../../../shared/lib/errors";
@@ -17,6 +17,8 @@ export interface ConversationLogHandle {
   scrollToBottom: () => void;
 }
 
+const JUMP_HIGHLIGHT_MS = 2_400;
+
 interface Props {
   items: Item[];
   /** `loading` while the history is fetched, `error` when that failed. */
@@ -32,6 +34,8 @@ interface Props {
   empty: ReactNode;
   /** A different conversation: the view starts at its end. */
   sessionKey: string | null;
+  /** Deep-linked message ID (`?message=<id>`) to scroll into view and highlight. */
+  targetMessageId?: string | null;
   /** Thumbs up/down on the final answers. */
   feedback?: FeedbackController;
   /** Fork a new thread starting at this message. */
@@ -55,6 +59,7 @@ interface Props {
   onMergeCompare?: (groupId: string) => void;
   /** Something that belongs to the conversation after its last row (a proposal waiting for an answer). */
   footer?: ReactNode;
+  ref?: Ref<ConversationLogHandle>;
 }
 
 /**
@@ -62,37 +67,38 @@ interface Props {
  * there; otherwise a "Nuovi messaggi" pill appears. Announces nothing token by token: the live
  * region of the view tells when a reply starts and ends.
  */
-export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-  {
-    items,
-    state,
-    onRetry,
-    busy,
-    respondingId,
-    onRespond,
-    onAction,
-    notice,
-    empty,
-    sessionKey,
-    feedback,
-    onBranch,
-    onSelectCitation,
-    onEdit,
-    onRegenerate,
-    versions,
-    onSwitchVersion,
-    compares,
-    compareResolving,
-    onStopCompareCandidate,
-    onSelectCompareCandidate,
-    onMergeCompare,
-    footer,
-  },
+export function ConversationLog({
+  items,
+  state,
+  onRetry,
+  busy,
+  respondingId,
+  onRespond,
+  onAction,
+  notice,
+  empty,
+  sessionKey,
+  targetMessageId,
+  feedback,
+  onBranch,
+  onSelectCitation,
+  onEdit,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
+  compares,
+  compareResolving,
+  onStopCompareCandidate,
+  onSelectCompareCandidate,
+  onMergeCompare,
+  footer,
   ref,
-) {
+}: Props) {
   const { lost } = useConnection();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const jumpedRef = useRef<string | null>(null);
   const unresolvedCompares = useMemo(
     () => (compares ?? []).filter((g) => g.status !== "selected" && g.status !== "merged"),
     [compares],
@@ -118,13 +124,43 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
   else if (!opened.current || opened.current.key !== sessionKey)
     opened.current = { key: sessionKey, count: items.length };
   const cold = opened.current ? coldBefore(opened.current.count) : 0;
-  const { unseen, scrollToBottom } = useStickToBottom(
+  const { unseen, scrollToBottom, pauseStick } = useStickToBottom(
     scrollRef,
     contentRef,
     sessionKey,
     tailSignature(items, { notice: !!notice, footer: !!footer || unresolvedCompares.length > 0 }),
+    !!targetMessageId,
   );
   useImperativeHandle(ref, () => ({ scrollToBottom }), [scrollToBottom]);
+
+  useEffect(() => {
+    if (!targetMessageId) {
+      jumpedRef.current = null;
+      setHighlightedId(null);
+      return;
+    }
+    if (state.status !== "ready") return;
+    const jumpKey = `${sessionKey ?? ""}::${targetMessageId}`;
+    if (jumpedRef.current === jumpKey) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const selector = `[data-message-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetMessageId) : targetMessageId.replace(/"/g, '\\"')}"]`;
+    const target = container.querySelector<HTMLElement>(selector);
+    if (!target) return;
+
+    jumpedRef.current = jumpKey;
+    pauseStick();
+    const reduceMotion =
+      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+    }
+    setHighlightedId(targetMessageId);
+    const timer = setTimeout(() => {
+      setHighlightedId((cur) => (cur === targetMessageId ? null : cur));
+    }, JUMP_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [sessionKey, targetMessageId, state.status, items.length, pauseStick]);
 
   const renderCompare = (g: CompareGroup) => (
     <CompareTurnCard
@@ -163,35 +199,41 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
             ))}
           {state.status === "ready" && items.length === 0 && unresolvedCompares.length === 0 && empty}
           {state.status === "ready" &&
-            items.map((it, i) => (
-              <Fragment key={itemKey(it, i)}>
-                <ItemView
-                  it={it}
-                  cold={i < cold}
-                  sessionId={sessionKey ?? undefined}
-                  onRespond={onRespond}
-                  onAction={onAction}
-                  busy={busy}
-                  respondingId={respondingId}
-                  onBranch={onBranch}
-                  onSelectCitation={onSelectCitation}
-                  onEdit={onEdit}
-                  onRegenerate={onRegenerate}
-                  versions={it.kind === "text" ? versions?.[it.id] : undefined}
-                  onSwitchVersion={onSwitchVersion}
-                  {...(it.kind === "text" && feedback
-                    ? {
-                        rateable: feedback.rateable.has(it.id),
-                        rating: feedback.ratings.get(it.id),
-                        ratePending: feedback.pendingId === it.id,
-                        onRate: feedback.onRate,
-                        onClear: feedback.onClear,
-                      }
-                    : {})}
-                />
-                {it.kind === "user" && byAnchor.get(it.id)?.map(renderCompare)}
-              </Fragment>
-            ))}
+            items.map((it, i) => {
+              const rowId = it.kind === "user" || it.kind === "text" ? it.id : undefined;
+              const isTarget = !!targetMessageId && rowId === targetMessageId;
+              const isHighlighted = !!highlightedId && rowId === highlightedId;
+              return (
+                <Fragment key={itemKey(it, i)}>
+                  <ItemView
+                    it={it}
+                    cold={i < cold && !isTarget}
+                    highlighted={isHighlighted}
+                    sessionId={sessionKey ?? undefined}
+                    onRespond={onRespond}
+                    onAction={onAction}
+                    busy={busy}
+                    respondingId={respondingId}
+                    onBranch={onBranch}
+                    onSelectCitation={onSelectCitation}
+                    onEdit={onEdit}
+                    onRegenerate={onRegenerate}
+                    versions={it.kind === "text" ? versions?.[it.id] : undefined}
+                    onSwitchVersion={onSwitchVersion}
+                    {...(it.kind === "text" && feedback
+                      ? {
+                          rateable: feedback.rateable.has(it.id),
+                          rating: feedback.ratings.get(it.id),
+                          ratePending: feedback.pendingId === it.id,
+                          onRate: feedback.onRate,
+                          onClear: feedback.onClear,
+                        }
+                      : {})}
+                  />
+                  {it.kind === "user" && byAnchor.get(it.id)?.map(renderCompare)}
+                </Fragment>
+              );
+            })}
           {state.status === "ready" && trailingCompares.map(renderCompare)}
           {state.status === "ready" && notice && <RunNote info={notice} busy={busy} />}
           {state.status === "ready" && footer}
@@ -204,4 +246,4 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
       )}
     </div>
   );
-});
+}
