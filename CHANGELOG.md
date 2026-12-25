@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Accessibilità del selettore documenti nel composer.** Quando il selettore delle raccolte si apre esternamente (per esempio dalla chat vuota), il focus entra automaticamente nell'elenco o nel pulsante «Gestisci documenti» senza che il campo di testo lo riprenda; `Shift+Tab` chiude il popover quando il focus esce dal dialogo e il pulsante di rimozione dei chip rispetta la dimensione minima di 24×24 px (40×40 px su schermi touch).
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v15 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.
