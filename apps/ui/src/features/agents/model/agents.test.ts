@@ -105,6 +105,26 @@ describe("normalizeAgent", () => {
     expect("candidate_profiles" in normalizeAgent(valid({ candidate_profiles: [] }))).toBe(false);
     expect(normalizeAgent(valid({ max_turns: Number.NaN })).max_turns).toBe(30);
   });
+
+  it("preserves valid inference_overrides and omits empty or non-finite values", () => {
+    const kept = normalizeAgent(
+      valid({
+        inference_overrides: { temperature: 0.3, top_p: 0.85, max_tokens: 2048, context: 16384 },
+      }),
+    );
+    expect(kept.inference_overrides).toEqual({
+      temperature: 0.3,
+      top_p: 0.85,
+      max_tokens: 2048,
+      context: 16384,
+    });
+
+    const partial = normalizeAgent(valid({ inference_overrides: { temperature: 0.5, top_p: Number.NaN } }));
+    expect(partial.inference_overrides).toEqual({ temperature: 0.5 });
+
+    const empty = normalizeAgent(valid({ inference_overrides: {} }));
+    expect("inference_overrides" in empty).toBe(false);
+  });
 });
 
 describe("validateAgent", () => {

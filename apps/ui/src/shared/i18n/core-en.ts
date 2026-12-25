@@ -55,6 +55,8 @@ export const coreEn: Partial<Record<MessageKey, string>> = {
   "models.download_rimosso_dalla_lista": "Download removed from the list",
   "models.download_rimossi_dalla_lista": "{n} downloads removed from the list",
   "models.modello_eliminato_dal_disco": "Model deleted from disk",
+  "models.load_config_salvato": "Load defaults saved",
+  "models.load_config_ripristinato": "Load defaults reset to runtime defaults",
   "chat.privacy_image_consent_title": "Cloud privacy · Image held",
   "chat.privacy_image_allowed": "Image allowed once",
   "chat.privacy_image_kept_stripped": "Kept stripped",

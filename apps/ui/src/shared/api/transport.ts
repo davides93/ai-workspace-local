@@ -78,6 +78,10 @@ import type {
   KbSearchBody,
   KbSearchResult,
   KbStatus,
+  KbWatchedFolder,
+  KbWatchedFolderAddResult,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
   KillResult,
   Lesson,
   LessonStatus,
@@ -94,6 +98,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   OptimizeRequest,
@@ -126,6 +131,8 @@ import type {
   Session,
   SessionImage,
   SessionPatchInput,
+  SessionSearchHit,
+  SessionSearchQuery,
   SessionsQuery,
   SpeakRequest,
   Speech,
@@ -211,7 +218,11 @@ export interface Transport {
   runtimes(): Promise<RuntimeInfo[]>;
   /** Re-runs detection of every runtime (POST /api/runtimes/refresh). */
   refreshRuntimes(): Promise<RuntimeInfo[]>;
-  runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }): Promise<RuntimeInfo>;
+  runtimeAction(
+    id: string,
+    action: "start" | "stop" | "refresh" | "unload",
+    opts?: { model?: string },
+  ): Promise<RuntimeInfo>;
   updateRuntimeSettings(id: string, settings: Record<string, unknown>): Promise<RuntimeInfo>;
   runtimeLogs(id: string): Promise<string[]>;
   /** Steps and missing prerequisites of installing a runtime. */
@@ -259,6 +270,8 @@ export interface Transport {
   /** Removes a finished job from the list. */
   clearDownload(id: string): Promise<void>;
   deleteModel(id: string): Promise<void>;
+  setModelLoadConfig(id: string, config: ModelLoadConfig): Promise<ModelLoadConfig | null>;
+  deleteModelLoadConfig(id: string): Promise<void>;
 
   profiles(): Promise<InferenceProfile[]>;
   saveProfile(p: InferenceProfile): Promise<InferenceProfile>;
@@ -281,6 +294,7 @@ export interface Transport {
   deleteTeam(id: string): Promise<void>;
 
   sessions(query?: SessionsQuery): Promise<Session[]>;
+  searchSessions(query: SessionSearchQuery, options?: { signal?: AbortSignal }): Promise<SessionSearchHit[]>;
   getSession(id: string): Promise<Session>;
   createSession(input: {
     agent_id: string;
@@ -382,6 +396,16 @@ export interface Transport {
   addKbFiles(collectionId: string, files: AttachmentUpload[]): Promise<KbAddResult>;
   /** A file or folder on this computer (only from this device); the work goes on in the background. */
   addKbPath(collectionId: string, path: string): Promise<KbAddResult>;
+  /** Persisted local folders linked to a collection (read-only on remote paired devices). */
+  kbWatchedFolders(collectionId: string): Promise<KbWatchedFolder[]>;
+  /** Links a local folder to a collection and starts its initial incremental sync (local host only). */
+  addKbWatchedFolder(collectionId: string, body: KbWatchedFolderCreate): Promise<KbWatchedFolderAddResult>;
+  /** Updates auto-sync toggle or cadence for a watched folder (local host only). */
+  updateKbWatchedFolder(id: string, patch: KbWatchedFolderPatch): Promise<KbWatchedFolder>;
+  /** Unlinks a watched folder without deleting files on disk (local host only). */
+  deleteKbWatchedFolder(id: string): Promise<void>;
+  /** Triggers an immediate incremental sync for a watched folder (local host only). */
+  syncKbWatchedFolder(id: string): Promise<KbAddResult>;
   /** Reads the files again and computes the vectors again. */
   reindexKbCollection(collectionId: string): Promise<KbAddResult>;
   deleteKbDocument(id: string): Promise<void>;

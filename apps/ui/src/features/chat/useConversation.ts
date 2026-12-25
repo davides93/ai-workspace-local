@@ -30,6 +30,7 @@ import {
 } from "./model/items";
 import { localAttachments, type PendingFile, toUploads } from "./model/pending";
 import { parseImageEvent, reduceBatch, settle } from "./model/reduce";
+import { holdStart, watchRunFailures } from "./runWrites";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
 export type StreamStatus = "idle" | "connected" | "reconnecting" | "disconnected";
 type ReconcileOutcome = "cleared" | "switched" | "active" | "unreachable" | "stale";
@@ -536,14 +537,27 @@ export function useConversation(
       }
       let uploads: AttachmentUpload[] = [];
       if (files.length > 0) {
+        const choiceFailed = watchRunFailures(qc, sid);
         try {
           uploads = await toUploads(files);
         } catch (e) {
           onRejected?.();
           return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
         }
-        // The conversation changed while the files were read.
-        if (current.current !== sid) return void onRejected?.();
+        // The conversation changed while the files were read, or a choice made meanwhile could not be saved.
+        if (current.current !== sid || choiceFailed()) return void onRejected?.();
+      }
+      // Last before starting: the approval mode just chosen must be saved, the server reads it now.
+      const hold = holdStart(qc, sid);
+      if (hold === false) return void onRejected?.();
+      if (hold) {
+        try {
+          await hold;
+        } catch (e) {
+          onRejected?.();
+          return void toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+        }
+        if (!mounted.current || current.current !== sid) return void onRejected?.();
       }
       const superseding = !!rid && (!!oq || !!os);
       const tempId = `u-${Date.now()}`;
@@ -569,7 +583,9 @@ export function useConversation(
           },
         ];
       });
-      start.mutate(
+      // The promise, not `onError`: that one is skipped once the page is left or another message is sent, and a
+      // refused message would be lost.
+      const starting = start.mutateAsync(
         {
           sessionId: sid,
           input: text,
@@ -586,33 +602,42 @@ export function useConversation(
             }
             join(run_id, sid);
           },
-          onError: (e) => {
-            setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
-            onRejected?.();
-            if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-            toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
-          },
         },
       );
+      void starting.catch((e) => {
+        setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+        onRejected?.();
+        if (isNotFound(e) && mounted.current && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+      });
     },
     [api, qc],
   );
 
-  const sendAction = useCallback((a: A2uiAction) => {
-    const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
-    if (!sid || rid) return;
-    setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
-    start.mutate(
-      { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
-      {
-        onSuccess: ({ run_id }) => join(run_id, sid),
-        onError: (e) => {
-          if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-          toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
-        },
-      },
-    );
-  }, []);
+  const sendAction = useCallback(
+    (a: A2uiAction) => {
+      const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
+      if (!sid || rid) return;
+      const failed = (e: unknown) => {
+        if (isNotFound(e) && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
+      };
+      const go = () => {
+        setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
+        start.mutate(
+          { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
+          { onSuccess: ({ run_id }) => join(run_id, sid), onError: failed },
+        );
+      };
+      const hold = holdStart(qc, sid);
+      if (hold === false) return;
+      if (!hold) return go();
+      void hold.then(() => {
+        if (mounted.current && current.current === sid) go();
+      }, failed);
+    },
+    [qc],
+  );
 
   const stop = useCallback(() => {
     const { sessionId: sid, runId: rid, cancelRun: cancel } = latest.current;
@@ -691,6 +716,12 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
         const { run_id } = await api.editMessage(sid, messageId, content, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
@@ -710,7 +741,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Regenerates an assistant reply in place and streams a new variant. */
@@ -719,6 +750,12 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
         const { run_id } = await api.regenerateMessage(sid, messageId, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
@@ -744,7 +781,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Clears trailing errors/partial output and restarts the last user prompt in place. */
@@ -752,6 +789,12 @@ export function useConversation(
     const { sessionId: sid, runId: rid, attach: join } = latest.current;
     if (!sid || rid) return false;
     try {
+      const hold = holdStart(qc, sid);
+      if (hold === false) return false;
+      if (hold) {
+        await hold;
+        if (!mounted.current || current.current !== sid) return false;
+      }
       const { run_id } = await api.retryRun(sid, thinking.current, webSearch.current);
       if (current.current !== sid) return false;
       setItems((prev) => {
@@ -774,7 +817,7 @@ export function useConversation(
       toast(t("chat.impossibile_riprovare_run", { error: errorMessage(e) }), "crit");
       return false;
     }
-  }, [api]);
+  }, [api, qc]);
 
   /** Switches a turn to a saved version snapshot and reloads the conversation. */
   const switchVersion = useCallback(

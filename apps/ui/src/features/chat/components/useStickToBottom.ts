@@ -15,12 +15,15 @@ export function useStickToBottom(
   contentRef: RefObject<HTMLElement | null>,
   resetKey: unknown,
   tail: string,
+  pauseInitialStick = false,
 ) {
-  const stick = useRef(true);
+  const stick = useRef(!pauseInitialStick);
   // Tracks the scrollTop written by our own programmatic jumps to the end so an async `scroll`
   // event dispatched before ResizeObserver runs is not mistaken for the reader scrolling up when
   // newly appended content has already grown scrollHeight past the near-bottom threshold.
   const programmaticTop = useRef<number | null>(null);
+  const pauseInitialRef = useRef(pauseInitialStick);
+  pauseInitialRef.current = pauseInitialStick;
   const [unseen, setUnseen] = useState(false);
 
   const jumpToEnd = useCallback((el: HTMLElement) => {
@@ -28,12 +31,16 @@ export function useStickToBottom(
     programmaticTop.current = el.scrollTop;
   }, []);
 
-  // A different conversation starts at its end.
+  // A different conversation starts at its end, unless opened via a message deep-link.
   useEffect(() => {
-    stick.current = true;
+    stick.current = !pauseInitialRef.current;
     programmaticTop.current = null;
     setUnseen(false);
   }, [resetKey]);
+
+  const pauseStick = useCallback(() => {
+    stick.current = false;
+  }, []);
 
   // Something new at the end while the reader is elsewhere.
   const lastTail = useRef(tail);
@@ -83,5 +90,5 @@ export function useStickToBottom(
     jumpToEnd(el);
   }, [scrollRef, jumpToEnd]);
 
-  return { unseen, scrollToBottom };
+  return { unseen, scrollToBottom, pauseStick };
 }

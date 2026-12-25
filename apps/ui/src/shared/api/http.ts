@@ -76,6 +76,10 @@ import type {
   KbSearchBody,
   KbSearchResult,
   KbStatus,
+  KbWatchedFolder,
+  KbWatchedFolderAddResult,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
   KillResult,
   Lesson,
   LessonStatus,
@@ -92,6 +96,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   OptimizeRequest,
@@ -124,6 +129,8 @@ import type {
   Session,
   SessionImage,
   SessionPatchInput,
+  SessionSearchHit,
+  SessionSearchQuery,
   SpeakRequest,
   Speech,
   SystemInfo,
@@ -326,7 +333,7 @@ export class HttpTransport implements Transport {
 
   runtimes = () => this.req<RuntimeInfo[]>("GET", "/runtimes");
   refreshRuntimes = () => this.req<RuntimeInfo[]>("POST", "/runtimes/refresh");
-  runtimeAction = (id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) =>
+  runtimeAction = (id: string, action: "start" | "stop" | "refresh" | "unload", opts?: { model?: string }) =>
     this.req<RuntimeInfo>("POST", `/runtimes/${enc(id)}/${action}`, opts ?? {});
   updateRuntimeSettings = (id: string, settings: Record<string, unknown>) =>
     this.req<RuntimeInfo>("PUT", `/runtimes/${enc(id)}/settings`, settings);
@@ -371,6 +378,9 @@ export class HttpTransport implements Transport {
   cancelDownload = (id: string) => this.req<DownloadProgress>("POST", `/models/downloads/${enc(id)}/cancel`);
   clearDownload = (id: string) => this.req<void>("DELETE", `/models/downloads/${enc(id)}`);
   deleteModel = (id: string) => this.req<void>("DELETE", `/models/${enc(id)}`);
+  setModelLoadConfig = (id: string, config: ModelLoadConfig) =>
+    this.req<ModelLoadConfig | null>("PUT", `/models/${enc(id)}/load-config`, config);
+  deleteModelLoadConfig = (id: string) => this.req<void>("DELETE", `/models/${enc(id)}/load-config`);
 
   profiles = () => this.req<InferenceProfile[]>("GET", "/profiles");
   saveProfile = (p: InferenceProfile) => this.req<InferenceProfile>("PUT", `/profiles/${enc(p.id)}`, p);
@@ -391,6 +401,17 @@ export class HttpTransport implements Transport {
     this.req<Session[]>(
       "GET",
       `/sessions${queryString({ q: query?.q?.trim() || undefined, include_archived: query?.include_archived ? "true" : undefined })}`,
+    );
+  searchSessions = (query: SessionSearchQuery, options?: { signal?: AbortSignal }) =>
+    this.req<SessionSearchHit[]>(
+      "GET",
+      `/sessions/search${queryString({
+        q: query.q.trim() || undefined,
+        limit: query.limit !== undefined ? String(query.limit) : undefined,
+        include_archived: query.include_archived ? "true" : undefined,
+      })}`,
+      undefined,
+      options,
     );
   getSession = (id: string) => this.req<Session>("GET", `/sessions/${enc(id)}`);
   createSession = (input: { agent_id: string; title?: string; isolation?: "none" | "worktree"; temporary?: boolean }) =>
@@ -835,6 +856,17 @@ export class HttpTransport implements Transport {
       { path },
       { timeoutMs: LONG_TIMEOUT_MS },
     );
+  kbWatchedFolders = (collectionId: string) =>
+    this.req<KbWatchedFolder[]>("GET", `/kb/collections/${enc(collectionId)}/folders`);
+  addKbWatchedFolder = (collectionId: string, body: KbWatchedFolderCreate) =>
+    this.req<KbWatchedFolderAddResult>("POST", `/kb/collections/${enc(collectionId)}/folders`, body, {
+      timeoutMs: LONG_TIMEOUT_MS,
+    });
+  updateKbWatchedFolder = (id: string, patch: KbWatchedFolderPatch) =>
+    this.req<KbWatchedFolder>("PATCH", `/kb/folders/${enc(id)}`, patch);
+  deleteKbWatchedFolder = (id: string) => this.req<void>("DELETE", `/kb/folders/${enc(id)}`);
+  syncKbWatchedFolder = (id: string) =>
+    this.req<KbAddResult>("POST", `/kb/folders/${enc(id)}/sync`, {}, { timeoutMs: LONG_TIMEOUT_MS });
   reindexKbCollection = (collectionId: string) =>
     this.req<KbAddResult>("POST", `/kb/collections/${enc(collectionId)}/reindex`, {}, { timeoutMs: LONG_TIMEOUT_MS });
   deleteKbDocument = (id: string) => this.req<void>("DELETE", `/kb/documents/${enc(id)}`);

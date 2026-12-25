@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "../../../app/router";
 import {
   type AgentProfile,
@@ -6,18 +6,22 @@ import {
   type InferenceProfile,
   type PolicyMode,
   type RunState,
+  type RuntimeInfo,
   type Session,
   type SessionPatchInput,
   TEAM_PREFIX,
 } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
+import { useSystem } from "../../../shared/query/system";
 import { Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import type { ApprovalItem } from "../model/items";
 import { MODE_INFO, modeInfo } from "../model/labels";
+import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasSessionOverrides } from "../model/sessionOverrides";
 import { CheckpointPanel } from "./CheckpointPanel";
+import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
 import { SessionOverridesFields } from "./SessionOverridesFields";
 import { WorktreePanel } from "./WorktreePanel";
 
@@ -58,6 +62,7 @@ export const InspectorBody = memo(function InspectorBody({
   agent,
   profile,
   profiles = [],
+  runtime = null,
   session,
   pending,
   running,
@@ -71,6 +76,7 @@ export const InspectorBody = memo(function InspectorBody({
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
   profiles?: InferenceProfile[];
+  runtime?: RuntimeInfo | null;
   session: Session | null;
   pending: ApprovalItem[];
   running: boolean;
@@ -83,6 +89,7 @@ export const InspectorBody = memo(function InspectorBody({
   onRespond: (r: ApprovalRequest, d: "allow" | "deny", remember?: boolean) => void;
 }) {
   const modelSelectRef = useRef<HTMLSelectElement>(null);
+  const [resetCount, setResetCount] = useState(0);
   useEffect(() => {
     if (focusModelTick > 0) {
       requestAnimationFrame(() => {
@@ -91,14 +98,21 @@ export const InspectorBody = memo(function InspectorBody({
     }
   }, [focusModelTick]);
 
+  const [savingAssistant, setSavingAssistant] = useState(false);
+  const { data: system } = useSystem();
   const u = runState.usage;
-  const ctxMax = u?.context_max ?? session?.inference_overrides?.context ?? profile?.params.context;
+  const ctxMax =
+    u?.context_max ??
+    session?.inference_overrides?.context ??
+    agent?.inference_overrides?.context ??
+    profile?.params.context;
   const ctxPct = u?.context_used && ctxMax ? u.context_used / ctxMax : 0;
   const todos = useMemo(() => runState.todos ?? [], [runState.todos]);
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
   const doneCount = todos.filter((todo) => todo.status === "completed").length;
 
   const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
+  const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
   const customized = hasSessionOverrides(session);
   const agentDefaultProfile = agent ? profiles.find((p) => p.id === agent.inference_profile) : undefined;
   const chosenProfile = session?.profile ?? "";
@@ -106,12 +120,18 @@ export const InspectorBody = memo(function InspectorBody({
 
   const handleReset = () => {
     if (!session || !onPatchSession || running) return;
-    void onPatchSession({
-      ...(isTeam ? {} : { profile: null }),
-      mode: null,
-      inference_overrides: null,
-      system_prompt: null,
-    });
+    // Once it is done the fields start over: nothing typed before survives a reset.
+    void Promise.resolve(
+      onPatchSession({
+        ...(isTeam ? {} : { profile: null }),
+        mode: null,
+        inference_overrides: null,
+        system_prompt: null,
+      }),
+    ).then(
+      () => setResetCount((n) => n + 1),
+      () => {},
+    );
   };
 
   return (
@@ -141,12 +161,25 @@ export const InspectorBody = memo(function InspectorBody({
                 </span>
               )}
             </div>
-            {customized && (
+          </div>
+          {customized && (
+            <div className="ws-ctrl-actions">
+              {showSaveAssistant && (
+                <button
+                  type="button"
+                  className="ws-save-assistant-btn"
+                  disabled={running}
+                  onClick={() => setSavingAssistant(true)}
+                >
+                  <Icon name="bookmarkPlus" size={14} />
+                  {t("chat.salva_come_assistente")}
+                </button>
+              )}
               <button type="button" className="ws-reset-btn" disabled={running} onClick={handleReset}>
                 {t("chat.ripristina_predefiniti")}
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="ws-ctrl-field">
             <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>
@@ -159,7 +192,8 @@ export const InspectorBody = memo(function InspectorBody({
               disabled={isTeam || running}
               onChange={(e) => {
                 const next = e.target.value;
-                void onPatchSession({ profile: next || null });
+                // The failure is shown by whoever reports the save.
+                void Promise.resolve(onPatchSession({ profile: next || null })).catch(() => {});
               }}
             >
               <option value="">
@@ -200,7 +234,8 @@ export const InspectorBody = memo(function InspectorBody({
               disabled={running}
               onChange={(e) => {
                 const v = e.target.value;
-                void onPatchSession({ mode: v === "" ? null : (v as PolicyMode) });
+                // A failed save is shown by the global toast, and holds back a message sent meanwhile.
+                void Promise.resolve(onPatchSession({ mode: v === "" ? null : (v as PolicyMode) })).catch(() => {});
               }}
             >
               <option value="">
@@ -217,9 +252,11 @@ export const InspectorBody = memo(function InspectorBody({
           </div>
 
           <SessionOverridesFields
+            key={resetCount}
             session={session}
             profile={profile}
             agent={agent}
+            runtime={runtime}
             running={running}
             idPrefix="ws-insp"
             onPatch={onPatchSession}
@@ -328,6 +365,9 @@ export const InspectorBody = memo(function InspectorBody({
 
       {session?.worktree && <WorktreePanel key={session.id} session={session} running={running} />}
       {session && <CheckpointPanel key={`ck-${session.id}`} sessionId={session.id} running={running} />}
+      {savingAssistant && session && agent && (
+        <SaveAsAssistantDialog agent={agent} session={session} onClose={() => setSavingAssistant(false)} />
+      )}
     </div>
   );
 });

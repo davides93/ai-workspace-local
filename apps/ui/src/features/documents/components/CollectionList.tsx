@@ -90,7 +90,10 @@ export function CollectionList({ collections, selected, onSelect }: Props) {
           confirmLabel={t("documents.elimina_2")}
           pending={del.isPending}
           error={del.error}
-          onCancel={() => setConfirm(null)}
+          onCancel={() => {
+            setConfirm(null);
+            del.reset();
+          }}
           onConfirm={() => del.mutate(confirm.id, { onSuccess: () => setConfirm(null) })}
         >
           <p>{t("documents.e_i_suoi_escono_dall", { name: confirm.name, p: collectionCounts(confirm) })}</p>

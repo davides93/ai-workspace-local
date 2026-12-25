@@ -3,7 +3,7 @@
 
 use crate::extract::Json;
 use crate::{ApiError, AppState};
-use aiw_runtimes::{ChatDelta, ChatRequest, Msg, ToolSpec};
+use aiw_runtimes::{ChatDelta, ChatRequest, Msg, ResponseFormat, ToolSpec};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -35,6 +35,8 @@ pub struct CompletionBody {
     max_completion_tokens: Option<u32>,
     #[serde(default)]
     stop: Option<Value>,
+    #[serde(default)]
+    response_format: Option<ResponseFormat>,
 }
 
 fn chunk(id: &str, model: &str, delta: Value, finish: Option<&str>) -> Value {
@@ -42,6 +44,9 @@ fn chunk(id: &str, model: &str, delta: Value, finish: Option<&str>) -> Value {
 }
 
 pub async fn chat_completions(State(s): State<AppState>, Json(b): Json<CompletionBody>) -> Result<Response, ApiError> {
+    if let Some(rf) = &b.response_format {
+        rf.validate().map_err(|e| invalid(&e))?;
+    }
     let (backend, model) = s.engine.gateway_backend(&b.model).await?;
     let stop = match b.stop {
         Some(Value::String(x)) => vec![x],
@@ -57,6 +62,7 @@ pub async fn chat_completions(State(s): State<AppState>, Json(b): Json<Completio
         max_tokens: b.max_tokens.or(b.max_completion_tokens),
         stop,
         thinking: None,
+        response_format: b.response_format,
     };
     let mut stream = backend.chat(req, CancellationToken::new()).await?;
     let id = format!("chatcmpl-{}", aiw_core::ids::new_id("gw"));
@@ -212,4 +218,80 @@ pub async fn embeddings(State(s): State<AppState>, Json(b): Json<EmbeddingsBody>
     let shown = if b.model.is_empty() { model } else { b.model };
     Ok(Json(json!({"object": "list", "data": data, "model": shown, "usage": {"prompt_tokens": tokens, "total_tokens": tokens}}))
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aiw_runtimes::JsonSchemaFormat;
+
+    #[test]
+    fn deserializes_and_validates_response_format_variants() {
+        let obj: CompletionBody = serde_json::from_value(json!({
+            "model": "qwen3",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {"type": "json_object"}
+        }))
+        .unwrap();
+        assert_eq!(obj.response_format, Some(ResponseFormat::JsonObject));
+        assert!(obj.response_format.as_ref().unwrap().validate().is_ok());
+
+        let schema = json!({"type": "object", "properties": {"count": {"type": "integer"}}, "required": ["count"]});
+        let js: CompletionBody = serde_json::from_value(json!({
+            "model": "qwen3",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "counts",
+                    "schema": schema,
+                    "strict": true
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            js.response_format,
+            Some(ResponseFormat::JsonSchema {
+                json_schema: JsonSchemaFormat { name: "counts".into(), description: None, schema, strict: Some(true) }
+            })
+        );
+        assert!(js.response_format.as_ref().unwrap().validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_malformed_json_schema_response_format() {
+        let empty_name: CompletionBody = serde_json::from_value(json!({
+            "model": "qwen3",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": { "name": "   ", "schema": {"type": "object"} }
+            }
+        }))
+        .unwrap();
+        assert!(empty_name.response_format.unwrap().validate().is_err());
+
+        let bad_type: CompletionBody = serde_json::from_value(json!({
+            "model": "qwen3",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": { "name": "bad", "schema": {"type": "banana"} }
+            }
+        }))
+        .unwrap();
+        assert!(bad_type.response_format.unwrap().validate().is_err());
+
+        let non_object: CompletionBody = serde_json::from_value(json!({
+            "model": "qwen3",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": { "name": "bad", "schema": "object" }
+            }
+        }))
+        .unwrap();
+        assert!(non_object.response_format.unwrap().validate().is_err());
+    }
 }
