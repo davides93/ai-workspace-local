@@ -1650,8 +1650,10 @@ button.ws-note-link {
   max-width: 24ch;
 }
 .ws-kb-chip-remove {
-  width: 20px;
-  height: 20px;
+  width: var(--target-min);
+  height: var(--target-min);
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   border-radius: var(--r-pill);
   color: inherit;
 }
@@ -1884,6 +1886,12 @@ button.ws-note-link {
   }
   .ws-composer-box textarea {
     font-size: max(16px, var(--fs-md));
+  }
+  .ws-kb-chip-remove {
+    width: var(--target-coarse);
+    height: var(--target-coarse);
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 @media (max-width: 700px) {
