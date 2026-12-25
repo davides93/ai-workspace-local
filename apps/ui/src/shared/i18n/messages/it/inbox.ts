@@ -189,4 +189,7 @@ export const inboxIt = {
   "inbox.routines_manage_link": "Gestisci le routine programmate in Workflow →",
   "inbox.task_finished_count": "{n, plural, one {# lavoro finito} other {# lavori finiti}}",
   "inbox.task_manage_link": "Gestisci",
+  "inbox.routines_cancel_title": "Annulla l'esecuzione in pausa",
+  "inbox.routines_cancel_body": "L'esecuzione in pausa di {name} verrà annullata e non potrà essere ripresa.",
+  "inbox.routines_cancel_confirm": "Annulla esecuzione",
 } as const;

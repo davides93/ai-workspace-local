@@ -36,7 +36,7 @@ describe("ChatHeader one-click local model eject", () => {
     await waitFor(() => expect(spy).toHaveBeenCalledWith("llama-server", "unload", undefined));
     await waitFor(() => expect(screen.queryByTestId("chat-eject-btn")).not.toBeInTheDocument());
     expect(screen.getByText(/Locale · scaricato/)).toBeInTheDocument();
-    expect(await screen.findByText(/scaricato dalla memoria/i)).toBeInTheDocument();
+    expect(await screen.findByText(/scaricato dalla memoria/i, { selector: ".toast-text" })).toBeInTheDocument();
   });
 
   it("shows Eject in Developer mode and disables it while a reply is streaming", async () => {

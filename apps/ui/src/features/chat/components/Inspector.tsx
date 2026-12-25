@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "../../../app/router";
 import {
   type AgentProfile,
@@ -6,19 +6,24 @@ import {
   type InferenceProfile,
   type PolicyMode,
   type RunState,
+  type RuntimeInfo,
   type Session,
   type SessionPatchInput,
   TEAM_PREFIX,
 } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
+import { useSystem } from "../../../shared/query/system";
 import { Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import type { ApprovalItem } from "../model/items";
 import { MODE_INFO, modeInfo } from "../model/labels";
+import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasSessionOverrides } from "../model/sessionOverrides";
 import { CheckpointPanel } from "./CheckpointPanel";
-import { SessionOverridesFields } from "./SessionOverridesFields";
+import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
+import { SessionOverridesFields, type SessionOverridesHandle } from "./SessionOverridesFields";
+import { useSaveFeedback } from "./useSaveFeedback";
 import { WorktreePanel } from "./WorktreePanel";
 
 export const INSPECTOR_MODEL_SELECT_ID = "ws-insp-model-profile";
@@ -58,12 +63,15 @@ export const InspectorBody = memo(function InspectorBody({
   agent,
   profile,
   profiles = [],
+  runtime = null,
   session,
   pending,
   running,
   respondingId,
   compactAt,
   focusModelTick = 0,
+  compareIds = [],
+  onToggleCompareProfile,
   onPatchSession,
   onRespond,
 }: {
@@ -71,6 +79,7 @@ export const InspectorBody = memo(function InspectorBody({
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
   profiles?: InferenceProfile[];
+  runtime?: RuntimeInfo | null;
   session: Session | null;
   pending: ApprovalItem[];
   running: boolean;
@@ -79,6 +88,9 @@ export const InspectorBody = memo(function InspectorBody({
   compactAt: number;
   /** Incremented when the header model pill requests focus on the model selector. */
   focusModelTick?: number;
+  /** Additional profile IDs selected for side-by-side comparison. */
+  compareIds?: string[];
+  onToggleCompareProfile?: (profileId: string) => void;
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onRespond: (r: ApprovalRequest, d: "allow" | "deny", remember?: boolean) => void;
 }) {
@@ -91,27 +103,42 @@ export const InspectorBody = memo(function InspectorBody({
     }
   }, [focusModelTick]);
 
+  const [savingAssistant, setSavingAssistant] = useState(false);
+  const { data: system } = useSystem();
   const u = runState.usage;
-  const ctxMax = u?.context_max ?? session?.inference_overrides?.context ?? profile?.params.context;
+  const ctxMax =
+    u?.context_max ??
+    session?.inference_overrides?.context ??
+    agent?.inference_overrides?.context ??
+    profile?.params.context;
   const ctxPct = u?.context_used && ctxMax ? u.context_used / ctxMax : 0;
   const todos = useMemo(() => runState.todos ?? [], [runState.todos]);
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
   const doneCount = todos.filter((todo) => todo.status === "completed").length;
 
+  const fieldsRef = useRef<SessionOverridesHandle>(null);
+  const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
+
   const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
+  const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
   const customized = hasSessionOverrides(session);
   const agentDefaultProfile = agent ? profiles.find((p) => p.id === agent.inference_profile) : undefined;
   const chosenProfile = session?.profile ?? "";
   const extraProfileOption = chosenProfile && !profiles.some((p) => p.id === chosenProfile) ? chosenProfile : null;
 
   const handleReset = () => {
-    if (!session || !onPatchSession || running) return;
-    void onPatchSession({
-      ...(isTeam ? {} : { profile: null }),
-      mode: null,
-      inference_overrides: null,
-      system_prompt: null,
-    });
+    if (!session || !onPatchSession || running || feedback.pending.reset) return;
+    const settle = fieldsRef.current?.beginReset();
+    void feedback
+      .runAction("reset", () =>
+        onPatchSession({
+          ...(isTeam ? {} : { profile: null }),
+          mode: null,
+          inference_overrides: null,
+          system_prompt: null,
+        }),
+      )
+      .then((ok) => settle?.(ok));
   };
 
   return (
@@ -140,13 +167,41 @@ export const InspectorBody = memo(function InspectorBody({
                   {t("chat.personalizzato")}
                 </span>
               )}
+              {feedback.status !== "idle" && (
+                <span className={`ws-save-status ${feedback.status}`} role="status" data-testid="inspector-save-status">
+                  {feedback.status === "saving" ? t("chat.salvataggio_in_corso") : t("chat.salvato")}
+                </span>
+              )}
             </div>
-            {customized && (
-              <button type="button" className="ws-reset-btn" disabled={running} onClick={handleReset}>
-                {t("chat.ripristina_predefiniti")}
-              </button>
-            )}
           </div>
+          {customized && (
+            <div className="ws-ctrl-actions">
+              {showSaveAssistant && (
+                <button
+                  type="button"
+                  className="ws-save-assistant-btn"
+                  disabled={running}
+                  onClick={() => setSavingAssistant(true)}
+                >
+                  <Icon name="bookmarkPlus" size={14} />
+                  {t("chat.salva_come_assistente")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ws-reset-btn"
+                disabled={running || !!feedback.pending.reset}
+                onClick={handleReset}
+              >
+                {feedback.pending.reset ? t("chat.salvataggio_in_corso") : t("chat.ripristina_predefiniti")}
+              </button>
+            </div>
+          )}
+          {feedback.errors.reset && (
+            <span className="field-error" role="alert">
+              {feedback.errors.reset}
+            </span>
+          )}
 
           <div className="ws-ctrl-field">
             <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>
@@ -156,10 +211,10 @@ export const InspectorBody = memo(function InspectorBody({
               ref={modelSelectRef}
               id={INSPECTOR_MODEL_SELECT_ID}
               value={chosenProfile}
-              disabled={isTeam || running}
+              disabled={isTeam || running || !!feedback.pending.profile || !!feedback.pending.reset}
               onChange={(e) => {
                 const next = e.target.value;
-                void onPatchSession({ profile: next || null });
+                void feedback.runAction("profile", () => onPatchSession({ profile: next || null }));
               }}
             >
               <option value="">
@@ -179,6 +234,11 @@ export const InspectorBody = memo(function InspectorBody({
                   </option>
                 ))}
             </Select>
+            {feedback.errors.profile && (
+              <span className="field-error" role="alert">
+                {feedback.errors.profile}
+              </span>
+            )}
             {isTeam ? (
               <p className="faint text-xs ws-ctrl-hint" role="note" data-testid="team-model-locked-note">
                 {t("chat.team_modello_bloccato")}
@@ -190,6 +250,35 @@ export const InspectorBody = memo(function InspectorBody({
             )}
           </div>
 
+          {!isTeam && onToggleCompareProfile && profiles.length > 1 && (
+            <fieldset className="ws-ctrl-field ws-compare-fieldset" data-testid="inspector-compare-picker">
+              <legend className="ws-ctrl-label">{t("chat.confronta_titolo")}</legend>
+              <p className="faint text-xs ws-ctrl-hint">{t("chat.confronta_scegli_modelli")}</p>
+              <div className="ws-compare-insp-list">
+                {profiles
+                  .filter((p) => p.id !== (profile?.id ?? agentDefaultProfile?.id))
+                  .map((p) => {
+                    const checked = compareIds.includes(p.id);
+                    const disabled = running || (!checked && compareIds.length >= 2);
+                    return (
+                      <label key={p.id} className={disabled ? "ws-compare-opt is-disabled" : "ws-compare-opt"}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={() => onToggleCompareProfile(p.id)}
+                        />
+                        <span className="ws-compare-opt-name">
+                          <span>{p.name}</span>
+                          {p.model && <span className="mono faint text-xs">{p.model}</span>}
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+            </fieldset>
+          )}
+
           <div className="ws-ctrl-field">
             <label className="ws-ctrl-label" htmlFor="ws-insp-approval-mode">
               {t("chat.approvazione")}
@@ -197,10 +286,10 @@ export const InspectorBody = memo(function InspectorBody({
             <Select
               id="ws-insp-approval-mode"
               value={session.mode ?? ""}
-              disabled={running}
+              disabled={running || !!feedback.pending.mode || !!feedback.pending.reset}
               onChange={(e) => {
                 const v = e.target.value;
-                void onPatchSession({ mode: v === "" ? null : (v as PolicyMode) });
+                void feedback.runAction("mode", () => onPatchSession({ mode: v === "" ? null : (v as PolicyMode) }));
               }}
             >
               <option value="">
@@ -214,15 +303,23 @@ export const InspectorBody = memo(function InspectorBody({
                 </option>
               ))}
             </Select>
+            {feedback.errors.mode && (
+              <span className="field-error" role="alert">
+                {feedback.errors.mode}
+              </span>
+            )}
           </div>
 
           <SessionOverridesFields
             session={session}
             profile={profile}
             agent={agent}
+            runtime={runtime}
             running={running}
             idPrefix="ws-insp"
+            ref={fieldsRef}
             onPatch={onPatchSession}
+            onSaveStateChange={feedback.notifyExternalState}
           />
         </section>
       )}
@@ -328,6 +425,9 @@ export const InspectorBody = memo(function InspectorBody({
 
       {session?.worktree && <WorktreePanel key={session.id} session={session} running={running} />}
       {session && <CheckpointPanel key={`ck-${session.id}`} sessionId={session.id} running={running} />}
+      {savingAssistant && session && agent && (
+        <SaveAsAssistantDialog agent={agent} session={session} onClose={() => setSavingAssistant(false)} />
+      )}
     </div>
   );
 });

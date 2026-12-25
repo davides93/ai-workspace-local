@@ -79,7 +79,11 @@ export function BackupPanel() {
     null;
 
   return (
-    <Section title={t("settings.backup_titolo")} hint={t("settings.backup_hint")}>
+    <Section
+      title={t("settings.backup_titolo")}
+      hint={t("settings.backup_hint")}
+      actions={<Pill tone="info">{t("settings.scope_local_data")}</Pill>}
+    >
       <div className="panel bkp stack">
         <p className="set-hint">{t("settings.backup_cosa_contiene")}</p>
         <p className="set-hint">{t("settings.backup_cosa_esclude")}</p>

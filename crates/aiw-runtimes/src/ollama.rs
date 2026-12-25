@@ -196,4 +196,50 @@ mod tests {
         let http = reqwest::Client::new();
         assert!(list_installed(&http, "http://127.0.0.1:9/v1", None, Duration::from_millis(300)).await.is_none());
     }
+
+    #[tokio::test]
+    async fn chat_forwards_response_format_payload() {
+        use axum::routing::post;
+        use futures::StreamExt;
+        use std::sync::{Arc, Mutex};
+
+        let captured: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
+        let cap = captured.clone();
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let cap = cap.clone();
+                async move {
+                    *cap.lock().unwrap() = Some(body);
+                    (
+                        [("content-type", "text/event-stream")],
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":true}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+                    )
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+        let backend = OllamaBackend::new(format!("http://127.0.0.1:{port}/v1"), None, Duration::from_secs(5));
+        let rf = ResponseFormat::JsonSchema {
+            json_schema: JsonSchemaFormat {
+                name: "check".into(),
+                description: None,
+                schema: json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}),
+                strict: Some(true),
+            },
+        };
+        let req = ChatRequest {
+            model: "qwen3:4b".into(),
+            messages: vec![Msg::user("hi")],
+            response_format: Some(rf.clone()),
+            ..Default::default()
+        };
+        let mut stream = backend.chat(req, CancellationToken::new()).await.unwrap();
+        while stream.next().await.is_some() {}
+        let sent = captured.lock().unwrap().clone().expect("request captured");
+        assert_eq!(sent["response_format"], serde_json::to_value(rf).unwrap());
+    }
 }

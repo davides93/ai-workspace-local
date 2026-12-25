@@ -172,11 +172,28 @@ test.describe("long conversation", () => {
     await expect(pill(page)).toHaveCount(0);
   });
 
+  test("long tool arguments and results scroll inside their card", async ({ page }) => {
+    const head = page.locator(".ws-tool-head").last();
+    await head.click();
+    const pre = page.locator(".ws-section > pre").last();
+    await expect(pre).toBeVisible();
+    // One very long line and many lines: both directions must be reachable.
+    const moved = await pre.evaluate((el) => {
+      el.querySelector("code")!.textContent = `${"x".repeat(2000)}\n${"riga\n".repeat(200)}`;
+      el.scrollLeft = 100;
+      el.scrollTop = 100;
+      return { x: el.scrollLeft, y: el.scrollTop };
+    });
+    expect(moved).toEqual({ x: 100, y: 100 });
+  });
+
   test("the keyboard walks back through every control of the conversation, rows not laid out included", async ({
     page,
   }) => {
     const total = await page.evaluate(() => {
-      const sel = 'button:not([disabled]), a[href], pre[tabindex="0"], summary, textarea, input:not([disabled])';
+      // `.codeblock-scroll` takes the focus only when its code overflows, as long lines do at narrow widths.
+      const sel =
+        'button:not([disabled]), a[href], pre[tabindex="0"], .codeblock-scroll[tabindex="0"], summary, textarea, input:not([disabled])';
       const all = [...document.querySelector(".ws-log-inner")!.querySelectorAll<HTMLElement>(sel)];
       (window as unknown as { __all: HTMLElement[] }).__all = all;
       all[all.length - 1].focus();

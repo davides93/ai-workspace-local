@@ -2,14 +2,18 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { KbCollection } from "../../../shared/api/types";
+import type { KbCollection, SavedPrompt } from "../../../shared/api/types";
 import type { VoiceController } from "../useVoice";
-import { Composer } from "./Composer";
+import { Composer, PROMPTS_BUTTON_ID } from "./Composer";
+import { PROMPTS_PANEL_ID } from "./PromptLibraryDrawer";
+import type { SlashPromptItem } from "./SlashCommandPopover";
 
 // Dictation in the simple interface is a labelled button; in the developer interface it stays the bare microphone icon.
 const voice = {
   supported: true,
   available: true,
+  hasSession: true,
+  canConvo: true,
   dictation: "off",
   level: 0,
   status: undefined,
@@ -42,6 +46,69 @@ describe("Composer dictation", () => {
     mount(false);
     expect(screen.queryByRole("button", { name: "Detta" })).toBeNull();
     expect(screen.getByRole("button", { name: "Detta il messaggio" })).toBeInTheDocument();
+  });
+
+  it("renders «Trascrivo…» while dictation is busy in simple and developer modes", () => {
+    const busyVoice = { ...voice, dictation: "busy" } as unknown as VoiceController;
+    const { rerender } = render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        voice={busyVoice}
+        simple
+      />,
+    );
+    const simpleBtn = screen.getByRole("button", { name: "Trascrivo…" });
+    expect(simpleBtn).toBeDisabled();
+
+    rerender(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        voice={busyVoice}
+        simple={false}
+      />,
+    );
+    const devBtn = screen.getByRole("button", { name: "Trascrivo…" });
+    expect(devBtn).toBeDisabled();
+    expect(devBtn).toHaveAttribute("title", "Trascrivo…");
+  });
+
+  it("disables hands-free voice with a localized tooltip when no session is open", () => {
+    const noSessionVoice = {
+      ...voice,
+      hasSession: false,
+      canConvo: false,
+    } as unknown as VoiceController;
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        voice={noSessionVoice}
+        simple={false}
+      />,
+    );
+    const talkBtn = screen.getByRole("button", { name: "Conversazione a voce" });
+    expect(talkBtn).toBeDisabled();
+    expect(talkBtn).toHaveAttribute("title", "Apri o crea una sessione per parlare con l'agente");
   });
 
   it("suppresses routing and model metadata in simple mode while keeping the clickable privacy summary", () => {
@@ -134,7 +201,7 @@ describe("Composer active run parallel action", () => {
     expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
   });
 
-  it("keeps the textarea editable while running, enables «Chiedi in un nuovo branch» when text is present, and preserves the Enter shortcut", () => {
+  it("keeps the textarea editable while running, guards plain Enter, requires Ctrl+Enter or Meta+Enter to branch, and updates the streaming hint", () => {
     const onBranchSend = vi.fn();
     const { rerender } = render(
       <Composer
@@ -149,9 +216,14 @@ describe("Composer active run parallel action", () => {
         focusKey={null}
       />,
     );
-    expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
+    const textbox = screen.getByRole("textbox", { name: "Messaggio" });
+    expect(textbox).toBeEnabled();
     expect(screen.getByRole("button", { name: "Ferma" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Chiedi in un nuovo branch" })).toBeDisabled();
+    const hintId = textbox.getAttribute("aria-describedby")!;
+    const hint = document.getElementById(hintId)!;
+    expect(hint).toHaveTextContent(/Esc/);
+    expect(hint).toHaveTextContent(/Ctrl\+Invio/);
 
     rerender(
       <Composer
@@ -171,8 +243,15 @@ describe("Composer active run parallel action", () => {
     fireEvent.click(btn);
     expect(onBranchSend).toHaveBeenCalledTimes(1);
 
-    fireEvent.keyDown(screen.getByRole("textbox", { name: "Messaggio" }), { key: "Enter" });
+    // Plain Enter during streaming must NOT fork a branch.
+    fireEvent.keyDown(textbox, { key: "Enter" });
+    expect(onBranchSend).toHaveBeenCalledTimes(1);
+
+    // Explicit Ctrl+Enter and Meta+Enter trigger branching.
+    fireEvent.keyDown(textbox, { key: "Enter", ctrlKey: true });
     expect(onBranchSend).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(textbox, { key: "Enter", metaKey: true });
+    expect(onBranchSend).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -185,6 +264,10 @@ const sampleCollections: KbCollection[] = [
     documents: 3,
     chunks: 12,
     embedded_chunks: 12,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_2",
@@ -194,6 +277,10 @@ const sampleCollections: KbCollection[] = [
     documents: 5,
     chunks: 20,
     embedded_chunks: 20,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_3",
@@ -203,6 +290,10 @@ const sampleCollections: KbCollection[] = [
     documents: 1,
     chunks: 4,
     embedded_chunks: 4,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
 ];
 
@@ -321,13 +412,15 @@ describe("Composer knowledge picker accessibility", () => {
     expect(folderBtn).toHaveFocus();
   });
 
-  it("supports ArrowDown, ArrowUp, Home, End, Enter, and Space in listbox and returns focus to textarea on selection", async () => {
+  it("supports ArrowDown, ArrowUp, Home, End, Enter, and Space in listbox while keeping the popover open until Done or Escape closes it", async () => {
     const user = userEvent.setup();
     const onToggle = vi.fn();
     render(<KnowledgeHarness onToggle={onToggle} />);
 
-    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
-    const listbox = screen.getByRole("listbox", { name: "Scegli una raccolta" });
+    const folderBtn = screen.getByRole("button", { name: "Allega documenti" });
+    await user.click(folderBtn);
+    const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+    const listbox = within(popover).getByRole("listbox", { name: "Scegli una raccolta" });
     const options = within(listbox).getAllByRole("option");
 
     expect(listbox).toHaveAttribute("aria-activedescendant", options[0].id);
@@ -340,16 +433,42 @@ describe("Composer knowledge picker accessibility", () => {
     await user.keyboard("{Home}");
     expect(listbox).toHaveAttribute("aria-activedescendant", options[0].id);
 
+    // Toggling via Enter and Space keeps the multi-select popover open.
     await user.keyboard("{ArrowDown}{Enter}");
     expect(onToggle).toHaveBeenCalledWith(sampleCollections[1]);
-    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
-    expect(screen.getByRole("textbox", { name: "Messaggio" })).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+    expect(listbox).toHaveFocus();
 
-    // Re-open and select with Space.
-    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
     await user.keyboard("{End} ");
     expect(onToggle).toHaveBeenCalledWith(sampleCollections[2]);
-    expect(screen.getByRole("textbox", { name: "Messaggio" })).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+
+    // Clicking a third option also keeps the popover open.
+    await user.click(options[0]);
+    expect(onToggle).toHaveBeenCalledWith(sampleCollections[0]);
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+
+    // Clicking Done closes the popover and returns focus to the folder button.
+    await user.click(within(popover).getByRole("button", { name: "Fatto" }));
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+    expect(folderBtn).toHaveFocus();
+  });
+
+  it("closes the picker and strips the # token after selecting a collection inline", async () => {
+    const user = userEvent.setup();
+    const onToggle = vi.fn();
+    render(<KnowledgeHarness onToggle={onToggle} />);
+
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" });
+    await user.type(textarea, "Controlla #Ca");
+    const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+    expect(within(popover).queryByRole("button", { name: "Fatto" })).toBeNull();
+
+    await user.keyboard("{Enter}");
+    expect(onToggle).toHaveBeenCalledWith(sampleCollections[0]);
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+    expect(textarea).toHaveValue("Controlla ");
+    expect(textarea).toHaveFocus();
   });
 
   it("focuses the manage button when folder button opens an empty picker", async () => {
@@ -428,9 +547,13 @@ describe("Composer knowledge picker accessibility", () => {
     await user.click(screen.getByRole("button", { name: "Allega documenti" }));
     expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
 
-    // Tab moves from listbox -> Gestisci documenti -> Fuori (outside composer anchor).
+    // Tab moves from listbox -> Gestisci documenti -> Fatto -> Fuori (outside composer anchor).
     await user.tab();
     expect(screen.getByRole("button", { name: "Gestisci documenti" })).toHaveFocus();
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Fatto" })).toHaveFocus();
     expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
 
     await user.tab();
@@ -593,5 +716,181 @@ describe("Composer web search toggle", () => {
     expect(btn).toBeDisabled();
     expect(btn).toHaveAttribute("aria-pressed", "false");
     expect(btn).toHaveAttribute("title", "Ricerca web disattivata in Solo locale");
+  });
+
+  it("locks the developer mode web search selector to off with the privacy reason tooltip", () => {
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple={false}
+        webSearch={{
+          value: "auto",
+          onChange: vi.fn(),
+          disabled: true,
+          disabledReason: "Ricerca web disattivata in modalità privacy «Rigorosa».",
+        }}
+      />,
+    );
+    const select = screen.getByRole("combobox", { name: "Ricerca web" });
+    expect(select).toBeDisabled();
+    expect(select).toHaveValue("off");
+    expect(select.closest("label")).toHaveAttribute("title", "Ricerca web disattivata in modalità privacy «Rigorosa».");
+  });
+});
+
+const sampleSavedPrompts: SavedPrompt[] = [
+  {
+    id: "prm_1",
+    slug: "riassumi",
+    title: "Riassunto esecutivo",
+    description: "Sintetizza in punti chiave",
+    body: "Riassumi {{documento}}",
+    tags: ["pdf"],
+    pinned: true,
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: "prm_2",
+    slug: "traduci",
+    title: "Traduci in inglese",
+    description: "",
+    body: "Traduci in inglese il testo seguente",
+    tags: [],
+    pinned: false,
+    updated_at: "2026-01-02T00:00:00Z",
+  },
+];
+
+const sampleSlashPrompts: SlashPromptItem[] = sampleSavedPrompts.map((prompt) => ({
+  kind: "saved",
+  key: `saved:${prompt.id}`,
+  slug: prompt.slug,
+  title: prompt.title,
+  description: prompt.description,
+  varCount: prompt.body.includes("{{") ? 1 : 0,
+  prompt,
+}));
+
+function SlashHarness({
+  onSelectSlashPrompt = vi.fn(),
+  promptsOpen = false,
+  onOpenPrompts = vi.fn(),
+}: {
+  onSelectSlashPrompt?: (item: SlashPromptItem) => void;
+  promptsOpen?: boolean;
+  onOpenPrompts?: () => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <div>
+      <Composer
+        value={value}
+        onChange={setValue}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
+        onOpenPrompts={onOpenPrompts}
+        promptsOpen={promptsOpen}
+        slashPrompts={sampleSlashPrompts}
+        onSelectSlashPrompt={(item) => onSelectSlashPrompt(item)}
+      />
+      <button type="button">Fuori</button>
+    </div>
+  );
+}
+
+describe("Composer slash command combobox and Prompts button accessibility", () => {
+  it("applies combobox ARIA on / trigger, keeps footer outside listbox, sets option ids and tabIndex=-1, and clears on Escape", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<SlashHarness />);
+
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" });
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+    expect(textarea).not.toHaveAttribute("aria-expanded");
+    expect(textarea).not.toHaveAttribute("aria-controls");
+    expect(textarea).not.toHaveAttribute("aria-activedescendant");
+
+    await user.type(textarea, "/");
+
+    const listbox = screen.getByRole("listbox", { name: "Suggerimenti comandi slash" });
+    expect(listbox).toHaveClass("ws-slash-list");
+    expect(listbox.id).toBeTruthy();
+
+    // Footer must live outside the listbox so listbox only contains option elements.
+    const footer = container.querySelector(".ws-slash-footer");
+    expect(footer).not.toBeNull();
+    expect(listbox.contains(footer)).toBe(false);
+
+    const options = within(listbox).getAllByRole("option");
+    expect(options).toHaveLength(2);
+    for (const opt of options) {
+      expect(opt.id).toBeTruthy();
+      expect(opt).toHaveAttribute("tabindex", "-1");
+    }
+
+    expect(textarea).toHaveAttribute("role", "combobox");
+    expect(textarea).toHaveAttribute("aria-autocomplete", "list");
+    expect(textarea).toHaveAttribute("aria-expanded", "true");
+    expect(textarea).toHaveAttribute("aria-controls", listbox.id);
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    await user.keyboard("{ArrowDown}");
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[1].id);
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{ArrowUp}");
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[0].id);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull();
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+    expect(textarea).not.toHaveAttribute("aria-expanded");
+    expect(textarea).not.toHaveAttribute("aria-controls");
+    expect(textarea).not.toHaveAttribute("aria-activedescendant");
+  });
+
+  it("dismisses slash popover on outside mousedown and on blur outside the composer anchor", async () => {
+    const user = userEvent.setup();
+    render(<SlashHarness />);
+
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" });
+    await user.type(textarea, "/");
+    expect(screen.getByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeInTheDocument();
+
+    // Outside mousedown dismisses the popover.
+    fireEvent.mouseDown(screen.getByRole("button", { name: "Fuori" }));
+    expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull();
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+
+    // Typing again reopens, then blurring out of composer anchor dismisses it.
+    await user.type(textarea, "r");
+    expect(screen.getByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeInTheDocument();
+
+    const outsideBtn = screen.getByRole("button", { name: "Fuori" });
+    fireEvent.blur(textarea, { relatedTarget: outsideBtn });
+    expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull();
+  });
+
+  it("sets id and conditional aria-controls on the Prompts toggle button", () => {
+    const { rerender } = render(<SlashHarness promptsOpen={false} />);
+    const btn = screen.getByRole("button", { name: "Prompt" });
+    expect(btn).toHaveAttribute("id", PROMPTS_BUTTON_ID);
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    expect(btn).not.toHaveAttribute("aria-controls");
+
+    rerender(<SlashHarness promptsOpen={true} />);
+    expect(btn).toHaveAttribute("aria-expanded", "true");
+    expect(btn).toHaveAttribute("aria-controls", PROMPTS_PANEL_ID);
   });
 });

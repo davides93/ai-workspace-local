@@ -5,6 +5,8 @@ import type {
   AgEvent,
   ApprovalRequest,
   AttachmentUpload,
+  CompareGroup,
+  CompareStats,
   RunState,
   ThinkingMode,
   TurnVersionsResponse,
@@ -22,6 +24,7 @@ import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
 import {
   type ApprovalItem,
+  ESCALATION_EVENT,
   HANDOFF,
   type Item,
   type QuestionItem,
@@ -30,6 +33,7 @@ import {
 } from "./model/items";
 import { localAttachments, type PendingFile, toUploads } from "./model/pending";
 import { parseImageEvent, reduceBatch, settle } from "./model/reduce";
+import { holdStart, watchRunFailures } from "./runWrites";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
 export type StreamStatus = "idle" | "connected" | "reconnecting" | "disconnected";
 type ReconcileOutcome = "cleared" | "switched" | "active" | "unreachable" | "stale";
@@ -92,6 +96,12 @@ export function useConversation(
 
   const [items, setItems] = useState<Item[]>([]);
   const [versions, setVersions] = useState<Record<string, TurnVersionsResponse>>({});
+  const [compares, setCompares] = useState<CompareGroup[]>([]);
+  const [compareResolving, setCompareResolving] = useState<{
+    groupId: string;
+    candidateId?: string;
+    merging?: boolean;
+  } | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("idle");
   const [runState, setRunState] = useState<RunState>({});
@@ -99,6 +109,7 @@ export function useConversation(
   const [readySessionId, setReadySessionId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const unsub = useRef<(() => void) | null>(null);
+  const compareUnsubs = useRef<Map<string, () => void>>(new Map());
   const mounted = useRef(true);
   const activeRunRef = useRef<string | null>(null);
   const lastSeqRef = useRef<{ runId: string; seq: number } | null>(null);
@@ -189,7 +200,29 @@ export function useConversation(
       }
       if (e.type === "RUN_STARTED") rememberRun(e.runId, forSession);
       // A member of a team sends a snapshot with only the shared state: merge, so the plan and usage stay.
-      if (e.type === "STATE_SNAPSHOT") setRunState((prev) => ({ ...prev, ...e.snapshot }));
+      // Avoid reverting an already-resolved concrete runtime back to "auto" on subsequent usage/todo snapshots.
+      if (e.type === "STATE_SNAPSHOT") {
+        setRunState((prev) => {
+          const next = { ...prev, ...e.snapshot };
+          if (e.snapshot.runtime === "auto" && prev.runtime && prev.runtime !== "auto") {
+            next.runtime = prev.runtime;
+            if (prev.model) next.model = prev.model;
+          }
+          return next;
+        });
+      }
+      if (e.type === "CUSTOM" && (e.name === "aiw.runtime" || e.name === ESCALATION_EVENT)) {
+        const v = (e.value ?? {}) as { runtime?: unknown; model?: unknown };
+        const runtime = typeof v.runtime === "string" && v.runtime.trim() ? v.runtime.trim() : undefined;
+        const model = typeof v.model === "string" && v.model.trim() ? v.model.trim() : undefined;
+        if (runtime || model) {
+          setRunState((prev) => ({
+            ...prev,
+            ...(runtime ? { runtime } : {}),
+            ...(model ? { model } : {}),
+          }));
+        }
+      }
       if (e.type === "CUSTOM" && e.name === HANDOFF) handoffSeen.current = true;
       if (e.type === "CUSTOM" && e.name === "aiw.image") {
         const img = parseImageEvent(e.value);
@@ -398,12 +431,91 @@ export function useConversation(
   );
   follow.current = followHandoff;
 
+  const clearCompareUnsubs = useCallback(() => {
+    for (const stopSub of compareUnsubs.current.values()) stopSub();
+    compareUnsubs.current.clear();
+  }, []);
+
+  const handleCompareEvent = useCallback((forSession: string, groupId: string, candidateId: string, e: AgEvent) => {
+    if (current.current !== forSession) return;
+    if (e.type === "RUN_FINISHED" || e.type === "RUN_ERROR") {
+      compareUnsubs.current.get(candidateId)?.();
+      compareUnsubs.current.delete(candidateId);
+    }
+    setCompares((prev) =>
+      prev.map((g) => {
+        if (g.id !== groupId) return g;
+        let changed = false;
+        const candidates = g.candidates.map((c) => {
+          if (c.id !== candidateId) return c;
+          if (e.type === "TEXT_MESSAGE_CONTENT") {
+            changed = true;
+            return { ...c, status: "running", content: c.content + e.delta };
+          }
+          if (e.type === "CUSTOM" && e.name === "aiw.compare_status") {
+            const st =
+              typeof e.value === "object" && e.value !== null ? (e.value as { status?: unknown }).status : null;
+            if (typeof st === "string" && st !== c.status) {
+              changed = true;
+              return { ...c, status: st };
+            }
+          }
+          if (
+            e.type === "CUSTOM" &&
+            e.name === "aiw.message_stats" &&
+            typeof e.value === "object" &&
+            e.value !== null
+          ) {
+            const v = e.value as Record<string, unknown>;
+            const stats: CompareStats = {
+              ...(typeof v.prompt_tokens === "number" ? { prompt_tokens: v.prompt_tokens } : {}),
+              ...(typeof v.completion_tokens === "number" ? { completion_tokens: v.completion_tokens } : {}),
+              ...(typeof v.tokens_per_s === "number" ? { tokens_per_s: v.tokens_per_s } : {}),
+              ...(typeof v.ttft_ms === "number" ? { ttft_ms: v.ttft_ms } : {}),
+              ...(typeof v.finish_reason === "string" ? { finish_reason: v.finish_reason } : {}),
+            };
+            changed = true;
+            return { ...c, stats: { ...c.stats, ...stats } };
+          }
+          if (e.type === "RUN_FINISHED") {
+            changed = true;
+            return { ...c, status: c.status === "cancelled" || c.status === "failed" ? c.status : "succeeded" };
+          }
+          if (e.type === "RUN_ERROR") {
+            changed = true;
+            const cancelled = e.code === "cancelled";
+            return { ...c, status: cancelled ? "cancelled" : "failed", error: cancelled ? undefined : e.message };
+          }
+          return c;
+        });
+        if (!changed) return g;
+        const anyActive = candidates.some((c) => c.status === "queued" || c.status === "running");
+        const nextStatus = anyActive ? "running" : g.status === "running" ? "completed" : g.status;
+        return { ...g, status: nextStatus, candidates };
+      }),
+    );
+  }, []);
+
+  const attachCompareGroup = useCallback(
+    (group: CompareGroup, forSession: string) => {
+      for (const cand of group.candidates) {
+        if (cand.status !== "queued" && cand.status !== "running") continue;
+        if (compareUnsubs.current.has(cand.id)) continue;
+        rememberRun(cand.run_id, forSession);
+        const stopSub = api.subscribeRun(cand.run_id, (e) => handleCompareEvent(forSession, group.id, cand.id, e));
+        compareUnsubs.current.set(cand.id, stopSub);
+      }
+    },
+    [api, handleCompareEvent],
+  );
+
   useEffect(() => {
     handoffSeen.current = false;
     inFlightReconcile.current = null;
     cancelPendingFlush();
     unsub.current?.();
     unsub.current = null;
+    clearCompareUnsubs();
     activeRunRef.current = null;
     lastSeqRef.current = null;
     setRunId(null);
@@ -411,6 +523,8 @@ export function useConversation(
     setRunState({});
     setItems([]);
     setVersions({});
+    setCompares([]);
+    setCompareResolving(null);
     setReadySessionId(null);
     if (!sessionId) {
       setHistory({ status: "ready" });
@@ -418,7 +532,7 @@ export function useConversation(
     }
     setHistory({ status: "loading" });
     let alive = true;
-    // Launch all four independent session-open fetches concurrently in the same turn.
+    // Launch all five independent session-open fetches concurrently in the same turn.
     const messagesPromise = qc.fetchQuery({
       queryKey: qk.sessions.messages(sessionId),
       queryFn: () => api.messages(sessionId),
@@ -430,6 +544,7 @@ export function useConversation(
     const activeRunPromise = callSafely(() => api.activeRun(sessionId), null);
     const imagesPromise = callSafely(() => api.sessionImages(sessionId), []);
     const versionsPromise = callSafely(() => api.sessionVersions(sessionId), {});
+    const comparesPromise = callSafely(() => api.sessionCompares(sessionId), []);
 
     void versionsPromise.then((storedVersions) => {
       if (!alive || current.current !== sessionId) return;
@@ -455,6 +570,12 @@ export function useConversation(
           if (!alive || current.current !== sessionId) return;
           if (running && !activeRunRef.current) attach(running, sessionId);
         });
+        void comparesPromise.then((stored) => {
+          if (!alive || current.current !== sessionId || stored.length === 0) return;
+          // A comparison started while this list was loading stays.
+          setCompares((prev) => [...stored.filter((g) => !prev.some((p) => p.id === g.id)), ...prev]);
+          for (const group of stored) attachCompareGroup(group, sessionId);
+        });
       } catch (e) {
         if (!alive || current.current !== sessionId) return;
         alive = false;
@@ -466,16 +587,17 @@ export function useConversation(
     return () => {
       alive = false;
     };
-  }, [sessionId, api, qc, attach, reloadTick, cancelPendingFlush]);
+  }, [sessionId, api, qc, attach, attachCompareGroup, clearCompareUnsubs, reloadTick, cancelPendingFlush]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       unsub.current?.();
+      clearCompareUnsubs();
       cancelPendingFlush();
     };
-  }, [cancelPendingFlush]);
+  }, [cancelPendingFlush, clearCompareUnsubs]);
 
   const openQuestion = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {
@@ -536,14 +658,27 @@ export function useConversation(
       }
       let uploads: AttachmentUpload[] = [];
       if (files.length > 0) {
+        const choiceFailed = watchRunFailures(qc, sid);
         try {
           uploads = await toUploads(files);
         } catch (e) {
           onRejected?.();
           return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
         }
-        // The conversation changed while the files were read.
-        if (current.current !== sid) return void onRejected?.();
+        // The conversation changed while the files were read, or a choice made meanwhile could not be saved.
+        if (current.current !== sid || choiceFailed()) return void onRejected?.();
+      }
+      // Last before starting: the approval mode just chosen must be saved, the server reads it now.
+      const hold = holdStart(qc, sid);
+      if (hold === false) return void onRejected?.();
+      if (hold) {
+        try {
+          await hold;
+        } catch (e) {
+          onRejected?.();
+          return void toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+        }
+        if (!mounted.current || current.current !== sid) return void onRejected?.();
       }
       const superseding = !!rid && (!!oq || !!os);
       const tempId = `u-${Date.now()}`;
@@ -569,7 +704,9 @@ export function useConversation(
           },
         ];
       });
-      start.mutate(
+      // The promise, not `onError`: that one is skipped once the page is left or another message is sent, and a
+      // refused message would be lost.
+      const starting = start.mutateAsync(
         {
           sessionId: sid,
           input: text,
@@ -586,33 +723,42 @@ export function useConversation(
             }
             join(run_id, sid);
           },
-          onError: (e) => {
-            setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
-            onRejected?.();
-            if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-            toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
-          },
         },
       );
+      void starting.catch((e) => {
+        setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+        onRejected?.();
+        if (isNotFound(e) && mounted.current && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+      });
     },
     [api, qc],
   );
 
-  const sendAction = useCallback((a: A2uiAction) => {
-    const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
-    if (!sid || rid) return;
-    setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
-    start.mutate(
-      { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
-      {
-        onSuccess: ({ run_id }) => join(run_id, sid),
-        onError: (e) => {
-          if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-          toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
-        },
-      },
-    );
-  }, []);
+  const sendAction = useCallback(
+    (a: A2uiAction) => {
+      const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
+      if (!sid || rid) return;
+      const failed = (e: unknown) => {
+        if (isNotFound(e) && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
+      };
+      const go = () => {
+        setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
+        start.mutate(
+          { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
+          { onSuccess: ({ run_id }) => join(run_id, sid), onError: failed },
+        );
+      };
+      const hold = holdStart(qc, sid);
+      if (hold === false) return;
+      if (!hold) return go();
+      void hold.then(() => {
+        if (mounted.current && current.current === sid) go();
+      }, failed);
+    },
+    [qc],
+  );
 
   const stop = useCallback(() => {
     const { sessionId: sid, runId: rid, cancelRun: cancel } = latest.current;
@@ -691,6 +837,12 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
         const { run_id } = await api.editMessage(sid, messageId, content, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
@@ -710,7 +862,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Regenerates an assistant reply in place and streams a new variant. */
@@ -719,6 +871,12 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
         const { run_id } = await api.regenerateMessage(sid, messageId, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
@@ -744,7 +902,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Clears trailing errors/partial output and restarts the last user prompt in place. */
@@ -752,6 +910,12 @@ export function useConversation(
     const { sessionId: sid, runId: rid, attach: join } = latest.current;
     if (!sid || rid) return false;
     try {
+      const hold = holdStart(qc, sid);
+      if (hold === false) return false;
+      if (hold) {
+        await hold;
+        if (!mounted.current || current.current !== sid) return false;
+      }
       const { run_id } = await api.retryRun(sid, thinking.current, webSearch.current);
       if (current.current !== sid) return false;
       setItems((prev) => {
@@ -774,7 +938,7 @@ export function useConversation(
       toast(t("chat.impossibile_riprovare_run", { error: errorMessage(e) }), "crit");
       return false;
     }
-  }, [api]);
+  }, [api, qc]);
 
   /** Switches a turn to a saved version snapshot and reloads the conversation. */
   const switchVersion = useCallback(
@@ -797,12 +961,164 @@ export function useConversation(
     [api, qc],
   );
 
+  const compareRunning = useMemo(
+    () =>
+      compares.some(
+        (g) => g.status === "running" || g.candidates.some((c) => c.status === "queued" || c.status === "running"),
+      ),
+    [compares],
+  );
+  const comparesRef = useRef(compares);
+  comparesRef.current = compares;
+
+  /** Starts a multi-model compare turn across 2 or 3 selected inference profiles. */
+  const sendCompare = useCallback(
+    async (
+      text: string,
+      profileIds: string[],
+      onRejected?: () => void,
+      files: PendingFile[] = [],
+      knowledgeCollections: string[] = [],
+    ) => {
+      const { sessionId: sid, runId: rid } = latest.current;
+      if (!sid || rid) return;
+      let uploads: AttachmentUpload[] = [];
+      if (files.length > 0) {
+        try {
+          uploads = await toUploads(files);
+        } catch (e) {
+          onRejected?.();
+          return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
+        }
+        if (current.current !== sid) return void onRejected?.();
+      }
+      const tempId = `u-${Date.now()}`;
+      setItems((prev) => [
+        ...prev,
+        {
+          kind: "user",
+          id: tempId,
+          text,
+          ...(files.length > 0 ? { attachments: localAttachments(files, uploads) } : {}),
+        },
+      ]);
+      try {
+        const group = await api.startCompare(
+          sid,
+          text,
+          profileIds,
+          thinking.current,
+          uploads.length > 0 ? uploads : undefined,
+          knowledgeCollections.length > 0 ? knowledgeCollections : undefined,
+          webSearch.current,
+        );
+        if (current.current !== sid) return;
+        setItems((prev) =>
+          prev.map((it) => (it.kind === "user" && it.id === tempId ? { ...it, id: group.anchor_message_id } : it)),
+        );
+        setCompares((prev) => [...prev, group]);
+        attachCompareGroup(group, sid);
+      } catch (e) {
+        setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+        onRejected?.();
+        if (isNotFound(e) && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+      }
+    },
+    [api, attachCompareGroup],
+  );
+
+  const stopCompareCandidate = useCallback(
+    (candidateRunId: string) => {
+      void api.cancelRun(candidateRunId).catch(() => {});
+      setCompares((prev) =>
+        prev.map((g) => {
+          const hit = g.candidates.some((c) => c.run_id === candidateRunId);
+          if (!hit) return g;
+          const candidates = g.candidates.map((c) =>
+            c.run_id === candidateRunId && (c.status === "queued" || c.status === "running")
+              ? { ...c, status: "cancelled" }
+              : c,
+          );
+          const anyActive = candidates.some((c) => c.status === "queued" || c.status === "running");
+          return { ...g, status: anyActive ? "running" : "completed", candidates };
+        }),
+      );
+    },
+    [api],
+  );
+
+  const stopAllCompares = useCallback(() => {
+    for (const g of comparesRef.current) {
+      for (const c of g.candidates) {
+        if (c.status === "queued" || c.status === "running") stopCompareCandidate(c.run_id);
+      }
+    }
+  }, [stopCompareCandidate]);
+
+  const selectCompareCandidate = useCallback(
+    async (groupId: string, candidateId: string): Promise<boolean> => {
+      const sid = latest.current.sessionId;
+      if (!sid) return false;
+      setCompareResolving({ groupId, candidateId });
+      try {
+        const res = await api.selectCompareCandidate(sid, groupId, candidateId);
+        if (current.current !== sid) return false;
+        setCompares((prev) => prev.map((g) => (g.id === groupId ? res.group : g)));
+        setItems((prev) => [
+          ...prev,
+          { kind: "text", id: res.message.id, text: res.message.content, streaming: false },
+        ]);
+        setVersions((prev) => ({ ...prev, [res.message.id]: res.versions }));
+        void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        toast(t("chat.confronta_promossa"));
+        return true;
+      } catch (e) {
+        toast(errorMessage(e), "crit");
+        return false;
+      } finally {
+        setCompareResolving((cur) => (cur?.groupId === groupId ? null : cur));
+      }
+    },
+    [api, qc],
+  );
+
+  const mergeCompareResponses = useCallback(
+    async (groupId: string): Promise<boolean> => {
+      const sid = latest.current.sessionId;
+      if (!sid) return false;
+      setCompareResolving({ groupId, merging: true });
+      try {
+        const res = await api.mergeCompareResponses(sid, groupId);
+        if (current.current !== sid) return false;
+        setCompares((prev) => prev.map((g) => (g.id === groupId ? res.group : g)));
+        setItems((prev) => [
+          ...prev,
+          { kind: "text", id: res.message.id, text: res.message.content, streaming: false },
+        ]);
+        setVersions((prev) => ({ ...prev, [res.message.id]: res.versions }));
+        void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        toast(t("chat.confronta_unita"));
+        return true;
+      } catch (e) {
+        toast(errorMessage(e), "crit");
+        return false;
+      } finally {
+        setCompareResolving((cur) => (cur?.groupId === groupId ? null : cur));
+      }
+    },
+    [api, qc],
+  );
+
   const effectiveHistory: HistoryState =
     sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
 
   return {
     items,
     versions,
+    compares,
+    compareRunning,
+    compareResolving,
     runId,
     running: runId !== null,
     streamStatus,
@@ -818,9 +1134,14 @@ export function useConversation(
     reload,
     retryStream,
     send,
+    sendCompare,
     attachRouted,
     sendAction,
     stop,
+    stopCompareCandidate,
+    stopAllCompares,
+    selectCompareCandidate,
+    mergeCompareResponses,
     respond,
     editMessage,
     regenerateMessage,

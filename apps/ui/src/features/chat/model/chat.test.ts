@@ -419,6 +419,72 @@ describe("historyToItems", () => {
     expect(historyToItems(msgs).map((i) => i.kind)).toEqual(["user", "tool", "text"]);
     expect(historyToItems(msgs)[1]).toMatchObject({ kind: "tool", status: "done", result: "7 file" });
   });
+  it("reconstructs persisted cloud_notice and privacy audit rows in turn order and skips malformed system messages", () => {
+    const msgs: ChatMessage[] = [
+      { id: "u1", role: "user", content: "Analizza questo log lungo", created_at: at },
+      {
+        id: "cn1",
+        role: "system",
+        name: "aiw.cloud_notice",
+        content: JSON.stringify({
+          provider: "OpenAI",
+          runtime: "remote-openai",
+          model: "gpt-4o",
+          reason: "long_context",
+        }),
+        created_at: at,
+      },
+      {
+        id: "pv1",
+        role: "system",
+        name: "aiw.privacy",
+        content: JSON.stringify({
+          mode: "mask",
+          image_policy: "ask",
+          redacted_secrets: 1,
+          masked_pii: 2,
+          stripped_images: 0,
+          sent_images: 0,
+          runtime: "remote-openai",
+          model: "gpt-4o",
+        }),
+        created_at: at,
+      },
+      { id: "bad1", role: "system", name: "aiw.cloud_notice", content: "{not-json", created_at: at },
+      {
+        id: "bad2",
+        role: "system",
+        name: "aiw.privacy",
+        content: JSON.stringify({ redacted_secrets: 0 }),
+        created_at: at,
+      },
+      { id: "legacy", role: "system", name: "legacy.note", content: "ignored", created_at: at },
+      { id: "a1", role: "assistant", content: "Ecco l'analisi.", created_at: at },
+    ];
+    const items = historyToItems(msgs);
+    expect(items.map((i) => i.kind)).toEqual(["user", "cloud_notice", "privacy", "text"]);
+    expect(items[1]).toEqual({
+      kind: "cloud_notice",
+      id: "cn1",
+      provider: "OpenAI",
+      model: "gpt-4o",
+      reason: "long_context",
+    });
+    expect(items[2]).toEqual({
+      kind: "privacy",
+      id: "pv1",
+      notice: {
+        mode: "mask",
+        image_policy: "ask",
+        redacted_secrets: 1,
+        masked_pii: 2,
+        stripped_images: 0,
+        sent_images: 0,
+        runtime: "remote-openai",
+        model: "gpt-4o",
+      },
+    });
+  });
   it("shows a denied or failed call as such, and a call without answer as interrupted", () => {
     const msgs: ChatMessage[] = [
       {

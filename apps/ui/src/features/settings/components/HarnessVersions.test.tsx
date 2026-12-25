@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, HttpTransport } from "../../../shared/api/http";
 import { MockTransport } from "../../../shared/api/mock";
-import type { HarnessOrigin, HarnessSummary } from "../../../shared/api/types";
+import type { AgentProfile, HarnessOrigin, HarnessSummary } from "../../../shared/api/types";
 import { forceLocale } from "../../../shared/i18n";
 import { renderIn } from "../../../test-utils/render";
 import { HarnessVersions } from "./HarnessVersions";
@@ -219,8 +219,8 @@ describe("HarnessVersions", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Active version conflict");
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThan(callsBefore));
 
-    // Confirm again to verify 403 error also renders inline.
-    await user.click(within(dialog).getByRole("button", { name: "Activate v1" }));
+    // Confirm again to verify 403 error also renders inline: after a failure the button offers a retry.
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Owner scope required");
 
     // Close and verify unbound harness discloses archive-only impact.
@@ -257,12 +257,16 @@ describe("HarnessVersions", () => {
     await user.click(within(operatorCard).getByRole("button", { name: "Save snapshot" }));
 
     // Operator's mutation buttons are disabled while in flight, but Coder's remain enabled.
-    await waitFor(() => expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).toBeDisabled());
+    await waitFor(() =>
+      expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).toHaveAttribute("aria-busy", "true"),
+    );
     expect(within(operatorCard).getByRole("button", { name: "Activate" })).toBeDisabled();
     expect(within(coderCard).getByRole("button", { name: "Save snapshot" })).toBeEnabled();
 
     resolveSave({ version: 2 });
-    await waitFor(() => expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).toBeEnabled());
+    await waitFor(() =>
+      expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).not.toHaveAttribute("aria-busy"),
+    );
   });
 
   it("keeps the parent's other files and replaces only prompt.md in a manual snapshot", async () => {
@@ -492,5 +496,83 @@ describe("HarnessVersions", () => {
     await expect(api.saveHarnessVersion("hrn_coder", { "prompt.md": "😀".repeat(6000) }, "manuale")).resolves.toEqual(
       expect.objectContaining({ version: expect.any(Number) }),
     );
+  });
+});
+
+const AGENT_A: AgentProfile = {
+  id: "agent_a",
+  name: "Agente Alfa",
+  description: "Alfa",
+  inference_profile: "default",
+  system_prompt: "",
+  tools: [],
+  mode: "ask",
+  sandbox: "workspace-write",
+  max_turns: 8,
+};
+
+const AGENT_B: AgentProfile = {
+  id: "agent_b",
+  name: "Agente Beta",
+  description: "Beta",
+  inference_profile: "default",
+  system_prompt: "",
+  tools: [],
+  mode: "ask",
+  sandbox: "workspace-write",
+  max_turns: 8,
+};
+
+describe("HarnessVersions keyboard focus", () => {
+  it("moves focus to the activated version's Inspect button and to the harness list when importing the last agent", async () => {
+    const api = new MockTransport();
+    let harnesses: HarnessSummary[] = [
+      {
+        id: "h_a",
+        scope: "agent",
+        agent_id: "agent_a",
+        domain: null,
+        active: 1,
+        versions: [1, 2, 3],
+      },
+    ];
+    api.agents = async () => [AGENT_A, AGENT_B];
+    api.harnesses = async () => harnesses.map((h) => ({ ...h, versions: [...h.versions] }));
+    api.activateHarness = async (id, version) => {
+      harnesses = harnesses.map((h) => (h.id === id ? { ...h, active: version } : h));
+      return harnesses.find((h) => h.id === id) ?? harnesses[0];
+    };
+    api.importHarness = async (agentId) => {
+      const created: HarnessSummary = {
+        id: `h_${agentId}`,
+        scope: "agent",
+        agent_id: agentId,
+        domain: null,
+        active: 1,
+        versions: [1],
+      };
+      harnesses = [...harnesses, created];
+      return created;
+    };
+
+    const { user } = renderIn(<HarnessVersions />, api);
+
+    // The row that becomes active loses its Activate button -> focus moves to that row's Inspect button
+    const row = (version: number) => screen.getByText(new RegExp(`^v${version}\\b`)).closest("li") as HTMLElement;
+    await screen.findByText(/^v2\b/);
+    within(row(2)).getByRole("button", { name: "Attiva" }).focus();
+    await user.keyboard("{Enter}");
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: /Attiva.*2/i }));
+
+    await waitFor(() => expect(within(row(2)).queryByRole("button", { name: "Attiva" })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(within(row(2)).getByRole("button", { name: "Ispeziona" })));
+
+    // Import the last available agent -> import block unmounts and focus moves off document.body
+    const importBtn = screen.getByRole("button", { name: /Importa/i });
+    importBtn.focus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Importa/i })).toBeNull());
+    expect(document.activeElement).not.toBe(document.body);
   });
 });

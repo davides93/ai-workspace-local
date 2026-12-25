@@ -67,6 +67,19 @@ fn fetch_covers_every_resource_type() {
     assert!(pats.iter().any(|x| x["urlPattern"] == "*" && x.get("resourceType").is_none()));
 }
 
+#[test]
+fn preconnect_is_off_and_the_other_preferences_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Default").join("Preferences");
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap();
+    // A new profile, then one Chrome already wrote to.
+    disable_preconnect(dir.path()).unwrap();
+    assert_eq!(read(), json!({"net": {"network_prediction_options": 2}}));
+    std::fs::write(&file, json!({"net": {"x": 1, "network_prediction_options": 0}, "profile": {"name": "p"}}).to_string()).unwrap();
+    disable_preconnect(dir.path()).unwrap();
+    assert_eq!(read(), json!({"net": {"x": 1, "network_prediction_options": 2}, "profile": {"name": "p"}}));
+}
+
 /// Spawns a one-shot-per-connection HTTP server; `handler(path)` is the raw response.
 async fn serve(handler: impl Fn(&str) -> String + Send + Sync + 'static) -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -84,6 +97,8 @@ async fn serve(handler: impl Fn(&str) -> String + Send + Sync + 'static) -> (u16
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
                 h.fetch_add(1, Ordering::SeqCst);
+                // Shown only when a test fails: what reached the server, and whether it was a request or a bare connection.
+                eprintln!("server {port}: {n} bytes, path {path}");
                 let _ = s.write_all(handler(&path).as_bytes()).await;
             });
         }

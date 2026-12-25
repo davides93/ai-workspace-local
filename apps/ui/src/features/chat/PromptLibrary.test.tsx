@@ -264,7 +264,7 @@ describe("Prompt library, slash commands, variable modal, and pinned starters", 
     await user.type(box, "/");
     const listbox = await screen.findByRole("listbox", { name: "Suggerimenti comandi slash" });
     expect(listbox.id).toBeTruthy();
-    expect(within(listbox).getByText("Tab o Invio per inserire · Esc per chiudere")).toBeInTheDocument();
+    expect(screen.getByText("Tab o Invio per inserire · Esc per chiudere")).toBeInTheDocument();
 
     const options = within(listbox).getAllByRole("option");
     expect(options.length).toBeGreaterThanOrEqual(2);

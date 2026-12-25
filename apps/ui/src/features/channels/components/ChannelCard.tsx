@@ -3,6 +3,7 @@ import type { AgentProfile, ChannelInfo, ChannelMode, ChannelPairing } from "../
 import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
+import { useInlineFocus } from "../../../shared/lib/useInlineFocus";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   Button,
@@ -55,6 +56,10 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
   const [result, setResult] = useState<{ ok: boolean; detail: string } | null>(null);
   const [code, setCode] = useState<ChannelPairing | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { triggerRef: deleteTriggerRef, targetRef: confirmDeleteRef } = useInlineFocus<
+    HTMLButtonElement,
+    HTMLButtonElement
+  >(confirmDelete);
 
   const patch = diffPatch(channel, { name, mode, allowed, settings, typedSecrets: typed });
   const dirty = Object.keys(patch).length > 0;
@@ -285,7 +290,7 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
         <span className="grow" />
         {confirmDelete ? (
           <>
-            <Button variant="danger" disabled={busy} onClick={() => remove.mutate(channel.id)}>
+            <Button ref={confirmDeleteRef} variant="danger" disabled={busy} onClick={() => remove.mutate(channel.id)}>
               {t("channels.si_elimina")}
             </Button>
             <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
@@ -293,7 +298,7 @@ export function ChannelCard({ channel, agents }: { channel: ChannelInfo; agents:
             </Button>
           </>
         ) : (
-          <Button variant="ghost" icon="trash" onClick={() => setConfirmDelete(true)}>
+          <Button ref={deleteTriggerRef} variant="ghost" icon="trash" onClick={() => setConfirmDelete(true)}>
             {t("channels.elimina")}
           </Button>
         )}

@@ -1,3 +1,4 @@
+pub use aiw_core::api::{JsonSchemaFormat, ResponseFormat};
 use aiw_core::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -127,6 +128,9 @@ pub struct ChatRequest {
     /// backend translates it as its manifest says ([`crate::thinking`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingRequest>,
+    /// Optional structured output constraint (`text`, `json_object`, or `json_schema`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<ResponseFormat>,
 }
 
 /// Reasoning asked for one model call, already resolved from the profile and the run
@@ -220,5 +224,11 @@ pub trait ChatBackend: Send + Sync {
     /// Models currently resident in an in-process cache (empty when unloaded or not applicable).
     fn loaded_models(&self) -> Vec<String> {
         Vec::new()
+    }
+    /// A view of this backend that runs generations with an explicit CPU thread count. Meant for
+    /// in-process engines; sidecars receive the thread count at launch instead, so the default is
+    /// `None` (no change).
+    fn with_threads(&self, _threads: u32) -> Option<std::sync::Arc<dyn ChatBackend>> {
+        None
     }
 }

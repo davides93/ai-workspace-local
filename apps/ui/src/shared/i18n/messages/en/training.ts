@@ -190,4 +190,6 @@ export const trainingEn: Record<keyof typeof trainingIt, string> = {
   "training.metric_train_loss": "loss",
   "training.metric_seconds": "seconds",
   "training.summary_line": "{method} on {base} · {dataset}",
+  "training.interrompi_job_titolo": "Stop fine-tuning job",
+  "training.interrompi_job_corpo": "The training job “{name}” will stop right away and in-progress work will be lost.",
 };

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 import type { ChannelKind } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
@@ -6,12 +6,12 @@ import { Button, Segmented } from "../../../shared/ui";
 import { useCreateChannel } from "../api";
 import { CHANNEL_KINDS, kindInfo } from "../model/channels";
 /** Pick what to connect, read the steps, create the channel (off, nothing connects yet). */
-export function AddChannel({ onDone }: { onDone: () => void }) {
+export function AddChannel({ onDone, panelRef }: { onDone: () => void; panelRef?: RefObject<HTMLDivElement | null> }) {
   const [kind, setKind] = useState<ChannelKind>("telegram");
   const create = useCreateChannel();
   const info = kindInfo(kind);
   return (
-    <div className="panel chn-add">
+    <div ref={panelRef} className="panel chn-add">
       <h2>{t("channels.aggiungi_un_canale")}</h2>
       <Segmented<ChannelKind>
         label={t("channels.che_cosa_vuoi_collegare")}

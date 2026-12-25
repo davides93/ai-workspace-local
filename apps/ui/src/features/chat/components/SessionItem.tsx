@@ -1,8 +1,9 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { Session } from "../../../shared/api/types";
+import { type FormEvent, type KeyboardEvent, memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { Session, SessionSearchHit } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
 import { relTime } from "../../../shared/lib/format";
+import { HighlightedSnippet } from "../../../shared/lib/snippet";
 import { FieldError, Icon, IconButton, Input, Led, type LedTone } from "../../../shared/ui";
 import { useRenameSession } from "../api";
 import { RUN_STATUS_LABEL } from "../model/labels";
@@ -89,11 +90,12 @@ function RenameForm({ session, onDone }: { session: Session; onDone: (restoreFoc
 }
 
 /** One session of the list: open it, pin/archive/branch/rename/reflect/delete it. */
-export function SessionItem({
+export const SessionItem = memo(function SessionItem({
   session,
   agentName,
   active,
   nested = false,
+  searchHit,
   renaming,
   reflecting,
   onSelect,
@@ -110,17 +112,20 @@ export function SessionItem({
   active: boolean;
   /** Rendered indented directly beneath its parent thread. */
   nested?: boolean;
+  /** Best matching message excerpt when sidebar search is active. */
+  searchHit?: SessionSearchHit;
   renaming: boolean;
   /** The agent is writing a lesson on this conversation. */
   reflecting: boolean;
-  onSelect: () => void;
-  onPin?: () => void;
-  onArchive?: () => void;
-  onBranch?: () => void;
-  onRename: () => void;
+  /** Opens the session, at the message found by the search when there is one. */
+  onSelect: (id: string, messageId?: string) => void;
+  onPin?: (session: Session) => void;
+  onArchive?: (session: Session) => void;
+  onBranch?: (session: Session) => void;
+  onRename: (id: string) => void;
   onRenamed: () => void;
-  onReflect: () => void;
-  onDelete: () => void;
+  onReflect: (id: string) => void;
+  onDelete: (session: Session) => void;
 }) {
   const titleId = useId();
   const renameButtonRef = useRef<HTMLButtonElement>(null);
@@ -155,7 +160,7 @@ export function SessionItem({
             type="button"
             className="ws-session-main"
             aria-current={active ? "true" : undefined}
-            onClick={onSelect}
+            onClick={() => onSelect(session.id, searchHit?.message_id || undefined)}
           >
             <span className="ws-session-title-row">
               {nested && <Icon name="subbranch" size={13} className="ws-session-branch-icon" />}
@@ -163,7 +168,17 @@ export function SessionItem({
               <span className="ws-session-title" id={titleId}>
                 {session.title}
               </span>
+              {searchHit && searchHit.match_count > 1 && (
+                <span className="ws-session-match-count">
+                  {t("chat.corrispondenze_ricerca", { n: searchHit.match_count })}
+                </span>
+              )}
             </span>
+            {searchHit?.snippet && (
+              <span className="ws-session-snippet">
+                <HighlightedSnippet text={searchHit.snippet} />
+              </span>
+            )}
             {!nested && (
               <span className="ws-session-meta">
                 <Led tone={ledTone(session)} small label={status} />
@@ -210,7 +225,7 @@ export function SessionItem({
                 icon="pin"
                 size={14}
                 title={isPinned ? t("chat.rimuovi_fissaggio") : t("chat.fissa_la_sessione")}
-                onClick={onPin}
+                onClick={() => onPin(session)}
               />
             )}
             {onBranch && !isArchived && (
@@ -220,7 +235,7 @@ export function SessionItem({
                 icon="branch"
                 size={14}
                 title={t("chat.crea_un_branch")}
-                onClick={onBranch}
+                onClick={() => onBranch(session)}
               />
             )}
             {onArchive && (
@@ -230,7 +245,7 @@ export function SessionItem({
                 icon="archive"
                 size={14}
                 title={isArchived ? t("chat.ripristina_dall_archivio") : t("chat.archivia_la_sessione")}
-                onClick={onArchive}
+                onClick={() => onArchive(session)}
               />
             )}
             <IconButton
@@ -239,7 +254,7 @@ export function SessionItem({
               aria-describedby={titleId}
               icon="edit"
               size={14}
-              onClick={onRename}
+              onClick={() => onRename(session.id)}
             />
             {!session.ephemeral && (
               <>
@@ -253,7 +268,7 @@ export function SessionItem({
                   title={
                     reflecting ? t("chat.l_agente_sta_scrivendo_una") : t("chat.rifletti_su_questa_conversazione_l")
                   }
-                  onClick={onReflect}
+                  onClick={() => onReflect(session.id)}
                 />
               </>
             )}
@@ -262,11 +277,11 @@ export function SessionItem({
               aria-describedby={titleId}
               icon="trash"
               size={14}
-              onClick={onDelete}
+              onClick={() => onDelete(session)}
             />
           </div>
         </>
       )}
     </li>
   );
-}
+});

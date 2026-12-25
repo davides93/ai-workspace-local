@@ -356,4 +356,27 @@ export const settingsIt = {
   "settings.chat_importa_agente_default": "Predefinito del workspace",
   "settings.chat_importa_pulsante": "Importa chat (.json)",
   "settings.chat_importa_riepilogo": "Formato rilevato: {format} · Importate: {imported} · Non riuscite: {failed}",
+  "settings.writes_to_layer": "Scrive in {layer}",
+  "settings.scope_device_only": "Solo dispositivo",
+  "settings.scope_local_data": "Dati locali",
+  "settings.tutte_le_sezioni_ricercabili": "Tutte le {n} sezioni ricercabili",
+  "settings.privacy_override_hint":
+    "Lo strato «{p}» sovrascrive una o più impostazioni di questa sezione: scrivere qui non cambierà il valore effettivo.",
+  "settings.search_aliases_theme": "tema theme scuro dark chiaro light sistema system aspetto colori",
+  "settings.search_aliases_mode": "modalita mode interfaccia interface semplice simple sviluppatore developer vista",
+  "settings.search_aliases_language": "lingua language locale italiano italian inglese english automatica auto",
+  "settings.search_aliases_privacy":
+    "privacy offline locale local rigorosa strict cloud mascheramento masking immagini images",
+  "settings.search_aliases_updates":
+    "aggiornamenti aggiornamento update updates versione version release canale channel stabile stable beta alpha",
+  "settings.search_aliases_folders": "cartelle cartella folders folder sandbox permessi permissions accesso mac",
+  "settings.search_aliases_backup":
+    "backup ripristino restore diagnostica diagnostics esporta export importa import chat archivio archive json",
+  "settings.search_aliases_mail": "posta mail email imap casella inbox mailbox account calendario calendar",
+  "settings.search_aliases_voice": "voce voice tts sintesi speech neurale neural piper kokoro audio dettatura",
+  "settings.search_aliases_harness": "harness routine routines proattivo proactive ibrido hybrid locale local",
+  "settings.search_aliases_background": "background notifiche notifications telefono phone ios android programma",
+  "settings.cartelle_togli_titolo": "Togli il permesso alla cartella",
+  "settings.cartelle_togli_corpo":
+    "Gli agenti non potranno più leggere o scrivere in {name} finché non la aggiungerai di nuovo.",
 } as const;

@@ -38,6 +38,7 @@ export const securityIt = {
   "security.nome_dell_app": "Nome dell'app",
   "security.per_esempio_editor_script_di": "Per esempio: editor, script di casa",
   "security.scadenza": "Scadenza",
+  "security.permessi_aggiuntivi": "Permessi aggiuntivi",
   "security.anche_il_server_mcp": "Anche il server MCP",
   "security.anche_gli_agenti_a2a": "Anche gli agenti (A2A)",
   "security.gli_hook_eseguono_comandi_sul": "Gli hook eseguono comandi sul tuo computer",

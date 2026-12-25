@@ -215,6 +215,10 @@ describe("ProactiveStrip", () => {
 
     const { user } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
     const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Proactive assistant halted by Kill Switch");
+    expect(within(status).queryByRole("button")).toBeNull();
+    expect(strip.querySelector(".ws-proactive-bar.is-halted")).not.toHaveAttribute("role");
     await user.click(within(strip).getByRole("button", { name: "Resume" }));
 
     await waitFor(() => expect(setConfigSpy).toHaveBeenCalledWith("global", "proactive.level", "off"));
@@ -223,7 +227,7 @@ describe("ProactiveStrip", () => {
     expect(nextStatus.level).toBe("off");
   });
 
-  it("stays hidden when calm (no briefing, proposals, active/paused tasks, paused routines, soft gates, or kill switch)", async () => {
+  it("stays visually hidden when calm while keeping the polite LiveStatus region mounted and empty", async () => {
     const api = new MockTransport();
     api.proactiveStatus = async () => statusOn;
     api.proposals = async () => [];
@@ -231,9 +235,12 @@ describe("ProactiveStrip", () => {
     api.workflowRuns = async () => [];
     api.tasks = async () => [makeTask({ id: "tsk_done", title: "Done", status: "succeeded", finished_at: NOW })];
 
-    const { container, client } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const { client } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
     await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(container.firstChild).toBeNull();
+    expect(screen.queryByRole("region")).toBeNull();
+    const status = screen.getByRole("status");
+    expect(status).toHaveClass("sr-only");
+    expect(status).toHaveTextContent("");
   });
 
   it("stays hidden when proactive.level is off and passive soft-gate flags are active without active automation", async () => {
@@ -266,9 +273,10 @@ describe("ProactiveStrip", () => {
       }),
     ];
 
-    const { container, client } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const { client } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
     await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(container.firstChild).toBeNull();
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("");
   });
 
   it("surfaces soft-gate banners when proactive.level is off and an enabled cron or interval workflow exists", async () => {
@@ -402,5 +410,84 @@ describe("ProactiveStrip", () => {
     renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
     const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
     expect(within(strip).getByText("Paused on battery")).toBeInTheDocument();
+  });
+
+  it("restores focus to #composer when resuming from halted strip with no remaining items", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    await api.setConfig("global", "proactive.level", "propose");
+    await api.kill();
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflowRuns = async () => [];
+
+    const { user } = renderIn(
+      <>
+        <ProactiveStrip onOpenDrawer={vi.fn()} />
+        <textarea id="composer" aria-label="Message" />
+      </>,
+      api,
+    );
+
+    const resumeBtn = await screen.findByRole("button", { name: "Resume" });
+    resumeBtn.focus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
+  });
+
+  it("restores focus to Review button when resuming from halted strip while items remain", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    await api.setConfig("global", "proactive.level", "propose");
+    await api.kill();
+    api.proposals = async () => [makeProposal("prp_1")];
+    api.tasks = async () => [];
+    api.workflowRuns = async () => [];
+
+    const { user } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+
+    const resumeBtn = await screen.findByRole("button", { name: "Resume" });
+    resumeBtn.focus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review" }));
+  });
+
+  it("soft-disables Resume with pending, aria-busy, aria-disabled, and retains focus while resuming", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    await api.kill();
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflowRuns = async () => [];
+    const origSetConfig = api.setConfig.bind(api);
+    let release!: () => void;
+    const setConfigSpy = vi.fn(
+      (layer: Parameters<typeof origSetConfig>[0], key: string, value: unknown) =>
+        new Promise<Awaited<ReturnType<typeof origSetConfig>>>((resolve) => {
+          release = () => void origSetConfig(layer, key, value).then(resolve);
+        }),
+    );
+    api.setConfig = setConfigSpy;
+
+    const { user } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    const resumeBtn = within(strip).getByRole("button", { name: "Resume" });
+    await user.click(resumeBtn);
+
+    await waitFor(() => expect(resumeBtn).toHaveAttribute("aria-busy", "true"));
+    expect(resumeBtn).not.toBeDisabled();
+    expect(resumeBtn).toHaveAttribute("aria-disabled", "true");
+    expect(resumeBtn).toHaveFocus();
+    expect(resumeBtn.querySelector(".btn-spinner")).not.toBeNull();
+
+    await user.click(resumeBtn);
+    expect(setConfigSpy).toHaveBeenCalledTimes(1);
+
+    release();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
   });
 });

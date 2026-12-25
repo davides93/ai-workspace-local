@@ -13,7 +13,7 @@ import "./documents.css";
  * what is indexed, a box to try the search and (developer mode) a folder added by path.
  */
 export function DocumentsView() {
-  const { collections, jobs, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
+  const { collections, jobs, local, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
   const [uiMode] = useUiMode();
 
   return (
@@ -45,6 +45,7 @@ export function DocumentsView() {
                   key={selected.id}
                   collection={selected}
                   jobs={jobs}
+                  local={local}
                   developer={uiMode === "developer"}
                   showHeading
                 />

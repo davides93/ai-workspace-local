@@ -249,6 +249,30 @@ async fn attach_endpoint(endpoint: &str) -> Result<String> {
     Ok(ws.to_string())
 }
 
+/// Turns off Chrome's network predictions in our own profile. Google Chrome opens connections to a
+/// page's address before the request itself exists, so they skip the per-request policy (`Fetch`)
+/// and would reach an address the policy is about to refuse. The other preferences are kept.
+fn disable_preconnect(profile_dir: &std::path::Path) -> Result<()> {
+    /// `NetworkPredictionOptions::kDisabled` in Chromium.
+    const DISABLED: u8 = 2;
+    let file = profile_dir.join("Default").join("Preferences");
+    let mut prefs = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    if prefs["net"]["network_prediction_options"] == DISABLED {
+        return Ok(());
+    }
+    if !prefs["net"].is_object() {
+        prefs["net"] = json!({});
+    }
+    prefs["net"]["network_prediction_options"] = json!(DISABLED);
+    std::fs::create_dir_all(profile_dir.join("Default"))?;
+    std::fs::write(&file, prefs.to_string())?;
+    Ok(())
+}
+
 pub fn find_chrome() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("AIW_CHROME") {
         return Some(PathBuf::from(p));
@@ -388,6 +412,7 @@ impl BrowserManager {
         }
         let bin = find_chrome().ok_or_else(|| Error::Unsupported("nessun browser Chrome/Edge/Chromium trovato".into()))?;
         std::fs::create_dir_all(&self.profile_dir)?;
+        disable_preconnect(&self.profile_dir)?;
         let port_file = self.profile_dir.join("DevToolsActivePort");
         let _ = std::fs::remove_file(&port_file);
         let mut args = vec![

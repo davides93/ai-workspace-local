@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useApi } from "../../shared/api/context";
+import { useEffect, useRef, useState } from "react";
+import { useApi, useOptionalApi } from "../../shared/api/context";
 import type {
   AttachmentUpload,
   BranchSessionInput,
@@ -12,15 +13,18 @@ import type {
   SavedPromptPatch,
   Session,
   SessionPatchInput,
+  SessionSearchHit,
   SessionsQuery,
   ThinkingMode,
   WebSearchMode,
 } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
-import { ignoreNotFound } from "../../shared/lib/errors";
+import { errorMessage, ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { withoutRating, withRating } from "./model/feedback";
+import { claimRunFailure, inSessionOrder, openRunWrites, RUN_WRITE_KEY } from "./runWrites";
+
 export function useSessions(query?: SessionsQuery) {
   const api = useApi();
   return useQuery({
@@ -28,6 +32,76 @@ export function useSessions(query?: SessionsQuery) {
     queryFn: () => api.sessions(query),
     placeholderData: (prev) => prev,
   });
+}
+
+export interface UseSessionSearchOptions {
+  limit?: number;
+  includeArchived?: boolean;
+  debounceMs?: number;
+  enabled?: boolean;
+}
+
+export interface SessionSearchState {
+  hits: SessionSearchHit[];
+  isLoading: boolean;
+  debouncedQuery: string;
+}
+
+/**
+ * Debounced full-text message search hook backed by `GET /api/sessions/search`.
+ * Uses `useOptionalApi()` and an `AbortController` + monotonic request ID so stale responses are
+ * dropped and isolated unit tests without `ApiProvider` remain safe.
+ */
+export function useSessionSearch(query: string, opts: UseSessionSearchOptions = {}): SessionSearchState {
+  const api = useOptionalApi();
+  const { limit = 20, includeArchived = false, debounceMs = 180, enabled = true } = opts;
+  const trimmed = query.trim();
+  const [debouncedQuery, setDebouncedQuery] = useState(trimmed);
+  const [hits, setHits] = useState<SessionSearchHit[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    if (!enabled || !api || !trimmed) {
+      setDebouncedQuery("");
+      setHits([]);
+      setIsLoading(false);
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedQuery(trimmed), debounceMs);
+    return () => clearTimeout(timer);
+  }, [trimmed, debounceMs, enabled, api]);
+
+  useEffect(() => {
+    if (!enabled || !api || !debouncedQuery) {
+      setHits([]);
+      setIsLoading(false);
+      return;
+    }
+    const seq = ++seqRef.current;
+    const controller = new AbortController();
+    setIsLoading(true);
+    api
+      .searchSessions(
+        { q: debouncedQuery, limit, ...(includeArchived ? { include_archived: true } : {}) },
+        { signal: controller.signal },
+      )
+      .then((res) => {
+        if (seq !== seqRef.current || controller.signal.aborted) return;
+        setHits(res);
+        setIsLoading(false);
+      })
+      .catch(() => {
+        if (seq !== seqRef.current || controller.signal.aborted) return;
+        setHits([]);
+        setIsLoading(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [api, debouncedQuery, limit, includeArchived, enabled]);
+
+  return { hits, isLoading, debouncedQuery };
 }
 
 export function useSession(id: string | null) {
@@ -87,7 +161,11 @@ export function useSetSessionProfile() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; profile: string | null }) =>
+      inSessionOrder(qc, v.id, () => api.setSessionProfile(v.id, v.profile)),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -95,6 +173,8 @@ export function useSetSessionProfile() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render their own errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 
@@ -135,8 +215,12 @@ export function useBranchSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string } & BranchSessionInput) =>
-      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic }),
+    mutationFn: (v: { id: string } & BranchSessionInput) => {
+      const branch = () =>
+        api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic });
+      // The branch copies mode, model and routing: not before the ones just chosen are saved.
+      return openRunWrites(qc, v.id)?.then(branch) ?? branch();
+    },
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       if (s.ephemeral) return;
@@ -151,7 +235,11 @@ export function useSetSessionMode() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; mode: PolicyMode | null }) => api.setSessionMode(v.id, v.mode),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; mode: PolicyMode | null }) =>
+      inSessionOrder(qc, v.id, () => api.setSessionMode(v.id, v.mode)),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -159,6 +247,8 @@ export function useSetSessionMode() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render their own errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 
@@ -167,7 +257,14 @@ export function useSetSessionRoutingMode() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; routingMode: RoutingMode | null }) => api.setSessionRoutingMode(v.id, v.routingMode),
+    mutationKey: RUN_WRITE_KEY,
+    // A queue of its own: the running answer reads the routing as it goes, a restriction must not wait for other saves.
+    mutationFn: (v: { id: string; routingMode: RoutingMode | null }) =>
+      inSessionOrder(qc, `${v.id}/routing`, () => api.setSessionRoutingMode(v.id, v.routingMode)),
+    // Nothing else shows this failure when no start is waiting for it.
+    onError: (error, v) => {
+      if (!claimRunFailure(qc, v, error)) toast(errorMessage(error), "crit");
+    },
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -183,12 +280,19 @@ export function usePatchSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; patch: SessionPatchInput }) => api.patchSession(v.id, v.patch),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; patch: SessionPatchInput }) =>
+      inSessionOrder(qc, v.id, () => api.patchSession(v.id, v.patch)),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
+      // Temporary chats are not in the list: their controls read the detail.
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render their own errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 

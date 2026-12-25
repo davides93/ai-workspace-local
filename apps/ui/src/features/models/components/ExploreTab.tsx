@@ -359,7 +359,7 @@ function GalleryCard({
                 {job.status === "running" && job.speed_bps > 0 && ` · ${formatSpeed(job.speed_bps)}`}
                 {eta !== null && t("models.mancano", { p: formatEta(eta) })}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => cancel.mutate(job.id)} disabled={cancel.isPending}>
+              <Button size="sm" variant="ghost" onClick={() => cancel.mutate(job.id)} pending={cancel.isPending}>
                 {t("models.annulla")}
               </Button>
             </div>
@@ -370,19 +370,19 @@ function GalleryCard({
               <Button
                 variant="primary"
                 icon="download"
-                disabled={state === "blocked" || pull.isPending}
+                disabled={state === "blocked"}
+                pending={pull.isPending}
+                pendingLabel={t("models.avvio")}
                 title={state === "blocked" ? c.fit_detail : undefined}
                 onClick={() =>
                   pull.mutate(c.id, { onSuccess: () => toast(t("models.download_avviato", { name: c.name })) })
                 }
               >
-                {pull.isPending
-                  ? t("models.avvio")
-                  : state === "blocked"
-                    ? t("models.non_compatibile")
-                    : catalogSize(c)
-                      ? t("models.scarica_2", { p: catalogSize(c)! })
-                      : t("models.scarica")}
+                {state === "blocked"
+                  ? t("models.non_compatibile")
+                  : catalogSize(c)
+                    ? t("models.scarica_2", { p: catalogSize(c)! })
+                    : t("models.scarica")}
               </Button>
             )}
             {local && (

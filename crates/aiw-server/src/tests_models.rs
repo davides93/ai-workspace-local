@@ -794,3 +794,76 @@ async fn model_and_diagnostics_routes_do_not_block_single_tokio_worker() {
         );
     }
 }
+
+#[tokio::test]
+async fn model_load_config_put_get_delete_over_http_including_slash_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let e = Engine::new(EngineOptions {
+        data_dir: Some(dir.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        mode: "embedded".into(),
+        offline: true,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let models_dir = e.data_dirs().models();
+    std::fs::write(models_dir.join("qwen-32b-Q4_K_M.gguf"), gguf(256)).unwrap();
+    let app = router(e, None);
+
+    // PUT /api/models/{id}/load-config persists and returns the saved config.
+    let body = json!({
+        "ctx_size": 16384,
+        "gpu_layers": 42,
+        "flash_attn": true,
+        "cache_type": "q8_0",
+        "threads": 8
+    });
+    let (st, res) = dispatch(app.clone(), "PUT", "/api/models/qwen-32b-q4_k_m/load-config", Some(body.clone())).await;
+    assert_eq!(st, 200, "{res}");
+    assert_eq!(res["ctx_size"], 16384);
+    assert_eq!(res["gpu_layers"], 42);
+    assert_eq!(res["flash_attn"], true);
+    assert_eq!(res["cache_type"], "q8_0");
+    assert_eq!(res["threads"], 8);
+
+    // GET /api/models includes load_config on the installed model.
+    let (st, list) = dispatch(app.clone(), "GET", "/api/models", None).await;
+    assert_eq!(st, 200);
+    let m = list.as_array().unwrap().iter().find(|m| m["id"] == "qwen-32b-q4_k_m").unwrap();
+    assert_eq!(m["load_config"], body);
+
+    // Slash-containing external model IDs work via catch-all route.
+    let (st, res) = dispatch(
+        app.clone(),
+        "PUT",
+        "/api/models/hf-cache:org/repo/model.gguf/load-config",
+        Some(json!({"gpu_layers": 24, "cache_type": "q4_0"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{res}");
+    assert_eq!(res["gpu_layers"], 24);
+    assert_eq!(res["cache_type"], "q4_0");
+
+    let (st, _) = dispatch(app.clone(), "DELETE", "/api/models/hf-cache:org/repo/model.gguf/load-config", None).await;
+    assert_eq!(st, 204);
+
+    // DELETE /api/models/{id}/load-config clears the saved defaults cleanly without deleting the model file.
+    let (st, _) = dispatch(app.clone(), "DELETE", "/api/models/qwen-32b-q4_k_m/load-config", None).await;
+    assert_eq!(st, 204);
+    let (st, list_after) = dispatch(app.clone(), "GET", "/api/models", None).await;
+    assert_eq!(st, 200);
+    let m_after = list_after.as_array().unwrap().iter().find(|m| m["id"] == "qwen-32b-q4_k_m").unwrap();
+    assert!(m_after.get("load_config").is_none());
+
+    // The context limit is the one the web UI enforces.
+    for (ctx, expected) in [(1_048_576, 200), (1_048_577, 400)] {
+        let (st, res) = dispatch(app.clone(), "PUT", "/api/models/qwen-32b-q4_k_m/load-config", Some(json!({"ctx_size": ctx}))).await;
+        assert_eq!(st, expected, "{res}");
+    }
+
+    // Invalid cache_type is rejected with 400.
+    let (st, _) = dispatch(app, "PUT", "/api/models/qwen-32b-q4_k_m/load-config", Some(json!({"cache_type": "bogus"}))).await;
+    assert_eq!(st, 400);
+}

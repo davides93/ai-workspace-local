@@ -336,4 +336,36 @@ describe("ScrollRegion integrations", () => {
     expect(enNotes).toHaveAttribute("role", "region");
     expect(enNotes).toHaveAttribute("aria-label", "Release notes");
   });
+
+  it("applies localized labels to overflowing Markdown code blocks without a language title", () => {
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+    const codeMd = "```\nconst veryLongLine = 1234567890;\n```";
+
+    forceLocale("it");
+    const { container, unmount } = render(<Markdown text={codeMd} />);
+    const itCode = container.querySelector(".codeblock-scroll") as HTMLElement;
+    expect(itCode).toHaveClass("scroll-region");
+    expect(itCode).not.toHaveAttribute("tabindex");
+    expect(container.querySelector("pre")).not.toHaveAttribute("tabindex");
+
+    setElementDimensions(itCode, { clientWidth: 240, scrollWidth: 640, clientHeight: 60, scrollHeight: 60 });
+    act(() => {
+      for (const ro of FakeResizeObserver.instances) ro.trigger();
+    });
+    expect(itCode).toHaveAttribute("tabindex", "0");
+    expect(itCode).toHaveAttribute("role", "region");
+    expect(itCode).toHaveAttribute("aria-label", "Blocco di codice");
+    unmount();
+
+    forceLocale("en");
+    const { container: enContainer } = render(<Markdown text={codeMd} />);
+    const enCode = enContainer.querySelector(".codeblock-scroll") as HTMLElement;
+    setElementDimensions(enCode, { clientWidth: 240, scrollWidth: 640, clientHeight: 60, scrollHeight: 60 });
+    act(() => {
+      for (const ro of FakeResizeObserver.instances) ro.trigger();
+    });
+    expect(enCode).toHaveAttribute("tabindex", "0");
+    expect(enCode).toHaveAttribute("role", "region");
+    expect(enCode).toHaveAttribute("aria-label", "Code block");
+  });
 });

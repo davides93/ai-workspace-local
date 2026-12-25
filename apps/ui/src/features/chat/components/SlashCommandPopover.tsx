@@ -58,8 +58,8 @@ export function SlashCommandPopover({
   if (items.length === 0) return null;
 
   return (
-    <div id={listboxId} className="ws-slash-popover" role="listbox" aria-label={t("chat.prompts_slash_label")}>
-      <div className="ws-slash-list">
+    <div className="ws-slash-popover">
+      <div className="ws-slash-list" id={listboxId} role="listbox" aria-label={t("chat.prompts_slash_label")}>
         {items.map((item, i) => (
           <button
             key={item.key}
@@ -69,6 +69,7 @@ export function SlashCommandPopover({
             id={slashOptionId(listboxId, i)}
             type="button"
             role="option"
+            tabIndex={-1}
             aria-selected={i === activeIndex}
             className={`ws-slash-option${i === activeIndex ? " is-active" : ""}`}
             onMouseDown={(e) => e.preventDefault()}

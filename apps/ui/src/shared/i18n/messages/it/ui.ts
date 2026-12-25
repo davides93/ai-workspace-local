@@ -82,6 +82,7 @@ export const uiIt = {
   "ui.schema_bad_count": "{path}: «{key}» deve essere un intero non negativo.",
   "ui.tabella": "Tabella",
   "ui.formula_matematica": "Formula matematica",
+  "ui.blocco_di_codice": "Blocco di codice",
   "ui.preview_mode": "Modalità blocco di codice",
   "ui.preview_code": "Codice",
   "ui.preview_preview": "Anteprima",

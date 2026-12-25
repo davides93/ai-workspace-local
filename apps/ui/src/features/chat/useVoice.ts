@@ -39,6 +39,9 @@ export function useVoice(input: VoiceInput) {
   const [level, setLevel] = useState(0);
   const recording = useRef<Recording | null>(null);
   const speaking = useRef<AbortController | null>(null);
+  // Monotonic token invalidated whenever the session changes or the hook unmounts, so stale
+  // dictation recordings or transcriptions never write into a different chat.
+  const dictationToken = useRef(0);
   // The async loop reads the state from here: it changes together with `setConvo`, not one render later.
   const convoRef = useRef<Convo>("off");
   // "sent": the message was handed to the conversation; "running": its run has started (so its end is the reply).
@@ -61,6 +64,14 @@ export function useVoice(input: VoiceInput) {
     }
     return false;
   };
+
+  const stopDictation = useCallback(() => {
+    dictationToken.current += 1;
+    recording.current?.cancel();
+    recording.current = null;
+    setDictation("off");
+    setLevel(0);
+  }, []);
 
   const stopConvo = useCallback(() => {
     goto("off");
@@ -89,23 +100,34 @@ export function useVoice(input: VoiceInput) {
   const dictate = async () => {
     if (dictation === "rec") return recording.current?.stop();
     if (dictation === "busy" || unavailable()) return;
+    const token = ++dictationToken.current;
+    const originSessionId = latest.current.sessionId;
+    const stale = () => dictationToken.current !== token || latest.current.sessionId !== originSessionId;
     try {
       const rec = await record({ silenceMs: 2500, onLevel: setLevel });
+      if (stale()) {
+        rec.cancel();
+        return;
+      }
       recording.current = rec;
       setDictation("rec");
       const wav = await rec.result;
-      recording.current = null;
+      if (recording.current === rec) recording.current = null;
+      if (stale()) return;
       if (!wav) return toast(tr("chat.non_ho_sentito_nulla_riprova"));
       setDictation("busy");
       const t = await transcribe.mutateAsync({ wav, language });
+      if (stale()) return;
       if (!t.text) return toast(tr("chat.nessuna_parola_riconosciuta"));
       latest.current.insertText(t.text);
     } catch (e) {
-      toast(voiceError(e), "crit");
+      if (!stale()) toast(voiceError(e), "crit");
     } finally {
-      recording.current = null;
-      setDictation("off");
-      setLevel(0);
+      if (dictationToken.current === token) {
+        recording.current = null;
+        setDictation("off");
+        setLevel(0);
+      }
     }
   };
 
@@ -176,8 +198,13 @@ export function useVoice(input: VoiceInput) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [convo, firstPending?.id]);
 
-  // Leaving the session (or the page) ends the conversation.
-  useEffect(() => stopConvo, [input.sessionId, stopConvo]);
+  // Leaving the session (or the page) ends the conversation and discards any in-flight dictation.
+  useEffect(() => {
+    return () => {
+      stopConvo();
+      stopDictation();
+    };
+  }, [input.sessionId, stopConvo, stopDictation]);
   useHotkey({ key: "Escape" }, () => {
     if (convoRef.current !== "off") stopConvo();
   });
@@ -189,6 +216,8 @@ export function useVoice(input: VoiceInput) {
   const stableToggleDictation = useCallback(() => void dictateRef.current(), []);
   const stableToggleConvo = useCallback(() => toggleConvoRef.current(), []);
   const supported = micSupported();
+  const hasSession = !!input.sessionId;
+  const canConvo = hasSession && input.ready && !input.running && available;
   const waitingApproval = convo === "thinking" && input.pending.length > 0;
 
   return useMemo(
@@ -196,6 +225,8 @@ export function useVoice(input: VoiceInput) {
       status: status.data,
       supported,
       available,
+      hasSession,
+      canConvo,
       dictation,
       convo,
       level,
@@ -208,6 +239,8 @@ export function useVoice(input: VoiceInput) {
       status.data,
       supported,
       available,
+      hasSession,
+      canConvo,
       dictation,
       convo,
       level,
