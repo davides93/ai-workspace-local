@@ -11,6 +11,7 @@ import { ORIGIN_ORDER, ORIGINS } from "../model/origin";
 import { useQueryText } from "../useQueryText";
 import { DeleteModelDialog } from "./DeleteModelDialog";
 import { InstalledCard } from "./InstalledCard";
+import { ModelLoadDrawer } from "./ModelLoadDrawer";
 import { ShowAllToggle, useRunnableFilter } from "./ShowAll";
 import { UseInProfileDialog } from "./UseInProfileDialog";
 /** Models on this device: AIW's own downloads plus the ones other apps already have, read in place. */
@@ -52,6 +53,7 @@ function InstalledList({ list: all }: { list: LocalModel[] }) {
   const origin = query.origin ?? "";
   const format = query.format ?? "";
   const [use, setUse] = useState<LocalModel | null>(null);
+  const [loadModel, setLoadModel] = useState<LocalModel | null>(null);
   const [del, setDel] = useState<LocalModel | null>(null);
 
   const counts = useMemo(() => originCounts(list), [list]);
@@ -109,7 +111,10 @@ function InstalledList({ list: all }: { list: LocalModel[] }) {
       </div>
       <p className="mh-count" role="status" aria-live="polite">
         {t("models.nella_cartella_di_aiw", {
-          p: shown.length === list.length ? `${list.length} modelli` : `${shown.length} di ${list.length} modelli`,
+          p:
+            shown.length === list.length
+              ? t("models.modelli_2", { length: list.length })
+              : t("models.di_modelli", { length: shown.length, length2: list.length }),
           p2: formatBytes(summary.ownBytes),
         })}
       </p>
@@ -124,11 +129,18 @@ function InstalledList({ list: all }: { list: LocalModel[] }) {
       ) : (
         <div className="mh-grid">
           {shown.map((m) => (
-            <InstalledCard key={m.id} model={m} onUse={() => setUse(m)} onDelete={() => setDel(m)} />
+            <InstalledCard
+              key={m.id}
+              model={m}
+              onUse={() => setUse(m)}
+              onLoadSettings={m.origin !== "system" ? () => setLoadModel(m) : undefined}
+              onDelete={() => setDel(m)}
+            />
           ))}
         </div>
       )}
       {use && <UseInProfileDialog model={use} onClose={() => setUse(null)} />}
+      {loadModel && <ModelLoadDrawer model={loadModel} onClose={() => setLoadModel(null)} />}
       {del && <DeleteModelDialog model={del} onClose={() => setDel(null)} />}
     </div>
   );

@@ -12,8 +12,24 @@ export interface Accelerator {
   name: string;
   vendor?: string;
   memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
   driver?: string;
   details?: string;
+}
+
+export interface AcceleratorMemory {
+  kind: AcceleratorKind;
+  name: string;
+  memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
+}
+
+export interface SystemTelemetry {
+  memory_mb: number;
+  available_memory_mb: number;
+  accelerators: AcceleratorMemory[];
 }
 
 export type DeviceTier = "xs" | "s" | "m" | "l" | "xl";
@@ -221,6 +237,8 @@ export interface TtsStatus {
   engine: "system" | "piper" | "openai";
   /** A neural engine can speak. */
   neural: boolean;
+  /** True when the resolved active neural TTS backend targets a non-loopback (remote) host. */
+  remote: boolean;
   backend: string | null;
   /** Why a neural engine is not available, or what to do to enable it. */
   detail: string | null;
@@ -321,6 +339,8 @@ export interface RuntimeInfo {
   status_detail?: string;
   endpoint?: string;
   loaded_models: string[];
+  /** AIW holds the model itself (a process it started or an in-process engine): `unload` frees it. */
+  managed?: boolean;
   settings_schema: SettingsSchema;
   settings: Record<string, unknown>;
   install_hint?: string;
@@ -444,6 +464,15 @@ export interface RuntimeCompat {
 
 export type ModelOrigin = "aiw" | "ollama" | "lmstudio" | "hf-cache" | "manual" | "system";
 
+/** Per-model hardware load defaults that override global runtime settings. */
+export interface ModelLoadConfig {
+  ctx_size?: number;
+  gpu_layers?: number;
+  flash_attn?: boolean;
+  cache_type?: string;
+  threads?: number;
+}
+
 export interface LocalModel {
   id: string;
   name: string;
@@ -465,6 +494,8 @@ export interface LocalModel {
   runtime_compat: RuntimeCompat[];
   fit: Fit | "";
   fit_detail: string;
+  /** Saved per-model hardware load overrides (overrides global runtime defaults). */
+  load_config?: ModelLoadConfig;
 }
 
 export interface CatalogModel {
@@ -697,6 +728,14 @@ export interface InferenceParams {
   adapters?: AdapterRef[];
   /** With the runtime `auto`: the router may also pick a paired device or a remote server. */
   allow_remote?: boolean;
+  /** Per-profile GPU offload layers override (`0` = CPU only, `-1` = all). */
+  gpu_layers?: number;
+  /** Per-profile Flash Attention override. */
+  flash_attn?: boolean;
+  /** Per-profile KV cache quantization override (`f16`, `q8_0`, `q4_0`). */
+  cache_type?: string;
+  /** Per-profile CPU thread count override. */
+  threads?: number;
 }
 
 /** A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT. */
@@ -734,6 +773,10 @@ export interface AgentProfile {
    * (the Assistente delegates work without offering its own `aiw_*` tools). Absent: the intersection.
    */
   delegate_tools?: string[];
+  /** How the agent takes its working method from a harness (`own` or `inherit`); absent when unbound. */
+  harness?: AgentHarnessBinding;
+  /** Optional sampling & context overrides applied over `InferenceProfile.params` (precedence: RunBody > Session > AgentProfile > InferenceProfile). */
+  inference_overrides?: InferenceOverrides;
 }
 
 /** The four jobs a model can have inside one run (plan, act, check, summarize). */
@@ -827,11 +870,22 @@ export interface SessionsQuery {
   include_archived?: boolean;
 }
 
+export interface JsonSchemaFormat {
+  name: string;
+  description?: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type ResponseFormat =
+  { type: "text" } | { type: "json_object" } | { type: "json_schema"; json_schema: JsonSchemaFormat };
+
 export interface InferenceOverrides {
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
   context?: number;
+  response_format?: ResponseFormat;
 }
 
 export interface RunOverrides {
@@ -1847,6 +1901,7 @@ export interface ConfigView {
   layers: ConfigLayer[];
   effective: Record<string, unknown>;
   schema: SettingsSchema;
+  ignored_workspace_keys?: string[];
 }
 
 export interface AuditEntry {
@@ -2469,6 +2524,13 @@ export interface WorkspaceEvent {
   ts: number;
 }
 
+export type HarnessMode = "none" | "own" | "inherit";
+
+export interface AgentHarnessBinding {
+  mode: HarnessMode;
+  harness_id?: string | null;
+}
+
 export interface HarnessSummary {
   id: string;
   scope: "agent" | "domain";
@@ -2476,4 +2538,18 @@ export interface HarnessSummary {
   domain: string | null;
   active: number | null;
   versions: number[];
+}
+
+/** Where a version comes from: the same closed list as `ORIGINS` in `crates/aiw-agent/src/harness_tree.rs`. */
+export const HARNESS_ORIGINS = ["import", "manuale", "sonda", "lezione", "fork"] as const;
+export type HarnessOrigin = (typeof HARNESS_ORIGINS)[number];
+
+export interface HarnessRefInfo {
+  harness_id: string;
+  version: number;
+}
+
+export interface HarnessVersionFiles {
+  n: number;
+  files: Record<string, string>;
 }

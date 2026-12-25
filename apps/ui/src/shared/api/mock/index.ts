@@ -5,11 +5,13 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENTS_TOTAL_BYTES,
 } from "../../lib/attachments";
+import { MAX_MODEL_LOAD_CONTEXT } from "../../lib/modelLimits";
 import { isSecretName } from "../../lib/secrets";
 import { ApiError } from "../http";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
 import type {
   AgEvent,
+  AgentHarnessBinding,
   AgentProfile,
   AiwImage,
   ApiTokenCreate,
@@ -57,7 +59,10 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  HarnessOrigin,
+  HarnessRefInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -79,6 +84,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   ModelVariant,
@@ -110,6 +116,7 @@ import type {
   SessionImage,
   SpeakRequest,
   Speech,
+  SystemTelemetry,
   TaskCreate,
   TaskQuery,
   TaskResume,
@@ -130,7 +137,7 @@ import type {
   WorkspaceTopic,
   WorktreeStatus,
 } from "../types";
-import { MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
+import { HARNESS_ORIGINS, MAX_FEEDBACK_NOTE_CHARS, SECRET_MASK } from "../types";
 import { analyzeCommand } from "./analyze";
 import { AskStore, type AssistantScript, assistantScript, checkProviderToken, runAssistantScript } from "./assistant";
 import { BrowserDemo } from "./browser";
@@ -243,6 +250,29 @@ function restoreSecrets(
   return out;
 }
 
+/** `ALWAYS_ON` and `ALWAYS_ON_MAX_CHARS` of `crates/aiw-agent/src/harness_tree.rs`. */
+const HARNESS_ALWAYS_ON = ["prompt.md", "guardrail.md", "memoria.md", "strumenti.md"];
+const HARNESS_ALWAYS_ON_MAX_CHARS = 6000;
+
+/** The two rules of the engine that a snapshot can break, with its error text, code and params. */
+function refuseInvalidHarness(files: Record<string, string>): void {
+  const alwaysOn = HARNESS_ALWAYS_ON.flatMap((path) => files[path] ?? []).join("\n");
+  const issues: { code: string; path: string }[] = [];
+  // Code points, as `chars().count()` does in the engine.
+  if ([...alwaysOn].length > HARNESS_ALWAYS_ON_MAX_CHARS)
+    issues.push({ code: "always_on_too_long", path: "prompt.md" });
+  for (const path of Object.keys(files).sort()) {
+    const skill = /^skills\/([^/]+)\/SKILL\.md$/.exec(path)?.[1];
+    if (skill && !alwaysOn.includes(skill)) issues.push({ code: "activation_missing", path });
+  }
+  if (issues.length === 0) return;
+  const list = issues.map((issue) => `${issue.code}: ${issue.path}`).join(", ");
+  throw new ApiError(400, `harness non valido: ${list}`, "harness_invalid", {
+    issues,
+    limit: HARNESS_ALWAYS_ON_MAX_CHARS,
+  });
+}
+
 /** `validate_mcp` of the engine, with its messages. */
 function validateMcp(s: { name: string; transport: string; command?: string; url?: string; sandbox?: string }): void {
   if (!s.name.trim()) throw new ApiError(400, "serve un nome");
@@ -320,7 +350,7 @@ const DEMO_FOLDERS = [
 export class MockTransport implements Transport {
   readonly kind = "mock" as const;
   readonly capabilities: TransportCapabilities = { demo: true, native: false, pairing: false };
-  private runListeners = new Map<string, Set<(e: AgEvent) => void>>();
+  private runListeners = new Map<string, Set<(e: AgEvent, seq: number) => void>>();
   private runLog = new Map<string, AgEvent[]>();
   private pendingApprovals = new Map<string, { req: ApprovalRequest; resolve: (allow: boolean) => void }>();
   private jobs: MockJob[] = [];
@@ -339,6 +369,21 @@ export class MockTransport implements Transport {
 
   async system() {
     return structuredClone(system);
+  }
+  async telemetry(): Promise<SystemTelemetry> {
+    return {
+      memory_mb: system.device.memory_mb,
+      available_memory_mb: system.device.available_memory_mb,
+      accelerators: system.device.accelerators
+        .filter((a) => a.kind !== "cpu")
+        .map((a) => ({
+          kind: a.kind,
+          name: a.name,
+          memory_mb: a.memory_mb,
+          memory_used_mb: a.memory_used_mb,
+          memory_free_mb: a.memory_free_mb,
+        })),
+    };
   }
   /** Demo: Docker installed but not running, the case the guided setup is for. */
   async containers(): Promise<ContainerStatus> {
@@ -439,7 +484,7 @@ export class MockTransport implements Transport {
     });
     return runtimes.map(localizeMockRuntime);
   }
-  async runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) {
+  async runtimeAction(id: string, action: "start" | "stop" | "refresh" | "unload", opts?: { model?: string }) {
     const r = runtimes.find((x) => x.id === id);
     if (!r) throw new Error(`runtime ${id} non trovato`);
     if (action === "start") {
@@ -450,12 +495,21 @@ export class MockTransport implements Transport {
       r.status = "starting";
       await sleep(900);
       r.status = "running";
+      r.managed = true;
       r.status_detail = r.accelerators[0]?.toUpperCase() + " · pronto";
       if (opts?.model) r.loaded_models = [opts.model];
     } else if (action === "stop") {
       r.status = "stopped";
       r.status_detail = undefined;
       r.loaded_models = [];
+      r.managed = false;
+    } else if (action === "unload") {
+      r.loaded_models = [];
+      if (r.kind === "sidecar") {
+        r.status = "available";
+        r.status_detail = undefined;
+        r.managed = false;
+      }
     }
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: `runtime.${action}`, detail: r.name });
     return localizeMockRuntime(r);
@@ -868,6 +922,42 @@ export class MockTransport implements Transport {
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "model.delete", detail: m.name });
   }
 
+  async setModelLoadConfig(id: string, config: ModelLoadConfig): Promise<ModelLoadConfig | null> {
+    const m = models.find((x) => x.id === id);
+    if (!m) throw new Error("Modello non trovato");
+    if (m.origin === "system" || m.format === "system") {
+      throw new Error("I modelli di sistema non supportano impostazioni di caricamento locali");
+    }
+    const clean: ModelLoadConfig = {};
+    if (typeof config.ctx_size === "number" && Number.isFinite(config.ctx_size)) {
+      clean.ctx_size = Math.min(MAX_MODEL_LOAD_CONTEXT, Math.max(512, Math.round(config.ctx_size)));
+    }
+    if (typeof config.gpu_layers === "number" && Number.isFinite(config.gpu_layers)) {
+      clean.gpu_layers = Math.min(999, Math.max(-1, Math.round(config.gpu_layers)));
+    }
+    if (typeof config.flash_attn === "boolean") {
+      clean.flash_attn = config.flash_attn;
+    }
+    if (typeof config.cache_type === "string" && config.cache_type.trim() !== "") {
+      clean.cache_type = config.cache_type.trim();
+    }
+    if (typeof config.threads === "number" && Number.isFinite(config.threads)) {
+      clean.threads = Math.min(256, Math.max(1, Math.round(config.threads)));
+    }
+    const hasAny = Object.keys(clean).length > 0;
+    if (hasAny) {
+      m.load_config = clean;
+      return structuredClone(clean);
+    }
+    delete m.load_config;
+    return null;
+  }
+
+  async deleteModelLoadConfig(id: string): Promise<void> {
+    const m = models.find((x) => x.id === id);
+    if (m) delete m.load_config;
+  }
+
   async profiles() {
     return structuredClone(profiles);
   }
@@ -893,6 +983,30 @@ export class MockTransport implements Transport {
     if (!["read-only", "workspace-write", "off"].includes(a.sandbox))
       throw new ApiError(400, `sandbox non valida: ${a.sandbox}`);
     if (a.max_turns < 1) throw new ApiError(400, "max_turns deve essere almeno 1");
+    if (a.harness && a.harness.mode !== "none") {
+      const h = this.savedHarnesses.find((item) => item.id === a.harness?.harness_id);
+      if (!h) throw new ApiError(404, `harness ${a.harness.harness_id} non trovato`);
+      const fits = a.harness.mode === "own" ? h.scope === "agent" && h.agent_id === a.id : h.scope === "domain";
+      if (!fits) throw new ApiError(422, `l'harness ${h.id} non è adatto alla modalità scelta per l'agente ${a.id}`);
+      if (h.active === null) throw new ApiError(422, `l'harness ${h.id} non ha una versione attiva`);
+    }
+    if (a.inference_overrides) {
+      const ov = a.inference_overrides;
+      if (
+        ov.temperature !== undefined &&
+        (!Number.isFinite(ov.temperature) || ov.temperature < 0 || ov.temperature > 2)
+      )
+        throw new ApiError(400, "temperature deve essere compreso tra 0.0 e 2.0");
+      if (ov.top_p !== undefined && (!Number.isFinite(ov.top_p) || ov.top_p < 0 || ov.top_p > 1))
+        throw new ApiError(400, "top_p deve essere compreso tra 0.0 e 1.0");
+      if (
+        ov.max_tokens !== undefined &&
+        (!Number.isInteger(ov.max_tokens) || ov.max_tokens < 1 || ov.max_tokens > 131_072)
+      )
+        throw new ApiError(400, "max_tokens deve essere un intero tra 1 e 131072");
+      if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context < 1 || ov.context > 262_144))
+        throw new ApiError(400, "context deve essere un intero tra 1 e 262144");
+    }
     if (!profiles.some((p) => p.id === a.inference_profile))
       throw new ApiError(400, `il profilo di inferenza \`${a.inference_profile}\` non esiste`);
     const unknown = a.tools.filter((t) => t !== "*" && !t.startsWith("mcp__") && !tools.some((x) => x.name === t));
@@ -1100,6 +1214,8 @@ export class MockTransport implements Transport {
         if (patch.inference_overrides.max_tokens !== undefined)
           cleaned.max_tokens = patch.inference_overrides.max_tokens;
         if (patch.inference_overrides.context !== undefined) cleaned.context = patch.inference_overrides.context;
+        if (patch.inference_overrides.response_format !== undefined)
+          cleaned.response_format = structuredClone(patch.inference_overrides.response_format);
         if (Object.keys(cleaned).length === 0) delete s.inference_overrides;
         else s.inference_overrides = cleaned;
       }
@@ -1146,6 +1262,15 @@ export class MockTransport implements Transport {
     }
     if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context <= 0)) {
       throw new ApiError(400, "context deve essere un intero positivo (> 0)");
+    }
+    if (ov.response_format !== undefined && ov.response_format.type === "json_schema") {
+      if (!ov.response_format.json_schema?.name?.trim()) {
+        throw new ApiError(400, "json_schema.name non può essere vuoto");
+      }
+      const schema = ov.response_format.json_schema.schema;
+      if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+        throw new ApiError(400, "$: lo schema deve essere un oggetto JSON");
+      }
     }
   }
   async branchSession(id: string, input: BranchSessionInput = {}) {
@@ -2160,12 +2285,22 @@ export class MockTransport implements Transport {
 
   subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void {
     callbacks?.onStatus?.("connected");
-    (this.runLog.get(runId) ?? []).forEach(onEvent);
+    let lastSeq = callbacks?.afterSeq !== undefined && callbacks.afterSeq >= 0 ? callbacks.afterSeq : -1;
+    const deliver = (ev: AgEvent, seq: number) => {
+      if (seq <= lastSeq) return;
+      lastSeq = seq;
+      callbacks?.onSeq?.(seq);
+      onEvent(ev);
+    };
+    const log = this.runLog.get(runId) ?? [];
+    for (let seq = Math.max(0, lastSeq + 1); seq < log.length; seq++) {
+      deliver(log[seq], seq);
+    }
     const set = this.runListeners.get(runId) ?? new Set();
-    set.add(onEvent);
+    set.add(deliver);
     this.runListeners.set(runId, set);
     return () => {
-      set.delete(onEvent);
+      set.delete(deliver);
     };
   }
 
@@ -2203,10 +2338,11 @@ export class MockTransport implements Transport {
   private emit(runId: string, e: AgEvent) {
     const ev = { ...e, timestamp: Date.now() } as AgEvent;
     const list = this.runLog.get(runId) ?? [];
+    const seq = list.length;
     list.push(ev);
     this.runLog.set(runId, list);
     for (const fn of this.runListeners.get(runId) ?? []) {
-      fn(ev);
+      fn(ev, seq);
     }
   }
 
@@ -2325,7 +2461,14 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "RUN_FINISHED", threadId: sessionId, runId });
   }
 
-  async editMessage(sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) {
+  async editMessage(
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2342,7 +2485,13 @@ export class MockTransport implements Transport {
     return { run_id: runId };
   }
 
-  async regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode) {
+  async regenerateMessage(
+    sessionId: string,
+    messageId: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2360,7 +2509,12 @@ export class MockTransport implements Transport {
     return { run_id: runId };
   }
 
-  async retryRun(sessionId: string, thinking?: ThinkingMode) {
+  async retryRun(
+    sessionId: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     const s = sessions.find((x) => x.id === sessionId);
     if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
@@ -3769,15 +3923,40 @@ export class MockTransport implements Transport {
   }
 
   private savedHarnesses: HarnessSummary[] = [
-    { id: "hrn_demo", scope: "agent", agent_id: "operator", domain: null, active: 1, versions: [0, 1] },
+    { id: "hrn_demo", scope: "agent", agent_id: "operator", domain: null, active: 0, versions: [0, 1] },
+    { id: "hrn_coder", scope: "agent", agent_id: "coder", domain: null, active: 0, versions: [0] },
   ];
+
+  private savedHarnessFiles: Record<string, Record<number, Record<string, string>>> = {
+    hrn_demo: {
+      0: {
+        "prompt.md":
+          "# Role: Local Operator Agent (v0)\nYou are the proactive local workspace operator.\nExecute scheduled routines strictly within local boundaries.\n\n## Proactive Routine Rules\n- Interval: Run every 30 minutes when workspace is idle.\n- Daily Budget: Enforce 15 min/day cumulative compute cap.",
+      },
+      1: {
+        "prompt.md":
+          "# Role: Local Operator Agent (v1)\nYou are the proactive local workspace operator.\nExecute scheduled routines strictly within local boundaries.\n\n## Local-Only Execution Constraints\n- Network: Outbound HTTP/S requests are DISABLED.\n- Filesystem: Read-only access outside the workspace sandbox.\n\n## Safety Boundaries\n- Require explicit user confirmation for any state mutation.",
+      },
+    },
+    hrn_coder: {
+      0: {
+        "prompt.md":
+          "# Role: Coder Agent (v0)\nRead before editing and verify every change with the project test suite.",
+      },
+    },
+  };
+
+  private agentHarnessBindings: Record<string, AgentHarnessBinding> = {
+    operator: { mode: "own", harness_id: "hrn_demo" },
+  };
 
   async harnesses() {
     return structuredClone(this.savedHarnesses);
   }
 
   async importHarness(agentId: string): Promise<HarnessSummary> {
-    if (!agents.some((agent) => agent.id === agentId)) throw new ApiError(404, "Agent not found");
+    const agent = agents.find((item) => item.id === agentId);
+    if (!agent) throw new ApiError(404, "Agent not found");
     if (this.savedHarnesses.some((item) => item.agent_id === agentId))
       throw new ApiError(409, "Agent already imported");
     const harness: HarnessSummary = {
@@ -3789,7 +3968,38 @@ export class MockTransport implements Transport {
       versions: [0],
     };
     this.savedHarnesses.push(harness);
+    this.savedHarnessFiles[harness.id] = { 0: { "prompt.md": agent.system_prompt } };
     return structuredClone(harness);
+  }
+
+  async harnessVersion(id: string, version: number): Promise<HarnessVersionFiles> {
+    const harness = this.savedHarnesses.find((item) => item.id === id);
+    if (!harness || !harness.versions.includes(version)) throw new ApiError(404, "Version not found");
+    const files = this.savedHarnessFiles[id]?.[version] ?? {};
+    return { n: version, files: structuredClone(files) };
+  }
+
+  async saveHarnessVersion(
+    id: string,
+    files: Record<string, string>,
+    origin: HarnessOrigin,
+    parent?: HarnessRefInfo,
+  ): Promise<{ version: number }> {
+    const harness = this.savedHarnesses.find((item) => item.id === id);
+    if (!harness) throw new ApiError(404, "Harness not found");
+    if ("HARNESS.toml" in files) throw new ApiError(400, "HARNESS.toml is managed by the store");
+    if (origin === "import") throw new ApiError(400, "origin 'import' is reserved for v0");
+    if (parent && (parent.harness_id !== id || !harness.versions.includes(parent.version))) {
+      throw new ApiError(400, "Parent version does not exist in this harness");
+    }
+    // Same order as the engine: the files are checked first, then the origin of the manifest it writes.
+    refuseInvalidHarness(files);
+    if (!HARNESS_ORIGINS.includes(origin)) throw new ApiError(400, `unknown origin: ${JSON.stringify(origin)}`);
+    const next = harness.versions.length > 0 ? Math.max(...harness.versions) + 1 : 0;
+    harness.versions.push(next);
+    if (!this.savedHarnessFiles[id]) this.savedHarnessFiles[id] = {};
+    this.savedHarnessFiles[id][next] = structuredClone(files);
+    return { version: next };
   }
 
   async activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary> {
@@ -3798,6 +4008,12 @@ export class MockTransport implements Transport {
     if (harness.active !== expectedActive) throw new ApiError(409, "The active version changed");
     harness.active = version;
     return structuredClone(harness);
+  }
+
+  async agentHarness(agentId: string): Promise<AgentHarnessBinding> {
+    const agent = agents.find((item) => item.id === agentId);
+    if (!agent) throw new ApiError(404, "Agent not found");
+    return structuredClone(this.agentHarnessBindings[agentId] ?? agent.harness ?? { mode: "none" });
   }
 
   async config() {

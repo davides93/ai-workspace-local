@@ -1,0 +1,19 @@
+{
+  "snapshotRequest": {
+    "files": {
+      "prompt.md": "Sei un ingegnere software. Per il riepilogo dei test usa `riepilogo-qa`.",
+      "guardrail.md": "Non cancellare dati.",
+      "skills/riepilogo-qa/SKILL.md": "---\nname: riepilogo-qa\ndescription: Riassume gli esiti dei test\n---\nElenca prima i test falliti.\n"
+    },
+    "origin": "manuale",
+    "parent": { "harness_id": "HARNESS_ID", "version": 1 }
+  },
+  "activationRefusal": {
+    "error": "harness non valido: activation_missing: skills/riepilogo-qa/SKILL.md",
+    "code": "harness_invalid",
+    "params": {
+      "issues": [{ "code": "activation_missing", "path": "skills/riepilogo-qa/SKILL.md" }],
+      "limit": 6000
+    }
+  }
+}

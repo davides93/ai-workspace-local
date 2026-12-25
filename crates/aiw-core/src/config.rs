@@ -122,6 +122,7 @@ pub fn app_schema() -> SettingsSchema {
             "app.close_to_tray": {"type": "boolean", "title": "Chiudendo la finestra l'app resta attiva", "description": "Solo nell'app per computer: la finestra si nasconde e l'app continua a lavorare accanto all'orologio; per chiuderla davvero usa «Esci» dal suo menu", "default": true},
             "app.start_at_login": {"type": "boolean", "title": "Avvia l'app all'accesso al computer", "description": "Solo nell'app per computer (non nella versione dell'App Store): parte da sola, nascosta accanto all'orologio, quando accedi", "default": false},
             "app.notifications": {"type": "boolean", "title": "Avvisi sul computer", "description": "Solo nell'app per computer: ti avvisa quando serve una tua conferma, quando un lavoro è finito o un download è completo", "default": true},
+            "runtimes.idle_ttl_minutes": {"type": "integer", "title": "Scarica automaticamente i modelli locali dopo (minuti)", "description": "Minuti di inattività prima di liberare RAM e VRAM dei modelli locali gestiti da AIW. 0 = disattivato (i modelli restano caricati finché non li espelli manualmente)", "default": 60, "minimum": 0, "maximum": 1440},
             "agent.default": {"type": "string", "title": "Agente predefinito", "default": "operator"},
             "approvals.timeout_s": {"type": "integer", "title": "Tempo massimo per rispondere a una richiesta di approvazione (secondi)", "description": "0 = nessun limite. Allo scadere la richiesta dell'agente viene rifiutata", "default": 0, "minimum": 0, "maximum": 86400},
             "policy.mode": {"type": "string", "title": "Modalità di approvazione (default)", "enum": ["plan", "ask", "auto-edit", "auto", "yolo"], "default": "ask"},
@@ -194,7 +195,7 @@ pub fn app_schema() -> SettingsSchema {
     .expect("static schema")
 }
 
-/// English titles and descriptions for all 71 application settings in [`app_schema`].
+/// English titles and descriptions for all 74 application settings in [`app_schema`].
 /// Organized as `(key, title, description)` so additional locale tables can be added alongside it.
 const APP_SCHEMA_EN: &[(&str, &str, Option<&str>)] = &[
     ("ui.mode", "Interface mode", Some("Simple shows only everyday sections; Developer shows all of them")),
@@ -203,6 +204,7 @@ const APP_SCHEMA_EN: &[(&str, &str, Option<&str>)] = &[
     ("app.close_to_tray", "Keep the app running when closing the window", Some("Desktop app only: the window hides and the app keeps running in the system tray; use \"Quit\" from its menu to exit completely")),
     ("app.start_at_login", "Start the app at login", Some("Desktop app only (not in the App Store build): starts automatically in the system tray when you sign in")),
     ("app.notifications", "Desktop notifications", Some("Desktop app only: alerts you when your confirmation is needed, when a task finishes, or when a download completes")),
+    ("runtimes.idle_ttl_minutes", "Idle model unload timeout (minutes)", Some("Minutes of inactivity before unloading local models managed by AIW from RAM and VRAM. 0 = disabled (keep models loaded until manually ejected)")),
     ("agent.default", "Default agent", None),
     ("approvals.timeout_s", "Maximum time to answer an approval request (seconds)", Some("0 = no limit. When time expires, the agent's request is rejected")),
     ("policy.mode", "Approval mode (default)", None),
@@ -1532,7 +1534,7 @@ mod tests {
     fn app_schema_for_english_covers_every_setting() {
         let it = app_schema_for(Locale::It);
         let en = app_schema_for(Locale::En);
-        assert_eq!(it.properties.len(), 73);
+        assert_eq!(it.properties.len(), 74);
         assert_eq!(en.properties.len(), it.properties.len());
         let en_keys: std::collections::BTreeSet<&str> = APP_SCHEMA_EN.iter().map(|(k, _, _)| *k).collect();
         assert_eq!(en_keys.len(), APP_SCHEMA_EN.len(), "duplicate keys in APP_SCHEMA_EN");

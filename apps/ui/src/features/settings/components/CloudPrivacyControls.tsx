@@ -1,31 +1,52 @@
 import { useId } from "react";
+import type { ConfigView } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
-import { Segmented } from "../../../shared/ui";
-import { useSetConfig } from "../api";
-import { type CloudImagePolicy, type CloudMaskingMode, cloudImagePolicy, cloudMaskingMode } from "../model/privacy";
+import { Icon, Segmented } from "../../../shared/ui";
+import { useConfig, useSetConfig } from "../api";
+import { activeUserLayer } from "../model/config";
+import {
+  type CloudImagePolicy,
+  type CloudMaskingMode,
+  cloudImageLabel,
+  cloudImagePolicy,
+  cloudMaskingLabel,
+  cloudMaskingMode,
+  isCloudImagePolicyBlocked,
+  isCloudMaskingBlocked,
+  workspaceCloudImageCeiling,
+  workspaceCloudMaskingCeiling,
+} from "../model/privacy";
 
 /**
  * Shared segmented controls for workspace-wide cloud masking and cloud image handling defaults.
  * Used in both `PrivacyPanel` (`/settings`) and the unified Privacy and cloud card in `MoreSheet`.
  */
 export function CloudPrivacyControls({
+  config,
   effective,
   disabled = false,
 }: {
+  config?: ConfigView;
   effective: Record<string, unknown> | undefined;
   disabled?: boolean;
 }) {
+  const cfg = useConfig();
+  const view = config ?? cfg.data;
   const setConfig = useSetConfig();
   const maskingHintId = useId();
   const imagesHintId = useId();
   const masking = cloudMaskingMode(effective);
   const imagePolicy = cloudImagePolicy(effective);
+  const maskingCeiling = workspaceCloudMaskingCeiling(view);
+  const imageCeiling = workspaceCloudImageCeiling(view);
+  const maskingRestricted = maskingCeiling !== null && maskingCeiling !== "off";
+  const imageRestricted = imageCeiling !== null && imageCeiling !== "allow";
   const isDisabled = disabled || setConfig.isPending;
 
   const setMasking = (value: CloudMaskingMode) => {
-    if (isDisabled || value === masking) return;
+    if (isDisabled || value === masking || isCloudMaskingBlocked(value, maskingCeiling)) return;
     setConfig.mutate({
-      layer: "global",
+      layer: activeUserLayer(view, "privacy.cloud_masking_mode"),
       key: "privacy.cloud_masking_mode",
       value,
       title: t("settings.privacy_cloud_masking"),
@@ -33,9 +54,9 @@ export function CloudPrivacyControls({
   };
 
   const setImagePolicy = (value: CloudImagePolicy) => {
-    if (isDisabled || value === imagePolicy) return;
+    if (isDisabled || value === imagePolicy || isCloudImagePolicyBlocked(value, imageCeiling)) return;
     setConfig.mutate({
-      layer: "global",
+      layer: activeUserLayer(view, "privacy.cloud_image_policy"),
       key: "privacy.cloud_image_policy",
       value,
       title: t("settings.privacy_cloud_images"),
@@ -58,11 +79,33 @@ export function CloudPrivacyControls({
           value={masking}
           onChange={setMasking}
           options={[
-            { id: "mask", label: t("settings.privacy_masking_mask"), disabled: isDisabled },
-            { id: "strict", label: t("settings.privacy_masking_strict"), disabled: isDisabled },
-            { id: "off", label: t("settings.privacy_masking_off"), disabled: isDisabled },
+            {
+              id: "mask",
+              label: t("settings.privacy_masking_mask"),
+              disabled: isDisabled || isCloudMaskingBlocked("mask", maskingCeiling),
+            },
+            {
+              id: "strict",
+              label: t("settings.privacy_masking_strict"),
+              disabled: isDisabled || isCloudMaskingBlocked("strict", maskingCeiling),
+            },
+            {
+              id: "off",
+              label: t("settings.privacy_masking_off"),
+              disabled: isDisabled || isCloudMaskingBlocked("off", maskingCeiling),
+            },
           ]}
         />
+        {maskingRestricted && maskingCeiling && (
+          <div className="ws-note ws-note-warn" role="status" data-testid="cloud-masking-workspace-notice">
+            <Icon name="lock" size={15} />
+            <span>
+              {t("settings.privacy_cloud_masking_workspace_restricted", {
+                mode: cloudMaskingLabel(maskingCeiling),
+              })}
+            </span>
+          </div>
+        )}
       </div>
       <div className="set-privacy-control">
         <div className="set-mode-text">
@@ -78,12 +121,38 @@ export function CloudPrivacyControls({
           value={imagePolicy}
           onChange={setImagePolicy}
           options={[
-            { id: "ask", label: t("settings.privacy_images_ask"), disabled: isDisabled },
-            { id: "strip", label: t("settings.privacy_images_strip"), disabled: isDisabled },
-            { id: "allow", label: t("settings.privacy_images_allow"), disabled: isDisabled },
-            { id: "block", label: t("settings.privacy_images_block"), disabled: isDisabled },
+            {
+              id: "ask",
+              label: t("settings.privacy_images_ask"),
+              disabled: isDisabled || isCloudImagePolicyBlocked("ask", imageCeiling),
+            },
+            {
+              id: "strip",
+              label: t("settings.privacy_images_strip"),
+              disabled: isDisabled || isCloudImagePolicyBlocked("strip", imageCeiling),
+            },
+            {
+              id: "allow",
+              label: t("settings.privacy_images_allow"),
+              disabled: isDisabled || isCloudImagePolicyBlocked("allow", imageCeiling),
+            },
+            {
+              id: "block",
+              label: t("settings.privacy_images_block"),
+              disabled: isDisabled || isCloudImagePolicyBlocked("block", imageCeiling),
+            },
           ]}
         />
+        {imageRestricted && imageCeiling && (
+          <div className="ws-note ws-note-warn" role="status" data-testid="cloud-images-workspace-notice">
+            <Icon name="lock" size={15} />
+            <span>
+              {t("settings.privacy_cloud_images_workspace_restricted", {
+                policy: cloudImageLabel(imageCeiling),
+              })}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

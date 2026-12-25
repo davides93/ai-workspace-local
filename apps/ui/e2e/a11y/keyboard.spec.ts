@@ -676,4 +676,97 @@ test.describe("keyboard", () => {
     await assertFocusedNotBody("KeyValueEditor delete last");
     await expect(kveAdd).toBeFocused();
   });
+
+  for (const vp of [
+    { name: "desktop 1440x900", width: 1440, height: 900 },
+    { name: "mobile 390x844", width: 390, height: 844 },
+    { name: "mobile 320x640", width: 320, height: 640 },
+  ]) {
+    test(`user message toolbar aligns under user bubble and stays unobscured by reasoning (${vp.name})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await openApp(page, "/chat/ses_pdf");
+
+      const userMsg = page.locator(".ws-msg.ws-user").first();
+      const bubble = userMsg.locator(".ws-bubble-user");
+      const tools = userMsg.locator(".ws-msg-tools.ws-msg-tools-user");
+      const branchBtn = tools.getByRole("button", { name: "Crea un branch da questo messaggio" });
+      const reasoning = page.locator("details.ws-reasoning").first();
+
+      await expect(bubble).toBeVisible();
+      await expect(reasoning).toBeVisible();
+
+      await branchBtn.focus();
+      await expect(branchBtn).toBeFocused();
+      await branchBtn.scrollIntoViewIfNeeded();
+
+      // Wait for opacity transition on :focus-within to settle so hit-testing sees the active toolbar.
+      await expect
+        .poll(() =>
+          tools.evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return { opacity: cs.opacity, pointerEvents: cs.pointerEvents, zIndex: cs.zIndex };
+          }),
+        )
+        .toEqual({ opacity: "1", pointerEvents: "auto", zIndex: "1" });
+
+      const metrics = await page.evaluate(() => {
+        const msg = document.querySelector(".ws-msg.ws-user");
+        const bbl = msg?.querySelector(".ws-bubble-user");
+        const bar = msg?.querySelector(".ws-msg-tools.ws-msg-tools-user");
+        const btn = document.activeElement as HTMLElement | null;
+        const rsn = document.querySelector("details.ws-reasoning");
+        if (!bbl || !bar || !btn || !rsn) return null;
+
+        const bblRect = bbl.getBoundingClientRect();
+        const barRect = bar.getBoundingClientRect();
+        const btnRect = btn.getBoundingClientRect();
+        const rsnRect = rsn.getBoundingClientRect();
+
+        const points = [
+          { name: "center", x: btnRect.left + btnRect.width / 2, y: btnRect.top + btnRect.height / 2 },
+          { name: "top-left", x: btnRect.left + 2, y: btnRect.top + 2 },
+          { name: "top-right", x: btnRect.right - 2, y: btnRect.top + 2 },
+          { name: "bottom-left", x: btnRect.left + 2, y: btnRect.bottom - 2 },
+          { name: "bottom-right", x: btnRect.right - 2, y: btnRect.bottom - 2 },
+        ];
+
+        const hits = points.map((p) => {
+          const el = document.elementFromPoint(p.x, p.y);
+          return {
+            name: p.name,
+            hitsButton: !!el && (el === btn || btn.contains(el)),
+            hitsReasoning: !!el && rsn.contains(el),
+            hitTag: el?.tagName.toLowerCase() ?? "null",
+            hitClass: el instanceof HTMLElement ? el.className : "",
+          };
+        });
+
+        return {
+          btnWidth: btnRect.width,
+          btnHeight: btnRect.height,
+          btnRightDelta: Math.abs(btnRect.right - bblRect.right),
+          barRightDelta: Math.abs(barRect.right - bblRect.right),
+          btnBottomToReasoningTop: rsnRect.top - btnRect.bottom,
+          hits,
+        };
+      });
+
+      expect(metrics).not.toBeNull();
+      // WCAG 2.2 SC 2.5.8 Target Size (Minimum): >= 24x24 CSS px.
+      expect(metrics!.btnWidth).toBeGreaterThanOrEqual(24);
+      expect(metrics!.btnHeight).toBeGreaterThanOrEqual(24);
+      // Right-aligned under .ws-bubble-user (not detached to left: -4px).
+      expect(metrics!.btnRightDelta).toBeLessThanOrEqual(2);
+      expect(metrics!.barRightDelta).toBeLessThanOrEqual(2);
+      // Full vertical clearance for the 28px button and its 4px focus outline above details.ws-reasoning.
+      expect(metrics!.btnBottomToReasoningTop).toBeGreaterThanOrEqual(3.5);
+      // WCAG 2.2 SC 2.4.12 Focus Not Obscured (Enhanced): all 5 hit-test points resolve to the button.
+      for (const h of metrics!.hits) {
+        expect(h.hitsReasoning, `${h.name} must not be obscured by details.ws-reasoning`).toBe(false);
+        expect(h.hitsButton, `${h.name} hit ${h.hitTag}.${h.hitClass} instead of branch button`).toBe(true);
+      }
+    });
+  }
 });
