@@ -106,6 +106,9 @@ pub struct TtsStatus {
     pub engine: String,
     /// A neural engine can speak (for at least one language).
     pub neural: bool,
+    /// The resolved active neural engine targets a non-loopback (remote) server.
+    #[serde(default)]
+    pub remote: bool,
     /// Human description, e.g. "Piper · it_IT-paola-medium".
     pub backend: Option<String>,
     /// Why a neural engine is not available, or what to do to enable it.
