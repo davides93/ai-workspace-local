@@ -604,4 +604,8 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
     "This chat uses {chat}, which is looser: it does not become the default. You can change it later in Agents.",
   "chat.salva_come_assistente_solo_proprietario": "Only the owner of this device can save new assistants.",
   "chat.corrispondenze_ricerca": "{n} matches",
+  "chat.allega_pagina_web": "Attach webpage",
+  "chat.recupero_pagina_web": "Fetching webpage…",
+  "chat.pagina_web_allegata": "Attached webpage: {title}",
+  "chat.impossibile_allegare_pagina_web": "Couldn't attach webpage: {error}",
 } as const;

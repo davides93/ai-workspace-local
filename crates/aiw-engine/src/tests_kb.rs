@@ -52,13 +52,13 @@ fn col(e: &Engine, name: &str) -> aiw_core::api::KbCollection {
 }
 
 async fn add_files(e: &Engine, c: &str, files: Vec<AttachmentUpload>) -> aiw_core::api::KbJob {
-    let r = e.kb_add(c, KbAddBody { files: Some(files), path: None }, true).await.unwrap();
+    let r = e.kb_add(c, KbAddBody { files: Some(files), path: None, urls: None }, true).await.unwrap();
     e.kb_wait_idle().await;
     e.kb_job(&r.job.id).unwrap()
 }
 
 async fn add_path(e: &Engine, c: &str, path: &std::path::Path) -> aiw_core::api::KbJob {
-    let r = e.kb_add(c, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()) }, true).await.unwrap();
+    let r = e.kb_add(c, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()), urls: None }, true).await.unwrap();
     e.kb_wait_idle().await;
     e.kb_job(&r.job.id).unwrap()
 }
@@ -270,7 +270,7 @@ async fn unsupported_empty_damaged_and_scanned_files_are_reported_and_the_rest_g
 async fn upload_limits_are_the_chat_attachment_limits_with_their_own_words() {
     let (e, _d, _w) = engine(vec![]).await;
     let c = col(&e, "Limiti");
-    let add = |files: Vec<AttachmentUpload>| e.kb_add(&c.id, KbAddBody { files: Some(files), path: None }, true);
+    let add = |files: Vec<AttachmentUpload>| e.kb_add(&c.id, KbAddBody { files: Some(files), path: None, urls: None }, true);
     let many: Vec<_> = (0..9).map(|i| up(&format!("{i}.txt"), b"x y z")).collect();
     let err = add(many).await.unwrap_err();
     assert!(matches!(&err, Error::Invalid(m) if m.contains("al massimo 8 file per volta")), "{err}");
@@ -282,10 +282,10 @@ async fn upload_limits_are_the_chat_attachment_limits_with_their_own_words() {
     assert!(matches!(add(vec![]).await, Err(Error::Invalid(_))));
     assert!(matches!(e.kb_add(&c.id, KbAddBody::default(), true).await, Err(Error::Invalid(_))));
     assert!(matches!(
-        e.kb_add("nessuna", KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: None }, true).await,
+        e.kb_add("nessuna", KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: None, urls: None }, true).await,
         Err(Error::NotFound(_))
     ));
-    let both = KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: Some("/tmp".into()) };
+    let both = KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: Some("/tmp".into()), urls: None };
     assert!(matches!(e.kb_add(&c.id, both, true).await, Err(Error::Invalid(_))));
 }
 
@@ -330,13 +330,21 @@ async fn a_folder_is_walked_a_changed_file_replaces_its_document_and_skips_are_r
 
     // A path that is not there or is not absolute is a clear error.
     let err = e
-        .kb_add(&c.id, KbAddBody { files: None, path: Some(root.join("non-esiste-proprio").to_string_lossy().into_owned()) }, true)
+        .kb_add(
+            &c.id,
+            KbAddBody { files: None, path: Some(root.join("non-esiste-proprio").to_string_lossy().into_owned()), urls: None },
+            true,
+        )
         .await
         .unwrap_err();
     assert!(matches!(&err, Error::NotFound(m) if m.contains("non esiste")), "{err}");
-    assert!(matches!(e.kb_add(&c.id, KbAddBody { files: None, path: Some("relativo/x".into()) }, true).await, Err(Error::Invalid(_))));
+    assert!(matches!(
+        e.kb_add(&c.id, KbAddBody { files: None, path: Some("relativo/x".into()), urls: None }, true).await,
+        Err(Error::Invalid(_))
+    ));
     // A caller that must not read this computer's files is refused.
-    let denied = e.kb_add(&c.id, KbAddBody { files: None, path: Some(root.to_string_lossy().into_owned()) }, false).await.unwrap_err();
+    let denied =
+        e.kb_add(&c.id, KbAddBody { files: None, path: Some(root.to_string_lossy().into_owned()), urls: None }, false).await.unwrap_err();
     assert!(matches!(denied, Error::Denied(_)));
 
     // Reindex reads the files again: the changed ones are replaced, a missing one is reported.
@@ -368,7 +376,7 @@ async fn a_job_can_be_cancelled_and_nothing_is_left_half_done() {
     let (e, _d, _w) = engine(vec![]).await;
     let c = col(&e, "Annulla");
     let files: Vec<_> = (0..8).map(|i| up(&format!("n{i}.txt"), format!("nota numero {i}").as_bytes())).collect();
-    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None }, true).await.unwrap();
+    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None, urls: None }, true).await.unwrap();
     assert_eq!((r.job.state.as_str(), r.job.total), ("running", 8));
     e.kb_cancel(&r.job.id).unwrap();
     e.kb_wait_idle().await;
@@ -387,7 +395,7 @@ async fn an_upload_job_can_be_cancelled_while_it_is_running() {
     let (e, _d, _w) = engine(vec![]).await;
     let c = col(&e, "Annulla in corso");
     let files: Vec<_> = (0..8).map(|i| up(&format!("n{i}.txt"), format!("nota numero {i}").as_bytes())).collect();
-    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None }, true).await.unwrap();
+    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None, urls: None }, true).await.unwrap();
     while e.kb_job(&r.job.id).is_some_and(|j| j.state == "running" && j.current.is_none()) {
         tokio::task::yield_now().await;
     }
@@ -449,7 +457,10 @@ async fn multi_document_batch_ingestion_preserves_counters_and_flushes_on_cancel
     for i in 0..40 {
         std::fs::write(dir2.path().join(format!("f_{i:02}.txt")), format!("documento annullabile foglio{i:02}z")).unwrap();
     }
-    let r = e.kb_add(&c2.id, KbAddBody { files: None, path: Some(dir2.path().to_string_lossy().into_owned()) }, true).await.unwrap();
+    let r = e
+        .kb_add(&c2.id, KbAddBody { files: None, path: Some(dir2.path().to_string_lossy().into_owned()), urls: None }, true)
+        .await
+        .unwrap();
     // Wait until at least one file has started preparing, then cancel.
     for _ in 0..100 {
         if e.kb_job(&r.job.id).is_some_and(|j| j.current.is_some()) {
@@ -845,7 +856,7 @@ async fn multi_word_search_uses_and_only_when_candidates_are_satisfied() {
         std::fs::write(dir.path().join(format!("both_{i:02}.txt")), format!("alpha beta documento numero {i}")).unwrap();
     }
     std::fs::write(dir.path().join("only_alpha.txt"), "alpha alpha alpha alpha alpha").unwrap();
-    e.kb_add(&c.id, KbAddBody { files: None, path: Some(dir.path().to_string_lossy().into_owned()) }, true).await.unwrap();
+    e.kb_add(&c.id, KbAddBody { files: None, path: Some(dir.path().to_string_lossy().into_owned()), urls: None }, true).await.unwrap();
     e.kb_wait_idle().await;
 
     let found = e.kb_search_scoped("alpha beta", None, 10, &[], Embedder::Off).await.unwrap();
@@ -1146,9 +1157,13 @@ async fn watched_folder_persists_across_restart_and_delta_syncs_add_modify_delet
         let e = Engine::new(opts()).await.unwrap();
         let col = e.kb_create_collection(KbCollectionCreate { name: "Living".into(), description: None }).unwrap();
         // Also upload a regular document (UPLOADED_SOURCE) to prove folder pruning never touches uploads.
-        e.kb_add(&col.id, KbAddBody { files: Some(vec![up("uploaded.txt", b"Uploaded note about solar panels.")]), path: None }, true)
-            .await
-            .unwrap();
+        e.kb_add(
+            &col.id,
+            KbAddBody { files: Some(vec![up("uploaded.txt", b"Uploaded note about solar panels.")]), path: None, urls: None },
+            true,
+        )
+        .await
+        .unwrap();
         e.kb_wait_idle().await;
 
         let res = e
@@ -1417,4 +1432,199 @@ async fn a_file_renamed_over_another_takes_its_place() {
     assert_eq!(resync(&e, &col, &folder_id).await, (vec!["current.txt".to_string()], "ok".to_string()));
     assert_eq!(e.kb_search("800", Some(&col), 5).await.unwrap().hits.len(), 1);
     assert!(e.kb_search("700", Some(&col), 5).await.unwrap().hits.is_empty());
+}
+
+#[tokio::test]
+async fn url_ingestion_blocks_ssrf_schemes_allowlist_and_local_only_privacy() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "WebSecurity");
+
+    // Local listener to prove zero unauthorized HTTP requests reach loopback targets.
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let app = axum::Router::new().route(
+        "/secret",
+        axum::routing::get(move || {
+            let h = hits_srv.clone();
+            async move {
+                h.fetch_add(1, Ordering::SeqCst);
+                "secret"
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    // Validation: empty, >8 URLs, and mixing urls with files/path fail with Error::Invalid.
+    assert!(matches!(e.kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec![]) }, true).await, Err(Error::Invalid(_))));
+    let too_many: Vec<String> = (0..9).map(|i| format!("https://docs.example.com/{i}")).collect();
+    assert!(matches!(e.kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(too_many) }, true).await, Err(Error::Invalid(_))));
+    let mixed = KbAddBody { files: Some(vec![up("a.txt", b"hi")]), path: None, urls: Some(vec!["https://docs.example.com/".into()]) };
+    assert!(matches!(e.kb_add(&c.id, mixed, true).await, Err(Error::Invalid(_))));
+
+    // SSRF & scheme blocking on both kb_add and kb_fetch_url: zero requests sent.
+    for blocked in [
+        format!("http://127.0.0.1:{port}/secret"),
+        "http://192.168.1.10/admin".into(),
+        "http://169.254.169.254/latest/meta-data/".into(),
+        "http://[::1]:7777/api/kill".into(),
+        "file:///etc/passwd".into(),
+        "ftp://example.com/file.txt".into(),
+    ] {
+        let err = e.kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec![blocked.clone()]) }, true).await.unwrap_err();
+        assert!(matches!(err, Error::Denied(_)), "expected Denied for {blocked}, got {err:?}");
+        let err2 = e.kb_fetch_url(&blocked).await.unwrap_err();
+        assert!(matches!(err2, Error::Denied(_)), "expected Denied from kb_fetch_url for {blocked}, got {err2:?}");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "blocked loopback URL must never receive a request");
+
+    // Domain allowlist enforcement (`network.allow_domains`).
+    e.set_config("global", "network.allow_domains", json!(["allowed.example.org"])).unwrap();
+    let err = e
+        .kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec!["https://other.example.com/doc".into()]) }, true)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "domain outside network.allow_domains must be Denied: {err:?}");
+    let err2 = e.kb_fetch_url("https://other.example.com/doc").await.unwrap_err();
+    assert!(matches!(err2, Error::Denied(_)), "kb_fetch_url outside network.allow_domains must be Denied: {err2:?}");
+
+    // Strict local-only privacy (`privacy.allow_cloud_models = false`) blocks outbound URL fetches.
+    e.set_config("global", "network.allow_domains", json!([])).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = e
+        .kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec!["https://docs.example.com/guide".into()]) }, true)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "Local only must block kb_add urls: {err:?}");
+    let err2 = e.kb_fetch_url("https://docs.example.com/guide").await.unwrap_err();
+    assert!(matches!(err2, Error::Denied(_)), "Local only must block kb_fetch_url: {err2:?}");
+
+    srv.abort();
+}
+
+#[tokio::test]
+async fn url_ingestion_extracts_html_markdown_deduplicates_replaces_and_skips_reindex() {
+    use crate::store::KbIngestOutcome;
+    use aiw_tools::web::Vetted;
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "Docs");
+
+    let version = Arc::new(AtomicUsize::new(1));
+    let v_srv = version.clone();
+    let app = axum::Router::new()
+        .route("/start", axum::routing::get(|| async { (StatusCode::FOUND, [(header::LOCATION, "/guide")]) }))
+        .route(
+            "/guide",
+            axum::routing::get(move || {
+                let v = v_srv.load(Ordering::SeqCst);
+                async move {
+                    let body = if v == 1 {
+                        "<html><head><title>Authentication &amp; Tokens</title><style>body{}</style></head>\
+                         <body><h1>OAuth Guide</h1><p>Use bearer tokens for API authentication.</p>\
+                         <script>alert('xss')</script></body></html>"
+                    } else {
+                        "<html><head><title>Authentication &amp; Tokens</title></head>\
+                         <body><h1>OAuth Guide</h1><p>Use mTLS certificates for API authentication.</p></body></html>"
+                    };
+                    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+                }
+            }),
+        )
+        .route(
+            "/notes.md",
+            axum::routing::get(|| async {
+                ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], "# Release Notes\n\nAdded single-page URL ingestion.")
+            }),
+        )
+        .route("/bounce-local", axum::routing::get(|| async { (StatusCode::FOUND, [(header::LOCATION, "http://127.0.0.1:9/internal")]) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let allow_test_srv = move |u: String| async move {
+        let parsed = reqwest::Url::parse(&u).map_err(|err| Error::Invalid(err.to_string()))?;
+        Ok(Vetted { url: parsed, addrs: vec![] })
+    };
+
+    // 1. HTML ingestion via redirect -> canonical final URL as source, extracted title as name.
+    let start_url = format!("http://127.0.0.1:{port}/start");
+    let final_url = format!("http://127.0.0.1:{port}/guide");
+    let out1 = e.kb_ingest_url_with(&c.id, &start_url, allow_test_srv).await.unwrap();
+    assert_eq!(out1, KbIngestOutcome::Added);
+
+    let docs = e.kb_documents(&c.id).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].name, "Authentication & Tokens");
+    assert_eq!(docs[0].source, final_url);
+    assert_eq!(docs[0].mime, "text/html");
+    assert_eq!(docs[0].status, "ready");
+    let found = e.kb_search_scoped("bearer tokens", Some(&c.id), 5, &[], Embedder::Off).await.unwrap();
+    assert_eq!(found.hits.len(), 1);
+    assert!(!found.hits[0].text.contains("alert"), "script tags must be stripped");
+
+    // 2. Re-submitting unchanged URL reports Unchanged without creating duplicates.
+    let out2 = e.kb_ingest_url_with(&c.id, &final_url, allow_test_srv).await.unwrap();
+    assert_eq!(out2, KbIngestOutcome::Unchanged);
+    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 1);
+
+    // 3. Re-submitting modified page at the same URL reports Replaced and updates searchable passages.
+    version.store(2, Ordering::SeqCst);
+    let out3 = e.kb_ingest_url_with(&c.id, &final_url, allow_test_srv).await.unwrap();
+    assert_eq!(out3, KbIngestOutcome::Replaced);
+    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 1);
+    assert!(e.kb_search_scoped("bearer tokens", Some(&c.id), 5, &[], Embedder::Off).await.unwrap().hits.is_empty());
+    assert_eq!(e.kb_search_scoped("mTLS certificates", Some(&c.id), 5, &[], Embedder::Off).await.unwrap().hits.len(), 1);
+
+    // 4. Markdown page uses host + path fallback name.
+    let md_url = format!("http://127.0.0.1:{port}/notes.md");
+    let out4 = e.kb_ingest_url_with(&c.id, &md_url, allow_test_srv).await.unwrap();
+    assert_eq!(out4, KbIngestOutcome::Added);
+    let docs = e.kb_documents(&c.id).unwrap();
+    assert_eq!(docs.len(), 2);
+    assert_eq!(docs[1].name, "127.0.0.1/notes.md");
+    assert_eq!(docs[1].source, md_url);
+
+    // 5. kb_reindex skips http(s) sources so web snapshots keep their passages with zero skipped errors.
+    let re = e.kb_reindex(&c.id).unwrap();
+    e.kb_wait_idle().await;
+    let job = e.kb_job(&re.job.id).unwrap();
+    assert_eq!((job.total, job.skipped_total), (0, 0), "web sources must be skipped cleanly during local reindex: {job:?}");
+    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 2);
+
+    // 6. kb_fetch_url_with returns extracted readable text for inline chat #url attachment.
+    let fetched = e.kb_fetch_url_with(&start_url, allow_test_srv).await.unwrap();
+    assert_eq!(fetched.url, final_url);
+    assert_eq!(fetched.title, "Authentication & Tokens");
+    assert!(fetched.text.contains("mTLS certificates"));
+
+    // 7. Redirect hop to loopback is blocked when vetted by vet_url_policy_with.
+    let bounce_url = format!("http://127.0.0.1:{port}/bounce-local");
+    let bounce_expected = bounce_url.clone();
+    let err = e
+        .kb_fetch_url_with(&bounce_url, move |u| {
+            let expected = bounce_expected.clone();
+            async move {
+                if u == expected {
+                    Ok(Vetted { url: reqwest::Url::parse(&u).unwrap(), addrs: vec![] })
+                } else {
+                    aiw_tools::web::vet_url_with_domains(&u, &[]).await
+                }
+            }
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "redirect hop to loopback must be Denied: {err:?}");
+
+    srv.abort();
 }

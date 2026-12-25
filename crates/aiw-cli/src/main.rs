@@ -1317,8 +1317,10 @@ async fn kb_cmd(engine: &Engine, cmd: KbCmd) -> Result<()> {
             };
             for p in paths {
                 let path = std::fs::canonicalize(&p).with_context(|| format!("il percorso {} non esiste", p.display()))?;
-                let job =
-                    engine.kb_add(&col.id, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()) }, true).await?.job;
+                let job = engine
+                    .kb_add(&col.id, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()), urls: None }, true)
+                    .await?
+                    .job;
                 let mut shown = usize::MAX;
                 let done = loop {
                     let j = engine.kb_job(&job.id).unwrap_or_else(|| job.clone());

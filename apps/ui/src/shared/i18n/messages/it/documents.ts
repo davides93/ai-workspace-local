@@ -102,4 +102,9 @@ export const documentsIt = {
     "«{path}» non verrà più sincronizzata. I documenti già indicizzati e i file sul computer restano intatti.",
   "documents.cartella_scollegata": "Cartella scollegata",
   "documents.percorso_cartella": "Percorso della cartella",
+  "documents.aggiungi_pagina_web": "Aggiungi pagina web",
+  "documents.esempio_url": "https://docs.example.com/guida",
+  "documents.aggiungi_url": "Aggiungi URL",
+  "documents.hint_pagina_web":
+    "Recupera pagine pubbliche tramite il motore locale (un URL per riga). Gli indirizzi privati sono bloccati.",
 } as const;

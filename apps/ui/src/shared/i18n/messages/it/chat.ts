@@ -610,4 +610,8 @@ export const chatIt = {
   "chat.salva_come_assistente_solo_proprietario":
     "Solo il proprietario di questo dispositivo può salvare nuovi assistenti.",
   "chat.corrispondenze_ricerca": "{n} corrispondenze",
+  "chat.allega_pagina_web": "Allega pagina web",
+  "chat.recupero_pagina_web": "Recupero pagina web…",
+  "chat.pagina_web_allegata": "Pagina web allegata: {title}",
+  "chat.impossibile_allegare_pagina_web": "Impossibile allegare la pagina web: {error}",
 } as const;

@@ -4,6 +4,7 @@ import type {
   AttachmentUpload,
   KbCollection,
   KbDocument,
+  KbFetchUrlResult,
   KbHit,
   KbJob,
   KbSearchBody,
@@ -374,6 +375,71 @@ export function addPath(key: string, raw: string): { job: KbJob } {
   jobs.unshift(job);
   run(job, items);
   return { job: clone(job) };
+}
+
+const PRIVATE_HOST_RE =
+  /^(localhost|.*\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|169\.254\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|0\.0\.0\.0|\[::1\]|::1)$/i;
+
+function vetMockUrl(raw: string): URL {
+  const trimmed = raw.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ApiError(400, `URL non valido: ${trimmed}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new ApiError(403, "solo URL http/https");
+  }
+  if (!parsed.hostname) {
+    throw new ApiError(400, "URL senza host");
+  }
+  if (PRIVATE_HOST_RE.test(parsed.hostname)) {
+    throw new ApiError(403, `${parsed.hostname} è un indirizzo locale o privato`);
+  }
+  return parsed;
+}
+
+function mockPageFromUrl(parsed: URL): KbFetchUrlResult {
+  const slug = parsed.pathname.split("/").filter(Boolean).pop() ?? "";
+  const title = slug
+    ? slug
+        .replace(/[-_]+/g, " ")
+        .replace(/\.[a-z0-9]+$/i, "")
+        .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    : parsed.hostname;
+  const text = `${title}\n\nContenuto estratto in modalità demo da ${parsed.toString()}.`;
+  return {
+    url: parsed.toString(),
+    title,
+    mime: "text/html",
+    text,
+    size: new TextEncoder().encode(text).length,
+  };
+}
+
+export function addUrls(key: string, rawUrls: string[]): { job: KbJob } {
+  const c = find(key);
+  const cleaned = [...new Set(rawUrls.map((u) => u.trim()).filter(Boolean))];
+  if (cleaned.length === 0) throw new ApiError(400, "Inserisci almeno un indirizzo web (http:// o https://).");
+  if (cleaned.length > MAX_ATTACHMENTS)
+    throw new ApiError(400, `Puoi aggiungere al massimo ${MAX_ATTACHMENTS} indirizzi web per volta.`);
+  const pages = cleaned.map((u) => mockPageFromUrl(vetMockUrl(u)));
+  const items: Item[] = pages.map((p) => ({
+    name: p.title,
+    source: p.url,
+    mime: p.mime,
+    size: p.size,
+    text: p.text,
+  }));
+  const job = newJob(c.id, items.length);
+  jobs.unshift(job);
+  run(job, items);
+  return { job: clone(job) };
+}
+
+export function fetchUrl(raw: string): KbFetchUrlResult {
+  return mockPageFromUrl(vetMockUrl(raw));
 }
 
 export function reindex(key: string): { job: KbJob } {

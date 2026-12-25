@@ -102,4 +102,9 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
     "“{path}” will no longer sync automatically. Indexed documents and files on disk are left untouched.",
   "documents.cartella_scollegata": "Folder unlinked",
   "documents.percorso_cartella": "Folder path",
+  "documents.aggiungi_pagina_web": "Add web page",
+  "documents.esempio_url": "https://docs.example.com/guide",
+  "documents.aggiungi_url": "Add URL",
+  "documents.hint_pagina_web":
+    "Fetches public pages through the local engine (one URL per line). Private addresses are blocked.",
 };

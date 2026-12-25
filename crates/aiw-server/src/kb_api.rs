@@ -61,6 +61,10 @@ pub(crate) async fn search(State(s): State<AppState>, Json(b): Json<KbSearchBody
     ok(s.engine.kb_search(&b.query, b.collection.as_deref(), b.max_results.unwrap_or(5)).await?)
 }
 
+pub(crate) async fn fetch_url(State(s): State<AppState>, Json(b): Json<KbFetchUrlBody>) -> ApiResult<KbFetchUrlResult> {
+    ok(s.engine.kb_fetch_url(&b.url).await?)
+}
+
 pub(crate) async fn status(State(s): State<AppState>, IsLocal(local): IsLocal) -> ApiResult<KbStatus> {
     let mut st = s.engine.kb_status();
     st.local = local;

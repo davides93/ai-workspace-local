@@ -429,6 +429,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/kb/documents/{id}", delete(kb_api::delete_document))
         .route("/api/kb/jobs/{id}/cancel", post(kb_api::cancel_job))
         .route("/api/kb/search", post(kb_api::search))
+        .route("/api/kb/fetch-url", post(kb_api::fetch_url))
         .route("/api/memories", get(memories).post(create_memory).delete(delete_all_memories))
         .route("/api/memories/{id}", patch(patch_memory).delete(delete_memory))
         .route("/api/memories/{id}/forget", post(forget_memory))

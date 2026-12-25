@@ -110,6 +110,15 @@ export function useAddPath() {
   });
 }
 
+export function useAddUrls() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { collectionId: string; urls: string[] }) => api.addKbUrls(v.collectionId, v.urls),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }),
+  });
+}
+
 export function useReindex() {
   const api = useApi();
   const qc = useQueryClient();

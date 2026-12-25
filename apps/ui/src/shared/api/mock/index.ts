@@ -1759,6 +1759,12 @@ export class MockTransport implements Transport {
   async addKbPath(collectionId: string, path: string) {
     return kb.addPath(collectionId, path);
   }
+  async addKbUrls(collectionId: string, urls: string[]) {
+    return kb.addUrls(collectionId, urls);
+  }
+  async fetchKbUrl(url: string) {
+    return kb.fetchUrl(url);
+  }
   async reindexKbCollection(collectionId: string) {
     return kb.reindex(collectionId);
   }

@@ -75,6 +75,7 @@ import type {
   KbCollectionCreate,
   KbCollectionPatch,
   KbDocument,
+  KbFetchUrlResult,
   KbSearchBody,
   KbSearchResult,
   KbStatus,
@@ -406,6 +407,10 @@ export interface Transport {
   deleteKbWatchedFolder(id: string): Promise<void>;
   /** Triggers an immediate incremental sync for a watched folder (local host only). */
   syncKbWatchedFolder(id: string): Promise<KbAddResult>;
+  /** Public web page URLs (up to 8 per call) fetched by the backend engine; the work goes on in the background. */
+  addKbUrls(collectionId: string, urls: string[]): Promise<KbAddResult>;
+  /** Fetches a single public web page through the backend anti-SSRF fetcher for inline chat attachment. */
+  fetchKbUrl(url: string): Promise<KbFetchUrlResult>;
   /** Reads the files again and computes the vectors again. */
   reindexKbCollection(collectionId: string): Promise<KbAddResult>;
   deleteKbDocument(id: string): Promise<void>;

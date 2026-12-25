@@ -88,7 +88,10 @@ fn write_corpus(dir: &std::path::Path, rng: &mut Rng, vocab: &[String], docs: us
 
 /// Indexes a folder the way the "add a folder" button does, and waits for the job to finish.
 async fn add_folder(engine: &Engine, collection: &str, dir: &std::path::Path) {
-    let r = engine.kb_add(collection, KbAddBody { files: None, path: Some(dir.to_string_lossy().into_owned()) }, true).await.unwrap();
+    let r = engine
+        .kb_add(collection, KbAddBody { files: None, path: Some(dir.to_string_lossy().into_owned()), urls: None }, true)
+        .await
+        .unwrap();
     engine.kb_wait_idle().await;
     let job = engine.kb_job(&r.job.id).unwrap();
     assert_eq!(job.state, "done", "indexing the synthetic corpus failed: {job:?}");
