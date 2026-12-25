@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useApi, useOptionalApi } from "../../shared/api/context";
 import type {
@@ -19,10 +19,12 @@ import type {
   WebSearchMode,
 } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
-import { ignoreNotFound } from "../../shared/lib/errors";
+import { errorMessage, ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { withoutRating, withRating } from "./model/feedback";
+import { claimRunFailure, inSessionOrder, openRunWrites, RUN_WRITE_KEY } from "./runWrites";
+
 export function useSessions(query?: SessionsQuery) {
   const api = useApi();
   return useQuery({
@@ -154,12 +156,22 @@ export function useRenameSession() {
   });
 }
 
+/** A save that failed is reported by the start waiting for it, else here: once either way. */
+function reportRunWrite(qc: QueryClient) {
+  return (error: unknown, v: { id: string; patch?: SessionPatchInput }) => {
+    if (!claimRunFailure(qc, v, error)) toast(errorMessage(error), "crit");
+  };
+}
+
 /** Switches the model of an open conversation (`null`: back to the agent's own); the next runs use it. */
 export function useSetSessionProfile() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; profile: string | null }) => api.setSessionProfile(v.id, v.profile),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; profile: string | null }) =>
+      inSessionOrder(qc, v.id, () => api.setSessionProfile(v.id, v.profile)),
+    onError: reportRunWrite(qc),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -207,8 +219,12 @@ export function useBranchSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string } & BranchSessionInput) =>
-      api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic }),
+    mutationFn: (v: { id: string } & BranchSessionInput) => {
+      const branch = () =>
+        api.branchSession(v.id, { fork_message_id: v.fork_message_id, title: v.title, mode: v.mode, topic: v.topic });
+      // The branch copies mode, model and routing: not before the ones just chosen are saved.
+      return openRunWrites(qc, v.id)?.then(branch) ?? branch();
+    },
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       if (s.ephemeral) return;
@@ -223,7 +239,10 @@ export function useSetSessionMode() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; mode: PolicyMode | null }) => api.setSessionMode(v.id, v.mode),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; mode: PolicyMode | null }) =>
+      inSessionOrder(qc, v.id, () => api.setSessionMode(v.id, v.mode)),
+    onError: reportRunWrite(qc),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -239,7 +258,11 @@ export function useSetSessionRoutingMode() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; routingMode: RoutingMode | null }) => api.setSessionRoutingMode(v.id, v.routingMode),
+    mutationKey: RUN_WRITE_KEY,
+    // A queue of its own: the running answer reads the routing as it goes, a restriction must not wait for other saves.
+    mutationFn: (v: { id: string; routingMode: RoutingMode | null }) =>
+      inSessionOrder(qc, `${v.id}/routing`, () => api.setSessionRoutingMode(v.id, v.routingMode)),
+    onError: reportRunWrite(qc),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -255,7 +278,10 @@ export function usePatchSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { id: string; patch: SessionPatchInput }) => api.patchSession(v.id, v.patch),
+    mutationKey: RUN_WRITE_KEY,
+    mutationFn: (v: { id: string; patch: SessionPatchInput }) =>
+      inSessionOrder(qc, v.id, () => api.patchSession(v.id, v.patch)),
+    onError: reportRunWrite(qc),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));

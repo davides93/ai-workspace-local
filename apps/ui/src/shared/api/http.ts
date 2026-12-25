@@ -92,6 +92,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   OptimizeRequest,
@@ -328,7 +329,7 @@ export class HttpTransport implements Transport {
 
   runtimes = () => this.req<RuntimeInfo[]>("GET", "/runtimes");
   refreshRuntimes = () => this.req<RuntimeInfo[]>("POST", "/runtimes/refresh");
-  runtimeAction = (id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) =>
+  runtimeAction = (id: string, action: "start" | "stop" | "refresh" | "unload", opts?: { model?: string }) =>
     this.req<RuntimeInfo>("POST", `/runtimes/${enc(id)}/${action}`, opts ?? {});
   updateRuntimeSettings = (id: string, settings: Record<string, unknown>) =>
     this.req<RuntimeInfo>("PUT", `/runtimes/${enc(id)}/settings`, settings);
@@ -373,6 +374,9 @@ export class HttpTransport implements Transport {
   cancelDownload = (id: string) => this.req<DownloadProgress>("POST", `/models/downloads/${enc(id)}/cancel`);
   clearDownload = (id: string) => this.req<void>("DELETE", `/models/downloads/${enc(id)}`);
   deleteModel = (id: string) => this.req<void>("DELETE", `/models/${enc(id)}`);
+  setModelLoadConfig = (id: string, config: ModelLoadConfig) =>
+    this.req<ModelLoadConfig | null>("PUT", `/models/${enc(id)}/load-config`, config);
+  deleteModelLoadConfig = (id: string) => this.req<void>("DELETE", `/models/${enc(id)}/load-config`);
 
   profiles = () => this.req<InferenceProfile[]>("GET", "/profiles");
   saveProfile = (p: InferenceProfile) => this.req<InferenceProfile>("PUT", `/profiles/${enc(p.id)}`, p);

@@ -94,6 +94,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   OptimizeRequest,
@@ -213,7 +214,11 @@ export interface Transport {
   runtimes(): Promise<RuntimeInfo[]>;
   /** Re-runs detection of every runtime (POST /api/runtimes/refresh). */
   refreshRuntimes(): Promise<RuntimeInfo[]>;
-  runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }): Promise<RuntimeInfo>;
+  runtimeAction(
+    id: string,
+    action: "start" | "stop" | "refresh" | "unload",
+    opts?: { model?: string },
+  ): Promise<RuntimeInfo>;
   updateRuntimeSettings(id: string, settings: Record<string, unknown>): Promise<RuntimeInfo>;
   runtimeLogs(id: string): Promise<string[]>;
   /** Steps and missing prerequisites of installing a runtime. */
@@ -261,6 +266,8 @@ export interface Transport {
   /** Removes a finished job from the list. */
   clearDownload(id: string): Promise<void>;
   deleteModel(id: string): Promise<void>;
+  setModelLoadConfig(id: string, config: ModelLoadConfig): Promise<ModelLoadConfig | null>;
+  deleteModelLoadConfig(id: string): Promise<void>;
 
   profiles(): Promise<InferenceProfile[]>;
   saveProfile(p: InferenceProfile): Promise<InferenceProfile>;

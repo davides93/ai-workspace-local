@@ -867,6 +867,23 @@ impl Engine {
                 let _ = e.connect_mcp(cfg).await;
             }
         });
+        // Idle local model reaper: checks every 30 s against `runtimes.idle_ttl_minutes`.
+        let e_reaper = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let mins = e_reaper.0.config.get("runtimes.idle_ttl_minutes").and_then(|v| v.as_u64()).unwrap_or(60);
+                if mins == 0 {
+                    continue;
+                }
+                let unloaded = e_reaper.0.runtimes.reap_idle(Duration::from_secs(mins.saturating_mul(60))).await;
+                if !unloaded.is_empty() {
+                    e_reaper.notify(WorkspaceTopic::System);
+                }
+            }
+        });
         // Workflow scheduler + periodic runtime detection.
         let e = self.clone();
         tokio::spawn(async move {
@@ -1215,6 +1232,9 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ runtimes
+    pub fn runtime_registry(&self) -> &RuntimeRegistry {
+        &self.0.runtimes
+    }
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
         self.runtimes_for(Locale::It)
     }
@@ -1245,6 +1265,7 @@ impl Engine {
                 self.0.runtimes.start_for(id, model, ctx, &adapters).await
             }
             "stop" => self.0.runtimes.stop(id).await,
+            "unload" => self.0.runtimes.unload(id).await,
             "refresh" => self.0.runtimes.refresh_one(id).await,
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;
@@ -1380,7 +1401,8 @@ impl Engine {
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
-        for p in candidates {
+        for mut p in candidates {
+            self.apply_saved_context(&mut p);
             match self.resolve_runtime_with_options(p, mode, want_vision) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
@@ -1509,7 +1531,8 @@ impl Engine {
         use aiw_core::api::AdviserTask;
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
+        if let Some(mut p) = adviser::auto_profile(task, &rec, allow_remote) {
+            self.apply_saved_context(&mut p);
             return Ok(p);
         }
         if task != AdviserTask::Vision {
@@ -1614,6 +1637,9 @@ impl Engine {
         if let Some(schema) = &a.output_schema {
             aiw_agent::schema::check_schema(schema).map_err(|e| Error::Invalid(format!("output_schema non valido: {e}")))?;
         }
+        if let Some(ov) = &a.inference_overrides {
+            ov.validate().map_err(Error::Invalid)?;
+        }
         // `auto:<task>` is resolved when a run starts: nothing to look up (or to be installed) yet.
         if adviser::parse_auto_profile(&a.inference_profile).is_none()
             && self.0.store.get_doc::<InferenceProfile>("profile", &a.inference_profile)?.is_none()
@@ -1642,6 +1668,9 @@ impl Engine {
             return Err(Error::Invalid(format!("documenti: la raccolta «{missing}» non esiste")));
         }
         let mut a = a;
+        if a.inference_overrides.as_ref().is_some_and(InferenceOverrides::is_empty) {
+            a.inference_overrides = None;
+        }
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
         let explicit_harness = a.harness.is_some();
@@ -1775,6 +1804,7 @@ impl Engine {
                     delegate_tools: vec![],
                     isolation: None,
                     harness: None,
+                    inference_overrides: None,
                 }
             }
         };
@@ -3602,6 +3632,7 @@ impl Engine {
             roles,
             hybrid,
             knowledge_collections: None,
+            response_format: None,
         }
     }
 
@@ -3927,12 +3958,23 @@ impl Engine {
                 .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
                 .map_err(|e| gone("il profilo", e))?,
         };
-        // Apply inference parameter override precedence: RunBody > Session > InferenceProfile.
+        // Apply inference parameter override precedence: RunBody > Session > AgentProfile > InferenceProfile.
+        let mut effective_response_format = None;
+        if let Some(agent_ov) = &agent.inference_overrides {
+            agent_ov.apply_to(&mut profile.params);
+            effective_response_format = agent_ov.response_format.clone();
+        }
         if let Some(sess_ov) = self.session_inference_overrides(session_id) {
             sess_ov.apply_to(&mut profile.params);
+            if sess_ov.response_format.is_some() {
+                effective_response_format = sess_ov.response_format;
+            }
         }
         if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
             run_ov.apply_to(&mut profile.params);
+            if run_ov.response_format.is_some() {
+                effective_response_format = run_ov.response_format.clone();
+            }
         }
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -4123,6 +4165,7 @@ impl Engine {
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
         run_input.web_search = self.effective_web_search(session_id, web_search);
+        run_input.response_format = effective_response_format;
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections
@@ -5327,15 +5370,20 @@ impl Engine {
     }
 
     /// Centralized backend-opening guard: enforces `privacy.allow_cloud_models` before opening any
-    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows.
+    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows, and merges
+    /// saved per-model load defaults underneath incoming profile/router `load` overrides
+    /// (`profile/router > model default > global runtime setting > manifest default`).
     pub(crate) async fn open_backend_with_privacy(
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        opts: aiw_runtimes::BackendOptions<'_>,
+        mut opts: aiw_runtimes::BackendOptions<'_>,
     ) -> Result<Arc<dyn ChatBackend>> {
         if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
             return Err(self.cloud_egress_blocked_error(runtime_id));
+        }
+        if let Some(cfg) = model.and_then(|m| self.model_load_config(m).ok().flatten()) {
+            opts.load = aiw_runtimes::LoadOverrides::from_model_config(&cfg).overlay(&opts.load);
         }
         self.0.runtimes.backend_for_with_privacy(runtime_id, model, opts).await
     }
@@ -5345,17 +5393,15 @@ impl Engine {
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
+        load: aiw_runtimes::LoadOverrides,
         adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
         self.open_backend_with_privacy(
             runtime_id,
             model,
             aiw_runtimes::BackendOptions {
-                ctx,
+                load,
                 adapters,
-                gpu_layers,
                 hooks: aiw_runtimes::PrivacyHooks::default(),
                 restart_policy: aiw_runtimes::RestartPolicy::Normal,
             },
@@ -5363,9 +5409,9 @@ impl Engine {
         .await
     }
 
-    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
+    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default overrides/adapters.
     pub(crate) async fn open_backend_simple(&self, runtime_id: &str, model: Option<&str>) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend(runtime_id, model, None, &[], None).await
+        self.open_backend(runtime_id, model, aiw_runtimes::LoadOverrides::default(), &[]).await
     }
 
     /// Resolves a gateway model name to a backend and the model to send to it.
@@ -5373,7 +5419,8 @@ impl Engine {
         match self.profile(model) {
             Ok(p) => {
                 self.ensure_runtime_allowed(&p.runtime_id, false)?;
-                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model));
+                let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model));
             }
             Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
@@ -5398,7 +5445,8 @@ impl Engine {
         }
         let p = self.fallback_profile()?;
         self.ensure_runtime_allowed(&p.runtime_id, false)?;
-        Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
+        let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+        Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the

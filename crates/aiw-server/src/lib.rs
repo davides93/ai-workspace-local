@@ -372,7 +372,8 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/models/downloads/{id}/cancel", post(cancel_download))
         .route("/api/models/downloads/{id}", delete(clear_download))
         // Model ids can contain `/` (`hf-cache:org/repo/file`): a catch-all keeps them whole.
-        .route("/api/models/{*id}", delete(delete_model))
+        // Also dispatches `PUT`/`DELETE /api/models/{*id}/load-config` for per-model load defaults.
+        .route("/api/models/{*id}", put(put_model_route).delete(delete_model_route))
         .route("/api/profiles", get(profiles))
         .route("/api/profiles/{id}", put(save_profile).delete(delete_profile))
         .route("/api/agents", get(agents))
@@ -917,9 +918,23 @@ async fn clear_download(State(s): State<AppState>, Path(id): Path<String>) -> Re
     s.engine.clear_download(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn delete_model(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn put_model_route(
+    State(s): State<AppState>,
+    Path(path): Path<String>,
+    Json(cfg): Json<ModelLoadConfig>,
+) -> ApiResult<ModelLoadConfig> {
+    let Some(id) = path.strip_suffix("/load-config") else {
+        return Err(Error::NotFound(format!("route /api/models/{path} non trovata")).into());
+    };
+    ok(s.engine.set_model_load_config(id, cfg)?)
+}
+async fn delete_model_route(State(s): State<AppState>, Path(path): Path<String>) -> Result<StatusCode, ApiError> {
+    if let Some(id) = path.strip_suffix("/load-config") {
+        s.engine.delete_model_load_config(id)?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let e = s.engine.clone();
-    tokio::task::spawn_blocking(move || e.delete_model(&id)).await.map_err(Error::other)??;
+    tokio::task::spawn_blocking(move || e.delete_model(&path)).await.map_err(Error::other)??;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn profiles(State(s): State<AppState>) -> ApiResult<Vec<InferenceProfile>> {

@@ -42,6 +42,7 @@ export function DocumentsView() {
             <section className="kb-main">
               {selected ? (
                 <CollectionDetailPanel
+                  key={selected.id}
                   collection={selected}
                   jobs={jobs}
                   developer={uiMode === "developer"}

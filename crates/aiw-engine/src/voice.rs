@@ -213,6 +213,7 @@ impl Engine {
             stt::Transcription { text, language: None }
         } else {
             let target = self.0.runtimes.stt_target(&choice.runtime, choice.model.as_deref()).await?;
+            let _in_use = self.0.runtimes.hold_use(&choice.runtime).await;
             stt::transcribe(http(), &target, &Audio { bytes: audio, mime, language: language.as_deref(), prompt: None }).await?
         };
         let elapsed_ms = started.elapsed().as_millis() as u64;

@@ -9,7 +9,7 @@ import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../sha
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
-import { hasSessionOverrides } from "../model/sessionOverrides";
+import { effectiveStructuredOutputMode, hasSessionOverrides } from "../model/sessionOverrides";
 /** Id of the «Browser» button: the chat gives the focus back to it when the panel closes. */
 export const BROWSER_BUTTON_ID = "ws-browser-btn";
 /** One fact about the session: icon, text, a tooltip and a spoken label so the icon is not the only cue. */
@@ -51,6 +51,10 @@ export const ChatHeader = memo(function ChatHeader({
   role,
   routing,
   cloudMasked = false,
+  localRuntimeState,
+  onEjectLocal,
+  ejectPending = false,
+  idleTtlMinutes,
   routingMode,
   usage,
   running,
@@ -75,6 +79,14 @@ export const ChatHeader = memo(function ChatHeader({
   routing?: "local" | "cloud";
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
+  /** Whether the active local runtime currently has a model loaded in RAM/VRAM or has been unloaded. */
+  localRuntimeState?: "loaded" | "unloaded";
+  /** One-click handler to unload the active local runtime from RAM/VRAM. */
+  onEjectLocal?: () => void;
+  /** True while the unload request is in flight. */
+  ejectPending?: boolean;
+  /** Configured idle auto-unload timeout in minutes (0 = disabled). */
+  idleTtlMinutes?: number;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
   routingMode?: { effective: RoutingMode; overridden: boolean; locked?: boolean };
   /** Live run usage telemetry; used to show a compact context fullness pill in simple mode. */
@@ -110,6 +122,13 @@ export const ChatHeader = memo(function ChatHeader({
 }) {
   const mode = modeInfo(session?.mode ?? agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
+  const structuredMode = effectiveStructuredOutputMode(session, agent);
+  const structuredLabel =
+    structuredMode === "json_schema"
+      ? t("chat.output_strutturato_json_schema")
+      : structuredMode === "json_object"
+        ? t("chat.output_strutturato_json_object")
+        : null;
   const openProposals = useOpenProposalCount();
   const ctxMax = usage?.context_max ?? profile?.params.context;
   const ctxUsed = usage?.context_used;
@@ -293,13 +312,15 @@ export const ChatHeader = memo(function ChatHeader({
             <Meta
               icon={routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : "device"}
               label={t("chat.destinazione_modello")}
-              tone={routing === "cloud" ? "warn" : "ok"}
+              tone={routing === "cloud" ? "warn" : localRuntimeState === "unloaded" ? "neutral" : "ok"}
               title={t(
                 routing === "cloud"
                   ? cloudMasked
                     ? "chat.badge_cloud_masked_hint"
                     : "chat.badge_cloud_hint"
-                  : "chat.badge_locale_hint",
+                  : localRuntimeState === "unloaded"
+                    ? "chat.badge_locale_unloaded_hint"
+                    : "chat.badge_locale_hint",
               )}
             >
               {t(
@@ -307,10 +328,38 @@ export const ChatHeader = memo(function ChatHeader({
                   ? cloudMasked
                     ? "chat.badge_cloud_masked"
                     : "chat.badge_cloud"
-                  : "chat.badge_locale",
+                  : localRuntimeState === "unloaded"
+                    ? "chat.badge_locale_unloaded"
+                    : "chat.badge_locale",
               )}
             </Meta>
           )}
+          {profile && routing === "local" && localRuntimeState === "loaded" && onEjectLocal && (
+            <li>
+              <button
+                type="button"
+                className="pill neutral pill-btn ws-eject-btn"
+                disabled={running || ejectPending}
+                onClick={onEjectLocal}
+                title={running ? t("chat.eject_disabled_running") : t("chat.eject_hint")}
+                data-testid="chat-eject-btn"
+              >
+                <Icon name="eject" size={13} />
+                <span>{t("chat.eject")}</span>
+              </button>
+            </li>
+          )}
+          {profile &&
+            routing === "local" &&
+            localRuntimeState === "loaded" &&
+            idleTtlMinutes !== undefined &&
+            idleTtlMinutes > 0 && (
+              <li className="ws-auto-unload-item">
+                <span className="ws-auto-unload" data-testid="chat-auto-unload">
+                  {t("chat.auto_unload_label", { m: idleTtlMinutes })}
+                </span>
+              </li>
+            )}
           {routingMode &&
             !routingMode.locked &&
             (routingMode.effective !== "local_only" || routingMode.overridden) &&
@@ -372,6 +421,19 @@ export const ChatHeader = memo(function ChatHeader({
               <span className="pill ws-topic-pill" title={`${t("chat.argomento")}: ${session.topic}`}>
                 <span className="sr-only">{t("chat.argomento")}: </span>
                 {session.topic}
+              </span>
+            </li>
+          )}
+          {structuredLabel && (
+            <li>
+              <span
+                className="pill ws-schema-pill"
+                data-testid="chat-schema-pill"
+                title={t("chat.output_strutturato_pill_hint", { mode: structuredLabel })}
+              >
+                <Icon name="braces" size={13} />
+                <span className="sr-only">{t("chat.output_strutturato")}: </span>
+                {structuredLabel}
               </span>
             </li>
           )}
