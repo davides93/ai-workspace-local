@@ -4,6 +4,7 @@
 use crate::extract::{Json, Path};
 use crate::{ok, ApiResult, AppState};
 use aiw_core::api::*;
+use aiw_core::Error;
 use axum::extract::State;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -30,34 +31,55 @@ pub(crate) struct ActivateBody {
 }
 
 pub(crate) async fn list(State(s): State<AppState>) -> ApiResult<Vec<HarnessSummary>> {
-    ok(s.engine.harness_list()?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.harness_list()).await.map_err(Error::other)??;
+    ok(out)
 }
 
 pub(crate) async fn summary(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<HarnessSummary> {
-    ok(s.engine.harness_summary(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.harness_summary(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 
 pub(crate) async fn import(State(s): State<AppState>, Json(b): Json<ImportBody>) -> ApiResult<HarnessSummary> {
-    let id = s.engine.harness_import_agent(&b.agent_id)?;
-    ok(s.engine.harness_summary(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        let id = e.harness_import_agent(&b.agent_id)?;
+        e.harness_summary(&id)
+    })
+    .await
+    .map_err(Error::other)??;
+    ok(out)
 }
 
 pub(crate) async fn version(State(s): State<AppState>, Path((id, n)): Path<(String, u32)>) -> ApiResult<HarnessVersionFiles> {
-    ok(s.engine.harness_version_files(&id, n)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.harness_version_files(&id, n)).await.map_err(Error::other)??;
+    ok(out)
 }
 
 pub(crate) async fn save(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<SaveBody>) -> ApiResult<Value> {
-    let n = s.engine.harness_save_files(&id, b.files, &b.origin, b.parent)?;
+    let e = s.engine.clone();
+    let n = tokio::task::spawn_blocking(move || e.harness_save_files(&id, b.files, &b.origin, b.parent)).await.map_err(Error::other)??;
     ok(json!({ "version": n }))
 }
 
 pub(crate) async fn activate(State(s): State<AppState>, Path(id): Path<String>, Json(b): Json<ActivateBody>) -> ApiResult<HarnessSummary> {
-    s.engine.harness_activate(&id, b.version, b.expected_active)?;
-    ok(s.engine.harness_summary(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        e.harness_activate(&id, b.version, b.expected_active)?;
+        e.harness_summary(&id)
+    })
+    .await
+    .map_err(Error::other)??;
+    ok(out)
 }
 
 pub(crate) async fn agent_binding(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<AgentHarnessBinding> {
-    ok(s.engine.agent_harness(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.agent_harness(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 
 pub(crate) async fn set_agent_binding(
@@ -65,5 +87,7 @@ pub(crate) async fn set_agent_binding(
     Path(id): Path<String>,
     Json(b): Json<AgentHarnessBinding>,
 ) -> ApiResult<AgentHarnessBinding> {
-    ok(s.engine.set_agent_harness(&id, b)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.set_agent_harness(&id, b)).await.map_err(Error::other)??;
+    ok(out)
 }

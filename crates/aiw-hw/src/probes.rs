@@ -1,9 +1,10 @@
 use crate::{run, unified_budget_mb};
-use aiw_core::api::Accelerator;
+use aiw_core::api::{Accelerator, AcceleratorMemory, DeviceProfile};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const T: Duration = Duration::from_secs(4);
+const T_TELEMETRY: Duration = Duration::from_secs(2);
 const T_WINDOWS: Duration = Duration::from_secs(8);
 
 fn acc(
@@ -14,7 +15,22 @@ fn acc(
     driver: Option<String>,
     details: Option<String>,
 ) -> Accelerator {
-    Accelerator { kind: kind.into(), name: name.into(), vendor: vendor.map(String::from), memory_mb, driver, details }
+    Accelerator {
+        kind: kind.into(),
+        name: name.into(),
+        vendor: vendor.map(String::from),
+        memory_mb,
+        memory_used_mb: None,
+        memory_free_mb: None,
+        driver,
+        details,
+    }
+}
+
+fn with_memory_usage(mut a: Accelerator, used_mb: Option<u64>, free_mb: Option<u64>) -> Accelerator {
+    a.memory_used_mb = used_mb;
+    a.memory_free_mb = free_mb;
+    a
 }
 
 pub fn form_factor(os: &str) -> String {
@@ -201,6 +217,37 @@ pub(crate) fn merge_vulkan(out: &mut Vec<Accelerator>, devices: &[VkDevice]) {
     }
 }
 
+// ------------------------------------------------------------------ NVIDIA
+
+/// One GPU row from `nvidia-smi --query-gpu=name,memory.total,memory.used,memory.free[,driver_version]`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct NvidiaCard {
+    pub name: String,
+    pub memory_mb: Option<u64>,
+    pub memory_used_mb: Option<u64>,
+    pub memory_free_mb: Option<u64>,
+    pub driver: Option<String>,
+}
+
+/// Parses CSV lines from `nvidia-smi --format=csv,noheader,nounits`.
+/// Accepts both the 5-column startup query (`name,memory.total,memory.used,memory.free,driver_version`)
+/// and the 4-column telemetry query (`name,memory.total,memory.used,memory.free`).
+pub(crate) fn parse_nvidia_smi(text: &str) -> Vec<NvidiaCard> {
+    let parse_mb = |s: Option<&&str>| s.and_then(|v| v.trim().parse::<u64>().ok());
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|line| {
+            let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+            let name = parts.first().copied().filter(|s| !s.is_empty()).unwrap_or("NVIDIA GPU").to_string();
+            let memory_mb = parse_mb(parts.get(1));
+            let memory_used_mb = parse_mb(parts.get(2));
+            let memory_free_mb = parse_mb(parts.get(3)).or_else(|| memory_mb.zip(memory_used_mb).map(|(t, u)| t.saturating_sub(u)));
+            let driver = parts.get(4).copied().filter(|d| !d.is_empty() && !d.eq_ignore_ascii_case("[n/a]")).map(|d| format!("driver {d}"));
+            NvidiaCard { name, memory_mb, memory_used_mb, memory_free_mb, driver }
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------------ ROCm
 
 /// One card of `rocm-smi --showproductname --showmeminfo vram --json`.
@@ -208,10 +255,12 @@ pub(crate) fn merge_vulkan(out: &mut Vec<Accelerator>, devices: &[VkDevice]) {
 pub(crate) struct RocmCard {
     pub name: String,
     pub vram_mb: Option<u64>,
+    pub vram_used_mb: Option<u64>,
+    pub vram_free_mb: Option<u64>,
 }
 
 /// Parses the JSON of `rocm-smi --showproductname --showmeminfo vram --json`:
-/// `{"card0": {"Card Series": "Radeon RX 7900 XTX", "VRAM Total Memory (B)": "25753026560"}, …}`.
+/// `{"card0": {"Card Series": "Radeon RX 7900 XTX", "VRAM Total Memory (B)": "25753026560", "VRAM Total Used Memory (B)": "1073741824"}, …}`.
 /// Key capitalisation differs between ROCm releases, so keys are compared case-insensitively.
 pub(crate) fn parse_rocm_smi(json: &str) -> Vec<RocmCard> {
     let Ok(serde_json::Value::Object(root)) = serde_json::from_str::<serde_json::Value>(json) else { return vec![] };
@@ -230,7 +279,9 @@ pub(crate) fn parse_rocm_smi(json: &str) -> Vec<RocmCard> {
                 .unwrap_or_else(|| "AMD Radeon GPU".into());
             let vram_mb =
                 get("vram total memory (b)").and_then(|b| b.trim().parse::<u64>().ok()).map(|b| b / (1024 * 1024)).filter(|m| *m > 0);
-            Some((idx, RocmCard { name, vram_mb }))
+            let vram_used_mb = get("vram total used memory (b)").and_then(|b| b.trim().parse::<u64>().ok()).map(|b| b / (1024 * 1024));
+            let vram_free_mb = vram_mb.zip(vram_used_mb).map(|(t, u)| t.saturating_sub(u));
+            Some((idx, RocmCard { name, vram_mb, vram_used_mb, vram_free_mb }))
         })
         .collect();
     cards.sort_by_key(|(i, _)| *i);
@@ -299,7 +350,9 @@ struct Raw {
 fn collect(os: &str) -> Raw {
     let mut raw = Raw::default();
     std::thread::scope(|s| {
-        let nvidia = s.spawn(|| run("nvidia-smi", &["--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"], T));
+        let nvidia = s.spawn(|| {
+            run("nvidia-smi", &["--query-gpu=name,memory.total,memory.used,memory.free,driver_version", "--format=csv,noheader,nounits"], T)
+        });
         let vulkan = s.spawn(|| (os != "macos").then(|| run("vulkaninfo", &["--summary"], T)).flatten());
         let rocm_smi =
             s.spawn(|| (os == "linux").then(|| run("rocm-smi", &["--showproductname", "--showmeminfo", "vram", "--json"], T)).flatten());
@@ -402,14 +455,18 @@ pub fn gpus_and_npus(os: &str, arch: &str, ram_mb: u64) -> Vec<Accelerator> {
 
     // NVIDIA on every desktop OS.
     if let Some(s) = &raw.nvidia_smi {
-        for line in s.lines().filter(|l| !l.trim().is_empty()) {
-            let parts: Vec<&str> = line.split(',').map(str::trim).collect();
-            let name = parts.first().copied().unwrap_or("NVIDIA GPU").to_string();
-            let mem = parts.get(1).and_then(|m| m.parse::<u64>().ok());
-            let drv = parts.get(2).map(|d| format!("driver {d}"));
-            out.push(acc("cuda", name.clone(), Some("NVIDIA"), mem, drv, None));
+        for card in parse_nvidia_smi(s) {
+            out.push(with_memory_usage(
+                acc("cuda", card.name.clone(), Some("NVIDIA"), card.memory_mb, card.driver, None),
+                card.memory_used_mb,
+                card.memory_free_mb,
+            ));
             if vulkan_ok {
-                out.push(acc("vulkan", name, Some("NVIDIA"), mem, None, None));
+                out.push(with_memory_usage(
+                    acc("vulkan", card.name, Some("NVIDIA"), card.memory_mb, None, None),
+                    card.memory_used_mb,
+                    card.memory_free_mb,
+                ));
             }
         }
     }
@@ -475,53 +532,94 @@ fn read(p: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(p).ok().map(|s| s.trim().to_string())
 }
 
+/// Reads Linux DRM sysfs VRAM counters (`mem_info_vram_total`, `mem_info_vram_used`) in MiB.
+pub(crate) fn read_sysfs_vram(dev: &Path) -> (Option<u64>, Option<u64>, Option<u64>) {
+    let total = read(&dev.join("mem_info_vram_total")).and_then(|v| v.parse::<u64>().ok()).map(|b| b / (1024 * 1024)).filter(|m| *m > 0);
+    let used = read(&dev.join("mem_info_vram_used")).and_then(|v| v.parse::<u64>().ok()).map(|b| b / (1024 * 1024));
+    let free = total.zip(used).map(|(t, u)| t.saturating_sub(u));
+    (total, used, free)
+}
+
+#[derive(Debug, Clone)]
+struct SysfsCard {
+    vendor: String,
+    product: Option<String>,
+    vram_mb: Option<u64>,
+    vram_used_mb: Option<u64>,
+    vram_free_mb: Option<u64>,
+}
+
+fn read_linux_drm_cards(drm_root: &Path) -> Vec<SysfsCard> {
+    let Ok(dir) = std::fs::read_dir(drm_root) else { return vec![] };
+    let mut entries: Vec<_> = dir.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    let mut out = Vec::new();
+    for e in entries {
+        let n = e.file_name().to_string_lossy().to_string();
+        if !n.starts_with("card") || n.contains('-') {
+            continue;
+        }
+        let dev = e.path().join("device");
+        let vendor = read(&dev.join("vendor")).unwrap_or_default();
+        let (vram_mb, vram_used_mb, vram_free_mb) = read_sysfs_vram(&dev);
+        let product = read(&dev.join("product_name"));
+        out.push(SysfsCard { vendor, product, vram_mb, vram_used_mb, vram_free_mb });
+    }
+    out
+}
+
 fn linux_drm_and_accel(out: &mut Vec<Accelerator>, rocm: &RocmProbe, vulkan_ok: bool) {
     let sycl = std::path::Path::new("/opt/intel/oneapi").exists();
     let mut amd_seen = 0usize;
-    if let Ok(dir) = std::fs::read_dir("/sys/class/drm") {
-        // Stable order: card0, card1…
-        let mut cards: Vec<_> = dir.flatten().collect();
-        cards.sort_by_key(|e| e.file_name());
-        for e in cards {
-            let n = e.file_name().to_string_lossy().to_string();
-            if !n.starts_with("card") || n.contains('-') {
-                continue;
-            }
-            let dev = e.path().join("device");
-            let vendor = read(&dev.join("vendor")).unwrap_or_default();
-            let vram = read(&dev.join("mem_info_vram_total")).and_then(|v| v.parse::<u64>().ok()).map(|b| b / (1024 * 1024));
-            let product = read(&dev.join("product_name"));
-            match vendor.as_str() {
-                "0x1002" => {
-                    // rocm-smi knows the marketing name and VRAM when sysfs does not say.
-                    let card = rocm.cards.get(amd_seen);
-                    let name = product.or_else(|| card.map(|c| c.name.clone())).unwrap_or_else(|| "AMD Radeon GPU".into());
-                    let vram = vram.or_else(|| card.and_then(|c| c.vram_mb));
-                    if rocm.usable() {
-                        out.push(acc("rocm", name.clone(), Some("AMD"), vram, None, rocm.gfx.get(amd_seen).cloned()));
-                    }
-                    if vulkan_ok {
-                        out.push(acc("vulkan", name, Some("AMD"), vram, None, None));
-                    }
-                    amd_seen += 1;
+    for sysfs in read_linux_drm_cards(Path::new("/sys/class/drm")) {
+        match sysfs.vendor.as_str() {
+            "0x1002" => {
+                // rocm-smi knows the marketing name and VRAM when sysfs does not say.
+                let card = rocm.cards.get(amd_seen);
+                let name = sysfs.product.or_else(|| card.map(|c| c.name.clone())).unwrap_or_else(|| "AMD Radeon GPU".into());
+                let vram = sysfs.vram_mb.or_else(|| card.and_then(|c| c.vram_mb));
+                let used = sysfs.vram_used_mb.or_else(|| card.and_then(|c| c.vram_used_mb));
+                let free = sysfs.vram_free_mb.or_else(|| vram.zip(used).map(|(t, u)| t.saturating_sub(u)));
+                if rocm.usable() {
+                    out.push(with_memory_usage(
+                        acc("rocm", name.clone(), Some("AMD"), vram, None, rocm.gfx.get(amd_seen).cloned()),
+                        used,
+                        free,
+                    ));
                 }
-                "0x8086" => {
-                    let name = product.unwrap_or_else(|| "Intel GPU".into());
-                    if sycl {
-                        out.push(acc("sycl", name.clone(), Some("Intel"), vram, None, None));
-                    }
-                    if vulkan_ok {
-                        out.push(acc("vulkan", name, Some("Intel"), vram, None, None));
-                    }
+                if vulkan_ok {
+                    out.push(with_memory_usage(acc("vulkan", name, Some("AMD"), vram, None, None), used, free));
                 }
-                _ => {}
+                amd_seen += 1;
             }
+            "0x8086" => {
+                let name = sysfs.product.unwrap_or_else(|| "Intel GPU".into());
+                if sycl {
+                    out.push(with_memory_usage(
+                        acc("sycl", name.clone(), Some("Intel"), sysfs.vram_mb, None, None),
+                        sysfs.vram_used_mb,
+                        sysfs.vram_free_mb,
+                    ));
+                }
+                if vulkan_ok {
+                    out.push(with_memory_usage(
+                        acc("vulkan", name, Some("Intel"), sysfs.vram_mb, None, None),
+                        sysfs.vram_used_mb,
+                        sysfs.vram_free_mb,
+                    ));
+                }
+            }
+            _ => {}
         }
     }
     // No AMD card in sysfs (restricted container) but rocm-smi sees them: trust it.
     if amd_seen == 0 {
         for (i, c) in rocm.cards.iter().enumerate() {
-            out.push(acc("rocm", c.name.clone(), Some("AMD"), c.vram_mb, None, rocm.gfx.get(i).cloned()));
+            out.push(with_memory_usage(
+                acc("rocm", c.name.clone(), Some("AMD"), c.vram_mb, None, rocm.gfx.get(i).cloned()),
+                c.vram_used_mb,
+                c.vram_free_mb,
+            ));
         }
     }
     // Linux accel subsystem: Intel NPU (intel_vpu), AMD XDNA (amdxdna), others.
@@ -540,6 +638,168 @@ fn linux_drm_and_accel(out: &mut Vec<Accelerator>, rocm: &RocmProbe, vulkan_ok: 
             out.push(acc("npu", name, vendor, None, Some(driver), None));
         }
     }
+}
+
+/// Samples live VRAM usage for the accelerators in `profile` without re-running full hardware detection.
+///
+/// - On Apple Silicon unified memory (`macos` + `aarch64` + `metal`), derives GPU pressure from host
+///   RAM usage against the Metal accelerator's budget (`apple_gpu_budget_mb`) without spawning binaries.
+/// - On mobile (`ios` / `android`) or GPUs without live VRAM counters (Intel iGPUs without sysfs
+///   counters, Windows DirectML without NVIDIA), omits `memory_used_mb` / `memory_free_mb`.
+/// - On Linux, reads `/sys/class/drm/card*/device/mem_info_vram_used` directly and invokes short-timeout
+///   `nvidia-smi` / `rocm-smi` only when matching GPUs exist in `profile`.
+pub(crate) fn sample_vram_usage(profile: &DeviceProfile, available_memory_mb: u64) -> Vec<AcceleratorMemory> {
+    // Apple Silicon unified memory: derive GPU pressure from host RAM usage against the Metal budget.
+    if profile.os == "macos" && profile.arch == "aarch64" && profile.has_accelerator("metal") {
+        let host_used = profile.memory_mb.saturating_sub(available_memory_mb);
+        return profile
+            .accelerators
+            .iter()
+            .filter(|a| a.kind != "cpu")
+            .map(|a| {
+                if a.kind == "metal" {
+                    let budget = a.memory_mb.unwrap_or_else(|| apple_gpu_budget_mb(profile.memory_mb, None));
+                    let used = host_used.min(budget);
+                    AcceleratorMemory {
+                        kind: a.kind.clone(),
+                        name: a.name.clone(),
+                        memory_mb: Some(budget),
+                        memory_used_mb: Some(used),
+                        memory_free_mb: Some(budget.saturating_sub(used)),
+                    }
+                } else {
+                    AcceleratorMemory {
+                        kind: a.kind.clone(),
+                        name: a.name.clone(),
+                        memory_mb: a.memory_mb,
+                        memory_used_mb: None,
+                        memory_free_mb: None,
+                    }
+                }
+            })
+            .collect();
+    }
+
+    // Mobile platforms lack live VRAM counters; return static totals only.
+    if matches!(profile.os.as_str(), "ios" | "android") {
+        return profile
+            .accelerators
+            .iter()
+            .filter(|a| a.kind != "cpu")
+            .map(|a| AcceleratorMemory {
+                kind: a.kind.clone(),
+                name: a.name.clone(),
+                memory_mb: a.memory_mb,
+                memory_used_mb: None,
+                memory_free_mb: None,
+            })
+            .collect();
+    }
+
+    let has_nvidia = profile.accelerators.iter().any(|a| a.kind == "cuda" || a.vendor.as_deref() == Some("NVIDIA"));
+    let has_amd = profile.accelerators.iter().any(|a| a.kind == "rocm" || a.vendor.as_deref() == Some("AMD"));
+    let has_linux_drm = profile.os == "linux"
+        && profile
+            .accelerators
+            .iter()
+            .any(|a| matches!(a.kind.as_str(), "rocm" | "sycl" | "vulkan") && matches!(a.vendor.as_deref(), Some("AMD" | "Intel")));
+
+    let nvidia_cards: Vec<NvidiaCard> = if has_nvidia {
+        run("nvidia-smi", &["--query-gpu=name,memory.total,memory.used,memory.free", "--format=csv,noheader,nounits"], T_TELEMETRY)
+            .as_deref()
+            .map(parse_nvidia_smi)
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+
+    let sysfs_cards = if has_linux_drm { read_linux_drm_cards(Path::new("/sys/class/drm")) } else { vec![] };
+    let sysfs_amd: Vec<&SysfsCard> = sysfs_cards.iter().filter(|c| c.vendor == "0x1002").collect();
+    let sysfs_intel: Vec<&SysfsCard> = sysfs_cards.iter().filter(|c| c.vendor == "0x8086").collect();
+
+    let need_rocm_smi = profile.os == "linux" && has_amd && sysfs_amd.iter().all(|c| c.vram_used_mb.is_none());
+    let rocm_cards: Vec<RocmCard> = if need_rocm_smi {
+        run("rocm-smi", &["--showproductname", "--showmeminfo", "vram", "--json"], T_TELEMETRY)
+            .as_deref()
+            .map(parse_rocm_smi)
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+
+    let mut nv_cuda_idx = 0usize;
+    let mut nv_vk_idx = 0usize;
+    let mut amd_rocm_idx = 0usize;
+    let mut amd_vk_idx = 0usize;
+    let mut intel_sycl_idx = 0usize;
+    let mut intel_vk_idx = 0usize;
+
+    profile
+        .accelerators
+        .iter()
+        .filter(|a| a.kind != "cpu")
+        .map(|a| {
+            let mut total = a.memory_mb;
+            let mut used = None;
+            let mut free = None;
+
+            if a.kind == "cuda" || (a.kind == "vulkan" && a.vendor.as_deref() == Some("NVIDIA")) {
+                let idx = if a.kind == "cuda" {
+                    let i = nv_cuda_idx;
+                    nv_cuda_idx += 1;
+                    i
+                } else {
+                    let i = nv_vk_idx;
+                    nv_vk_idx += 1;
+                    i
+                };
+                if let Some(card) = nvidia_cards.iter().find(|c| c.name == a.name).or_else(|| nvidia_cards.get(idx)) {
+                    total = card.memory_mb.or(total);
+                    used = card.memory_used_mb;
+                    free = card.memory_free_mb;
+                }
+            } else if a.kind == "rocm" || (a.kind == "vulkan" && a.vendor.as_deref() == Some("AMD")) {
+                let idx = if a.kind == "rocm" {
+                    let i = amd_rocm_idx;
+                    amd_rocm_idx += 1;
+                    i
+                } else {
+                    let i = amd_vk_idx;
+                    amd_vk_idx += 1;
+                    i
+                };
+                if let Some(sc) = sysfs_amd.get(idx) {
+                    total = sc.vram_mb.or(total);
+                    used = sc.vram_used_mb;
+                    free = sc.vram_free_mb;
+                }
+                if used.is_none() {
+                    if let Some(rc) = rocm_cards.iter().find(|c| c.name == a.name).or_else(|| rocm_cards.get(idx)) {
+                        total = rc.vram_mb.or(total);
+                        used = rc.vram_used_mb;
+                        free = rc.vram_free_mb;
+                    }
+                }
+            } else if (a.kind == "sycl" || a.kind == "vulkan") && a.vendor.as_deref() == Some("Intel") {
+                let idx = if a.kind == "sycl" {
+                    let i = intel_sycl_idx;
+                    intel_sycl_idx += 1;
+                    i
+                } else {
+                    let i = intel_vk_idx;
+                    intel_vk_idx += 1;
+                    i
+                };
+                if let Some(sc) = sysfs_intel.get(idx) {
+                    total = sc.vram_mb.or(total);
+                    used = sc.vram_used_mb;
+                    free = sc.vram_free_mb;
+                }
+            }
+
+            AcceleratorMemory { kind: a.kind.clone(), name: a.name.clone(), memory_mb: total, memory_used_mb: used, memory_free_mb: free }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -668,8 +928,38 @@ GPU2:
         assert!(!loader_in(&dirs, &["vulkan-1.dll"]));
     }
 
-    const ROCM_SMI: &str = r#"{"card0": {"Card Series": "Radeon RX 7900 XTX", "Card Model": "0x744c", "Card Vendor": "Advanced Micro Devices, Inc. [AMD/ATI]", "Card SKU": "NAVI31", "VRAM Total Memory (B)": "25753026560"},
+    const ROCM_SMI: &str = r#"{"card0": {"Card Series": "Radeon RX 7900 XTX", "Card Model": "0x744c", "Card Vendor": "Advanced Micro Devices, Inc. [AMD/ATI]", "Card SKU": "NAVI31", "VRAM Total Memory (B)": "25753026560", "VRAM Total Used Memory (B)": "10737418240"},
         "card1": {"Card series": "AMD Radeon Graphics", "VRAM Total Memory (B)": "536870912"}, "system": {"Driver version": "6.7.0"}}"#;
+
+    #[test]
+    fn parses_nvidia_smi_csv_with_used_and_free_vram() {
+        let out = "NVIDIA GeForce RTX 4090, 24564, 19866, 4698, 580.88\nNVIDIA RTX A2000, 6144, [N/A], [N/A], 550.54\n";
+        let cards = parse_nvidia_smi(out);
+        assert_eq!(
+            cards,
+            vec![
+                NvidiaCard {
+                    name: "NVIDIA GeForce RTX 4090".into(),
+                    memory_mb: Some(24564),
+                    memory_used_mb: Some(19866),
+                    memory_free_mb: Some(4698),
+                    driver: Some("driver 580.88".into()),
+                },
+                NvidiaCard {
+                    name: "NVIDIA RTX A2000".into(),
+                    memory_mb: Some(6144),
+                    memory_used_mb: None,
+                    memory_free_mb: None,
+                    driver: Some("driver 550.54".into()),
+                },
+            ]
+        );
+        // 4-column telemetry output (without driver_version) computes free if missing.
+        let telemetry = parse_nvidia_smi("NVIDIA GeForce RTX 4090, 24564, 12000, [N/A]\n");
+        assert_eq!(telemetry[0].memory_used_mb, Some(12000));
+        assert_eq!(telemetry[0].memory_free_mb, Some(12564));
+        assert_eq!(telemetry[0].driver, None);
+    }
 
     #[test]
     fn parses_rocm_smi_json_with_either_key_capitalisation() {
@@ -677,16 +967,41 @@ GPU2:
         assert_eq!(
             cards,
             vec![
-                RocmCard { name: "Radeon RX 7900 XTX".into(), vram_mb: Some(24560) },
-                RocmCard { name: "AMD Radeon Graphics".into(), vram_mb: Some(512) },
+                RocmCard { name: "Radeon RX 7900 XTX".into(), vram_mb: Some(24560), vram_used_mb: Some(10240), vram_free_mb: Some(14320) },
+                RocmCard { name: "AMD Radeon Graphics".into(), vram_mb: Some(512), vram_used_mb: None, vram_free_mb: None },
             ]
         );
         // Name only from the model id: skipped in favour of a readable fallback.
         let c = parse_rocm_smi(r#"{"card0": {"Card Model": "0x744c"}}"#);
-        assert_eq!(c, vec![RocmCard { name: "AMD Radeon GPU".into(), vram_mb: None }]);
+        assert_eq!(c, vec![RocmCard { name: "AMD Radeon GPU".into(), vram_mb: None, vram_used_mb: None, vram_free_mb: None }]);
         assert!(parse_rocm_smi("not json").is_empty());
         assert!(parse_rocm_smi(r#"{"system": {"Driver version": "6"}}"#).is_empty());
         assert!(parse_rocm_smi("").is_empty());
+    }
+
+    #[test]
+    fn reads_sysfs_vram_total_and_used_from_drm_device_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = dir.path().join("card0").join("device");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(dev.join("vendor"), "0x1002\n").unwrap();
+        std::fs::write(dev.join("product_name"), "Radeon RX 7900 XTX\n").unwrap();
+        std::fs::write(dev.join("mem_info_vram_total"), "25753026560\n").unwrap();
+        std::fs::write(dev.join("mem_info_vram_used"), "10737418240\n").unwrap();
+
+        assert_eq!(read_sysfs_vram(&dev), (Some(24560), Some(10240), Some(14320)));
+        let cards = read_linux_drm_cards(dir.path());
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].vendor, "0x1002");
+        assert_eq!(cards[0].vram_mb, Some(24560));
+        assert_eq!(cards[0].vram_used_mb, Some(10240));
+        assert_eq!(cards[0].vram_free_mb, Some(14320));
+
+        // Intel iGPU without mem_info_vram_used omits used/free counters.
+        let igpu = dir.path().join("card1").join("device");
+        std::fs::create_dir_all(&igpu).unwrap();
+        std::fs::write(igpu.join("vendor"), "0x8086\n").unwrap();
+        assert_eq!(read_sysfs_vram(&igpu), (None, None, None));
     }
 
     #[test]

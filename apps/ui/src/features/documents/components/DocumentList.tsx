@@ -64,7 +64,10 @@ export function DocumentList({ collectionId }: { collectionId: string }) {
           confirmLabel={t("documents.togli")}
           pending={del.isPending}
           error={del.error}
-          onCancel={() => setConfirm(null)}
+          onCancel={() => {
+            setConfirm(null);
+            del.reset();
+          }}
           onConfirm={() => del.mutate(confirm.id, { onSuccess: () => setConfirm(null) })}
         >
           <p>{t("documents.non_sara_piu_cercabile_il", { name: confirm.name })}</p>
