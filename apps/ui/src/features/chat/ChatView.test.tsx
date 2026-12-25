@@ -53,8 +53,11 @@ describe("chat, simple interface", () => {
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).toBeInTheDocument();
-    // Nothing technical to choose: no agent, no engine, no «Prompt MCP».
-    expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();
+    // Simple mode lets users choose an assistant, while hiding developer-only controls (teams, worktree, Prompt MCP).
+    const assistantPicker = screen.getByLabelText("Assistente della nuova chat");
+    expect(assistantPicker).toBeInTheDocument();
+    expect(within(assistantPicker).queryByText("Squadre")).toBeNull();
+    expect(screen.queryByText("Isola in un worktree git")).toBeNull();
     expect(screen.queryByRole("button", { name: "Prompt MCP" })).toBeNull();
     // Every link of the page stays within the 5 allowed simple sections.
     const hrefs = [...document.querySelectorAll("a[href]")]
@@ -656,4 +659,20 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
     await waitFor(() => expect(within(log()).getByText("3 / 3")).toBeInTheDocument(), { timeout: SLOW });
   }, 60_000);
+
+  it("lets simple-mode users pick a custom assistant for new and temporary chats", async () => {
+    const { user, api } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const picker = screen.getByLabelText("Assistente della nuova chat");
+    await user.selectOptions(picker, "coder");
+    await user.click(screen.getByRole("button", { name: "Nuova" }));
+    await waitFor(async () => {
+      const list = await api.sessions();
+      expect(list[0]?.agent_id).toBe("coder");
+    });
+
+    // Temporary chat also honors the selected assistant.
+    await user.click(screen.getByRole("button", { name: "Temporanea" }));
+    await waitFor(() => expect(location.hash).toBe("#/chat?temporary-chat=true"));
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
+  });
 });

@@ -16,18 +16,18 @@ const baseCollection: KbCollection = {
 describe("CollectionDetailPanel", () => {
   it("renders .kb-title with h2 heading when showHeading is true, even with no description or coverage", () => {
     const { container } = renderIn(
-      <CollectionDetailPanel collection={baseCollection} jobs={[]} developer={false} showHeading />,
+      <CollectionDetailPanel collection={baseCollection} jobs={[]} local developer={false} showHeading />,
     );
 
     expect(container.querySelector(".kb-title")).not.toBeNull();
     expect(screen.getByRole("heading", { level: 2, name: "Casa" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Aggiungi una cartella o un file dal computer")).toBeNull();
+    expect(screen.getByRole("region", { name: "Cartelle collegate" })).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Cosa cerchi?" })).toBeInTheDocument();
   });
 
   it("omits .kb-title when showHeading is false and description and coverage are empty", () => {
     const { container } = renderIn(
-      <CollectionDetailPanel collection={baseCollection} jobs={[]} developer={false} showHeading={false} />,
+      <CollectionDetailPanel collection={baseCollection} jobs={[]} local developer={false} showHeading={false} />,
     );
 
     expect(container.querySelector(".kb-title")).toBeNull();
@@ -43,7 +43,7 @@ describe("CollectionDetailPanel", () => {
       embedded_chunks: 4,
     };
     const { container } = renderIn(
-      <CollectionDetailPanel collection={withMeta} jobs={[]} developer={false} showHeading={false} />,
+      <CollectionDetailPanel collection={withMeta} jobs={[]} local developer={false} showHeading={false} />,
     );
 
     expect(container.querySelector(".kb-title")).not.toBeNull();
@@ -51,9 +51,16 @@ describe("CollectionDetailPanel", () => {
     expect(screen.getByText("Documenti di casa")).toBeInTheDocument();
   });
 
-  it("shows the developer folder-path input when developer is true", () => {
-    renderIn(<CollectionDetailPanel collection={baseCollection} jobs={[]} developer showHeading />);
+  it("lets the local machine link a folder, and shows a paired device the list only", () => {
+    const { unmount } = renderIn(
+      <CollectionDetailPanel collection={baseCollection} jobs={[]} local developer={false} showHeading />,
+    );
+    expect(screen.getByLabelText("Percorso della cartella")).toBeInTheDocument();
+    unmount();
 
-    expect(screen.getByLabelText("Aggiungi una cartella o un file dal computer")).toBeInTheDocument();
+    renderIn(
+      <CollectionDetailPanel collection={baseCollection} jobs={[]} local={false} developer={false} showHeading />,
+    );
+    expect(screen.queryByLabelText("Percorso della cartella")).toBeNull();
   });
 });

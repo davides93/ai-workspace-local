@@ -49,7 +49,11 @@ export function TeamsView() {
             className="agents-ws"
             detailOpen={!!teamId}
             list={<TeamList teams={all} selectedId={selectedId} />}
-            detail={selectedId ? <TeamEditor teamId={selectedId} from={query.from} /> : null}
+            detail={
+              selectedId ? (
+                <TeamEditor key={`${selectedId}|${query.from ?? ""}`} teamId={selectedId} from={query.from} />
+              ) : null
+            }
           />
         )}
       </QueryState>

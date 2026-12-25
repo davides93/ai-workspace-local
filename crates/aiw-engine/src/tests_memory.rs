@@ -626,6 +626,7 @@ async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_emb
         runtime_compat: vec![],
         fit: "great".into(),
         fit_detail: String::new(),
+        load_config: None,
     });
 
     let cat = create(&e, "Ha un micio che si chiama Tom", "about_you");

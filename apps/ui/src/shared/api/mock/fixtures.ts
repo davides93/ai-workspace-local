@@ -132,6 +132,7 @@ export const runtimes: RuntimeInfo[] = [
     accelerators: ["cuda", "vulkan", "cpu"],
     capabilities: ["chat", "tools", "vision", "embeddings", "grammar"],
     loaded_models: ["qwen3.5-35b-a3b-q4_k_m"],
+    managed: true,
     settings_schema: llamaSchema,
     settings: {
       ctx_size: 32768,
@@ -187,6 +188,7 @@ export const runtimes: RuntimeInfo[] = [
     accelerators: ["cuda", "metal", "vulkan", "cpu"],
     capabilities: ["stt"],
     loaded_models: ["ggml-large-v3-turbo-q5_0"],
+    managed: true,
     status_detail: "ggml-large-v3-turbo-q5_0",
     install_hint: "winget install ggml.whispercpp",
     homepage: "https://github.com/ggml-org/whisper.cpp",
@@ -2003,6 +2005,15 @@ export const configSchema: SettingsSchema = {
       description:
         "Le cose che gli chiedi di ricordare restano sul tuo dispositivo e vengono ritrovate nelle conversazioni future. Spenta, l'assistente non usa né salva ricordi",
       default: true,
+    },
+    "runtimes.idle_ttl_minutes": {
+      type: "integer",
+      title: "Scarica automaticamente i modelli locali dopo (minuti)",
+      description:
+        "Minuti di inattività prima di liberare RAM e VRAM dei modelli locali gestiti da AIW. 0 = disattivato (i modelli restano caricati finché non li espelli manualmente)",
+      default: 60,
+      minimum: 0,
+      maximum: 1440,
     },
     "learning.reflect": {
       type: "string",

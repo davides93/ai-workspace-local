@@ -18,6 +18,7 @@ pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserV
 pub mod channels;
 pub mod chat_io;
 mod client_limiter;
+pub mod compare;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
@@ -194,6 +195,26 @@ impl RunCleanupGuard {
 impl Drop for RunCleanupGuard {
     fn drop(&mut self) {
         self.engine.0.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.run_id);
+    }
+}
+
+/// Marks a run whose answer is not saved yet: its end event, and the removal of its handle, come first.
+/// Released on drop, so also by a panic or an aborted task.
+pub(crate) struct SavingGuard {
+    engine: Engine,
+    run_id: String,
+}
+
+impl SavingGuard {
+    pub(crate) fn new(engine: Engine, run_id: String, session_id: &str) -> Self {
+        engine.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).insert(run_id.clone(), session_id.into());
+        Self { engine, run_id }
+    }
+}
+
+impl Drop for SavingGuard {
+    fn drop(&mut self) {
+        self.engine.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.run_id);
     }
 }
 
@@ -418,6 +439,12 @@ pub(crate) struct Inner {
     /// The key of the secrets at rest and what it says about them (see [`vault`]).
     pub vault: Arc<vault::Vault>,
     pub runs: Mutex<HashMap<String, RunHandle>>,
+    /// Active multi-model compare groups keyed by `group_id`.
+    pub(crate) active_compares: Mutex<HashMap<String, compare::ActiveCompare>>,
+    /// Runs (`run_id` -> `session_id`) still saving what they produced (see [`SavingGuard`]).
+    pub(crate) saving_runs: Mutex<HashMap<String, String>>,
+    /// Per-local-runtime concurrency semaphores used by compare turns to avoid GPU OOM.
+    pub(crate) runtime_gates: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
     pub turn_thinking: Mutex<HashMap<String, ThinkingMode>>,
     /// Web search mode chosen for a user message, reused on edit/regenerate/retry when not overridden.
@@ -674,6 +701,9 @@ impl Engine {
             temporary: Default::default(),
             vault,
             runs: Default::default(),
+            active_compares: Default::default(),
+            saving_runs: Default::default(),
+            runtime_gates: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
             session_image_consent: Default::default(),
@@ -867,6 +897,23 @@ impl Engine {
                 let _ = e.connect_mcp(cfg).await;
             }
         });
+        // Idle local model reaper: checks every 30 s against `runtimes.idle_ttl_minutes`.
+        let e_reaper = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let mins = e_reaper.0.config.get("runtimes.idle_ttl_minutes").and_then(|v| v.as_u64()).unwrap_or(60);
+                if mins == 0 {
+                    continue;
+                }
+                let unloaded = e_reaper.0.runtimes.reap_idle(Duration::from_secs(mins.saturating_mul(60))).await;
+                if !unloaded.is_empty() {
+                    e_reaper.notify(WorkspaceTopic::System);
+                }
+            }
+        });
         // Workflow scheduler + periodic runtime detection.
         let e = self.clone();
         tokio::spawn(async move {
@@ -880,6 +927,14 @@ impl Engine {
                 if tick % 3 == 0 {
                     e.0.runtimes.refresh().await;
                 }
+            }
+        });
+        // Knowledge Base watched folders polling loop (every 30 seconds).
+        let e = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(crate::kb::WATCH_POLL_INTERVAL).await;
+                let _ = e.kb_sync_due_folders().await;
             }
         });
     }
@@ -1215,6 +1270,9 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ runtimes
+    pub fn runtime_registry(&self) -> &RuntimeRegistry {
+        &self.0.runtimes
+    }
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
         self.runtimes_for(Locale::It)
     }
@@ -1245,6 +1303,7 @@ impl Engine {
                 self.0.runtimes.start_for(id, model, ctx, &adapters).await
             }
             "stop" => self.0.runtimes.stop(id).await,
+            "unload" => self.0.runtimes.unload(id).await,
             "refresh" => self.0.runtimes.refresh_one(id).await,
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;
@@ -1380,7 +1439,8 @@ impl Engine {
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
-        for p in candidates {
+        for mut p in candidates {
+            self.apply_saved_context(&mut p);
             match self.resolve_runtime_with_options(p, mode, want_vision) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
@@ -1509,7 +1569,8 @@ impl Engine {
         use aiw_core::api::AdviserTask;
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
+        if let Some(mut p) = adviser::auto_profile(task, &rec, allow_remote) {
+            self.apply_saved_context(&mut p);
             return Ok(p);
         }
         if task != AdviserTask::Vision {
@@ -1614,6 +1675,9 @@ impl Engine {
         if let Some(schema) = &a.output_schema {
             aiw_agent::schema::check_schema(schema).map_err(|e| Error::Invalid(format!("output_schema non valido: {e}")))?;
         }
+        if let Some(ov) = &a.inference_overrides {
+            ov.validate().map_err(Error::Invalid)?;
+        }
         // `auto:<task>` is resolved when a run starts: nothing to look up (or to be installed) yet.
         if adviser::parse_auto_profile(&a.inference_profile).is_none()
             && self.0.store.get_doc::<InferenceProfile>("profile", &a.inference_profile)?.is_none()
@@ -1642,6 +1706,9 @@ impl Engine {
             return Err(Error::Invalid(format!("documenti: la raccolta «{missing}» non esiste")));
         }
         let mut a = a;
+        if a.inference_overrides.as_ref().is_some_and(InferenceOverrides::is_empty) {
+            a.inference_overrides = None;
+        }
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
         let explicit_harness = a.harness.is_some();
@@ -1775,6 +1842,7 @@ impl Engine {
                     delegate_tools: vec![],
                     isolation: None,
                     harness: None,
+                    inference_overrides: None,
                 }
             }
         };
@@ -2033,6 +2101,15 @@ impl Engine {
             s.topic_suggestion = topic_suggestions.remove(&s.id);
         }
         Ok(list)
+    }
+    pub fn search_messages(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        include_archived: bool,
+    ) -> Result<Vec<aiw_core::api::SessionSearchHit>> {
+        let capped = limit.unwrap_or(20).clamp(1, 100);
+        self.0.store.search_messages(query, capped, include_archived, false)
     }
     pub fn session(&self, id: &str) -> Result<Session> {
         self.evict_expired_temporary_sessions();
@@ -2612,9 +2689,7 @@ impl Engine {
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
         if self.is_temporary_session(id) {
-            if let Some(run) = self.active_run(id) {
-                let _ = self.cancel_run(&run);
-            }
+            self.cancel_session_runs(id);
             self.0.temporary.lock().unwrap().remove(id);
             self.0.runs.lock().unwrap().retain(|_, h| h.session_id.as_deref() != Some(id));
             self.0.session_allow.lock().unwrap().remove(id);
@@ -2623,9 +2698,7 @@ impl Engine {
         }
         self.0.store.session(id)?; // not found: 404, like every other route of a session
                                    // A run still going would keep executing tools for a session that no longer exists.
-        if let Some(run) = self.active_run(id) {
-            let _ = self.cancel_run(&run);
-        }
+        self.cancel_session_runs(id);
         if let Some(wt) = self.worktree_info(id) {
             if let Err(e) = worktree::remove(&wt) {
                 tracing::warn!("worktree {}: {e}", wt.path);
@@ -2644,6 +2717,22 @@ impl Engine {
         self.remove_agui_threads_of(id);
         self.0.session_image_consent.lock().unwrap().remove(id);
         Ok(())
+    }
+
+    /// Stops every run of a session: a comparison has one per model, `active_run` names only one of them.
+    fn cancel_session_runs(&self, session_id: &str) {
+        let mut tokens: Vec<CancellationToken> = (self.0.runs.lock().unwrap().values())
+            .filter(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+            .map(|h| h.cancel.clone())
+            .collect();
+        tokens.extend(
+            (self.0.active_compares.lock().unwrap().values())
+                .filter(|c| c.session_id == session_id)
+                .flat_map(|c| c.cancels.iter().cloned()),
+        );
+        for token in tokens {
+            token.cancel();
+        }
     }
 
     // ------------------------------------------------------------------ worktrees
@@ -2785,27 +2874,28 @@ impl Engine {
             .ok_or_else(|| Error::Invalid("nessun messaggio utente precedente per questo turno".into()))
     }
 
+    /// Whether a run of this session has yet to save what it produced.
+    pub(crate) fn is_saving_a_run(&self, session_id: &str) -> bool {
+        self.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s == session_id)
+    }
+
     fn ensure_no_active_run(&self, session_id: &str) -> Result<()> {
-        if self.active_run(session_id).is_some() {
+        if self.active_run(session_id).is_some() || self.active_compare_for_session(session_id).is_some() {
             return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
         }
         Ok(())
     }
 
-    fn build_turn_versions(
-        &self,
-        session_id: &str,
-        msgs: &[(i64, ChatMessage)],
-        anchor_idx: usize,
-    ) -> Result<aiw_core::api::TurnVersionsResponse> {
-        let anchor_id = &msgs[anchor_idx].1.id;
-        let live_tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
-        let live_json = serde_json::to_string(&live_tail)?;
-        let saved = self.0.store.turn_versions(session_id, anchor_id)?;
+    fn build_turn_versions_from_metas(
+        anchor_id: &str,
+        live_hash: &str,
+        last_created_at: Option<&str>,
+        saved: &[store::TurnVersionMeta],
+    ) -> aiw_core::api::TurnVersionsResponse {
         let mut versions = Vec::with_capacity(saved.len() + 1);
         let mut active_index = None;
         for (i, row) in saved.iter().enumerate() {
-            let active = row.messages_json == live_json;
+            let active = row.content_hash == live_hash;
             if active {
                 active_index = Some(i + 1);
             }
@@ -2818,16 +2908,29 @@ impl Engine {
         }
         if active_index.is_none() {
             let idx = saved.len() + 1;
-            let created_at = live_tail.last().map(|m| m.created_at.clone()).unwrap_or_else(now_rfc3339);
+            let created_at = last_created_at.map(str::to_owned).unwrap_or_else(now_rfc3339);
             versions.push(aiw_core::api::TurnVersionSummary { id: "current".into(), index: idx, created_at, active: true });
             active_index = Some(idx);
         }
-        Ok(aiw_core::api::TurnVersionsResponse {
-            anchor_message_id: anchor_id.clone(),
+        aiw_core::api::TurnVersionsResponse {
+            anchor_message_id: anchor_id.to_owned(),
             active_index: active_index.unwrap_or(1),
             total: versions.len(),
             versions,
-        })
+        }
+    }
+
+    fn build_turn_versions(
+        &self,
+        session_id: &str,
+        msgs: &[(i64, ChatMessage)],
+        anchor_idx: usize,
+    ) -> Result<aiw_core::api::TurnVersionsResponse> {
+        let anchor_id = &msgs[anchor_idx].1.id;
+        let live_hash = store::turn_messages_content_hash_iter(msgs[anchor_idx..].iter().map(|(_, m)| m))?;
+        let saved = self.0.store.turn_version_metas(session_id, anchor_id)?;
+        let last_created_at = msgs.last().map(|(_, m)| m.created_at.as_str());
+        Ok(Self::build_turn_versions_from_metas(anchor_id, &live_hash, last_created_at, &saved))
     }
 
     /// Snapshots the replaced tail, edits a persisted user message in place, truncates later rows,
@@ -3013,22 +3116,33 @@ impl Engine {
     /// Batch map of message ID -> version metadata for turns in `session_id` that have > 1 version.
     pub fn session_versions(&self, session_id: &str) -> Result<HashMap<String, aiw_core::api::TurnVersionsResponse>> {
         self.0.store.session(session_id)?;
-        let anchors = self.0.store.session_turn_version_anchors(session_id)?;
-        if anchors.is_empty() {
+        let metas = self.0.store.session_turn_version_metas(session_id)?;
+        if metas.is_empty() {
             return Ok(HashMap::new());
         }
-        let anchor_set: HashSet<String> = anchors.into_iter().collect();
+        let mut by_anchor: HashMap<String, Vec<store::TurnVersionMeta>> = HashMap::new();
+        for meta in metas {
+            by_anchor.entry(meta.anchor_message_id.clone()).or_default().push(meta);
+        }
         let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let anchor_positions: Vec<usize> =
+            msgs.iter().enumerate().filter_map(|(i, (_, m))| by_anchor.contains_key(&m.id).then_some(i)).collect();
+        if anchor_positions.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let min_anchor = anchor_positions[0];
+        let suffix_hashes = store::turn_suffix_hashes_from(&msgs, min_anchor)?;
+        let last_created_at = msgs.last().map(|(_, m)| m.created_at.as_str());
         let mut out = HashMap::new();
-        for (i, (_, m)) in msgs.iter().enumerate() {
-            if !anchor_set.contains(&m.id) {
-                continue;
-            }
-            let info = self.build_turn_versions(session_id, &msgs, i)?;
+        for &i in &anchor_positions {
+            let anchor_id = &msgs[i].1.id;
+            let saved = &by_anchor[anchor_id];
+            let live_hash = &suffix_hashes[i - min_anchor];
+            let info = Self::build_turn_versions_from_metas(anchor_id, live_hash, last_created_at, saved);
             if info.total <= 1 {
                 continue;
             }
-            out.insert(m.id.clone(), info.clone());
+            out.insert(anchor_id.clone(), info.clone());
             for (_, follower) in msgs.iter().skip(i + 1) {
                 if Self::is_real_user_message(follower) {
                     break;
@@ -3593,6 +3707,7 @@ impl Engine {
             roles,
             hybrid,
             knowledge_collections: None,
+            response_format: None,
         }
     }
 
@@ -3918,12 +4033,23 @@ impl Engine {
                 .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
                 .map_err(|e| gone("il profilo", e))?,
         };
-        // Apply inference parameter override precedence: RunBody > Session > InferenceProfile.
+        // Apply inference parameter override precedence: RunBody > Session > AgentProfile > InferenceProfile.
+        let mut effective_response_format = None;
+        if let Some(agent_ov) = &agent.inference_overrides {
+            agent_ov.apply_to(&mut profile.params);
+            effective_response_format = agent_ov.response_format.clone();
+        }
         if let Some(sess_ov) = self.session_inference_overrides(session_id) {
             sess_ov.apply_to(&mut profile.params);
+            if sess_ov.response_format.is_some() {
+                effective_response_format = sess_ov.response_format;
+            }
         }
         if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
             run_ov.apply_to(&mut profile.params);
+            if run_ov.response_format.is_some() {
+                effective_response_format = run_ov.response_format.clone();
+            }
         }
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -3934,6 +4060,7 @@ impl Engine {
         }
         let run_id = new_id("run");
         let cancel = CancellationToken::new();
+        let saving_guard;
         {
             // Check and insert under the same lock: two runs on one session would interleave
             // their messages without seeing each other. If the active run is paused on an open
@@ -3961,7 +4088,9 @@ impl Engine {
                 }
             }
             let mut runs = self.0.runs.lock().unwrap();
-            if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id)) {
+            if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+                || self.0.active_compares.lock().unwrap().values().any(|c| c.session_id == session_id)
+            {
                 return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
             }
             runs.insert(
@@ -3978,6 +4107,8 @@ impl Engine {
                     user_msg_seq: None,
                 },
             );
+            // Together with the handle, so that a resolution never finds the run gone and its answer not yet saved.
+            saving_guard = SavingGuard::new(self.clone(), run_id.clone(), session_id);
         }
         let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
         // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
@@ -4114,6 +4245,7 @@ impl Engine {
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
         run_input.web_search = self.effective_web_search(session_id, web_search);
+        run_input.response_format = effective_response_format;
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections
@@ -4285,6 +4417,7 @@ impl Engine {
                     engine.maybe_reflect(&session.id, Some(rid.clone()), learning::ReflectTrigger::Failure);
                 }
             }
+            drop(saving_guard);
             if let Some(ctx) = &task_ctx {
                 // A task goes on, pauses or ends here; it does not follow a handoff (the next agent would run outside it).
                 let ended = match &res {
@@ -5318,15 +5451,20 @@ impl Engine {
     }
 
     /// Centralized backend-opening guard: enforces `privacy.allow_cloud_models` before opening any
-    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows.
+    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows, and merges
+    /// saved per-model load defaults underneath incoming profile/router `load` overrides
+    /// (`profile/router > model default > global runtime setting > manifest default`).
     pub(crate) async fn open_backend_with_privacy(
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        opts: aiw_runtimes::BackendOptions<'_>,
+        mut opts: aiw_runtimes::BackendOptions<'_>,
     ) -> Result<Arc<dyn ChatBackend>> {
         if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
             return Err(self.cloud_egress_blocked_error(runtime_id));
+        }
+        if let Some(cfg) = model.and_then(|m| self.model_load_config(m).ok().flatten()) {
+            opts.load = aiw_runtimes::LoadOverrides::from_model_config(&cfg).overlay(&opts.load);
         }
         self.0.runtimes.backend_for_with_privacy(runtime_id, model, opts).await
     }
@@ -5336,17 +5474,15 @@ impl Engine {
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
+        load: aiw_runtimes::LoadOverrides,
         adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
         self.open_backend_with_privacy(
             runtime_id,
             model,
             aiw_runtimes::BackendOptions {
-                ctx,
+                load,
                 adapters,
-                gpu_layers,
                 hooks: aiw_runtimes::PrivacyHooks::default(),
                 restart_policy: aiw_runtimes::RestartPolicy::Normal,
             },
@@ -5354,9 +5490,9 @@ impl Engine {
         .await
     }
 
-    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
+    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default overrides/adapters.
     pub(crate) async fn open_backend_simple(&self, runtime_id: &str, model: Option<&str>) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend(runtime_id, model, None, &[], None).await
+        self.open_backend(runtime_id, model, aiw_runtimes::LoadOverrides::default(), &[]).await
     }
 
     /// Resolves a gateway model name to a backend and the model to send to it.
@@ -5364,7 +5500,8 @@ impl Engine {
         match self.profile(model) {
             Ok(p) => {
                 self.ensure_runtime_allowed(&p.runtime_id, false)?;
-                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model));
+                let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model));
             }
             Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
@@ -5389,7 +5526,8 @@ impl Engine {
         }
         let p = self.fallback_profile()?;
         self.ensure_runtime_allowed(&p.runtime_id, false)?;
-        Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
+        let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+        Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the

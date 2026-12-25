@@ -25,18 +25,21 @@
 
 use crate::attachments::{detect, extension, extract_pdf_text, prepare_with, sanitize_name};
 use crate::memory::{fuse, keyword_hits, tokenize, Embedder, MIN_SIMILARITY};
-use crate::store::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
+use crate::store::{KbChunkRow, KbCollectionRef, KbFilter, KbFolderDocMeta, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
 use crate::Engine;
 use aiw_core::api::{
     AgentProfile, AttachmentKind, AttachmentUpload, KbAddBody, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch,
-    KbDocument, KbHit, KbJob, KbSearchResult, KbSkipped, KbStatus, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENTS_TOTAL_BYTES,
+    KbDocument, KbFetchUrlResult, KbHit, KbJob, KbSearchResult, KbSkipped, KbStatus, KbWatchedFolder, KbWatchedFolderAddResult,
+    KbWatchedFolderCreate, KbWatchedFolderPatch, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENTS_TOTAL_BYTES,
 };
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
+use aiw_tools::web::{fetch_following_with_timeout, html_to_text, read_capped_bytes, vet_url_with_domains, Vetted, FETCH_TIMEOUT};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 
 /// Name of the agent tool.
@@ -67,6 +70,14 @@ const INGEST_BATCH_MAX_DOCS: usize = 32;
 const INGEST_BATCH_MAX_BYTES: usize = 4 << 20;
 const MAX_NAME_CHARS: usize = 80;
 const MAX_DESCRIPTION_CHARS: usize = 500;
+/// Default auto-sync interval for a newly linked folder (5 minutes).
+pub const DEFAULT_WATCH_INTERVAL_SECS: u64 = 300;
+/// Minimum non-zero auto-sync interval (1 minute).
+pub const MIN_WATCH_INTERVAL_SECS: u64 = 60;
+/// Maximum auto-sync interval (24 hours).
+pub const MAX_WATCH_INTERVAL_SECS: u64 = 86_400;
+/// How often the background worker checks for due watched folders.
+pub const WATCH_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Extensions taken from a folder (text, Markdown, code, PDF). A file given by name is judged by
 /// its content instead.
@@ -308,7 +319,7 @@ impl Jobs {
     }
 }
 
-/// One file to index.
+/// One file or web page to index.
 enum Item {
     Bytes {
         name: String,
@@ -319,12 +330,151 @@ enum Item {
     File {
         path: PathBuf,
         name: String,
+        folder_id: Option<String>,
+        mtime_ns: Option<i64>,
     },
+    /// A single public web page fetched through the engine's anti-SSRF fetcher.
+    Url {
+        url: String,
+    },
+}
+
+/// Fetched and decoded web page ready for KB chunking or chat attachment.
+pub(crate) struct FetchedPage {
+    pub(crate) final_url: String,
+    pub(crate) name: String,
+    pub(crate) mime: String,
+    pub(crate) kind: AttachmentKind,
+    pub(crate) bytes: Vec<u8>,
+}
+
+const MAX_PAGE_TITLE_CHARS: usize = 120;
+
+fn strip_mime_params(content_type: &str) -> &str {
+    content_type.split(';').next().unwrap_or("").trim()
+}
+
+fn is_web_source(source: &str) -> bool {
+    source.starts_with("http://") || source.starts_with("https://")
+}
+
+fn sanitize_page_title(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+    let cleaned: String = collapsed.chars().filter(|c| !c.is_control()).collect();
+    if char_len(&cleaned) <= MAX_PAGE_TITLE_CHARS {
+        cleaned
+    } else {
+        cleaned[..byte_at(&cleaned, MAX_PAGE_TITLE_CHARS)].trim_end().to_string()
+    }
+}
+
+pub(crate) fn url_fallback_name(url: &reqwest::Url) -> String {
+    let host = url.host_str().unwrap_or("web");
+    let path = url.path().trim_end_matches('/');
+    let raw = if path.is_empty() || path == "/" { host.to_string() } else { format!("{host}{path}") };
+    let cleaned = sanitize_page_title(&raw);
+    if cleaned.is_empty() {
+        "web".into()
+    } else {
+        cleaned
+    }
+}
+
+fn looks_like_html(mime: &str, bytes: &[u8]) -> bool {
+    if mime.eq_ignore_ascii_case("text/html") || mime.eq_ignore_ascii_case("application/xhtml+xml") {
+        return true;
+    }
+    if !(mime.eq_ignore_ascii_case("text/plain") || mime.eq_ignore_ascii_case("application/octet-stream")) {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]);
+    let trimmed = head.trim_start().to_ascii_lowercase();
+    trimmed.starts_with("<!doctype html") || trimmed.starts_with("<html")
+}
+
+/// One file discovered during a watched-folder walk, with metadata captured in the same stat call.
+struct WalkedFile {
+    path: PathBuf,
+    name: String,
+    size: u64,
+    mtime_ns: Option<i64>,
+}
+
+fn mtime_ns_of(meta: &std::fs::Metadata) -> Option<i64> {
+    let modified = meta.modified().ok()?;
+    match modified.duration_since(UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_nanos()).ok(),
+        Err(e) => i64::try_from(e.duration().as_nanos()).ok().map(|v| -v),
+    }
+}
+
+fn folder_is_due(folder: &KbWatchedFolder, now: jiff::Timestamp) -> bool {
+    if !folder.auto_sync || folder.interval_secs == 0 {
+        return false;
+    }
+    let Some(last) = folder.last_synced_at.as_deref() else {
+        return true;
+    };
+    let Ok(last_ts) = last.parse::<jiff::Timestamp>() else {
+        return true;
+    };
+    now.as_second().saturating_sub(last_ts.as_second()) >= folder.interval_secs as i64
+}
+
+fn validate_watch_interval(interval_secs: u64) -> Result<u64> {
+    if interval_secs != 0 && !(MIN_WATCH_INTERVAL_SECS..=MAX_WATCH_INTERVAL_SECS).contains(&interval_secs) {
+        return Err(Error::Invalid(format!(
+            "L'intervallo di sincronizzazione deve essere 0 (manuale) oppure tra {MIN_WATCH_INTERVAL_SECS} e {MAX_WATCH_INTERVAL_SECS} secondi."
+        )));
+    }
+    Ok(interval_secs)
+}
+
+/// Walks a watched folder once without following symlinks, collecting `(path, rel_name, size, mtime_ns)`
+/// and enforcing `MAX_FILES`, `MAX_FILE_BYTES`, and `EXTENSIONS`. Blocking.
+/// The last value is false when something could not be read: files may be missing from the list.
+fn walk_folder_with(root: &Path, max_files: usize) -> (Vec<WalkedFile>, Vec<KbSkipped>, usize, bool) {
+    let mut files = vec![];
+    let mut skipped = vec![];
+    let mut skipped_total = 0usize;
+    let mut complete = true;
+    let mut skip = |name: String, reason: String, skipped: &mut Vec<KbSkipped>| {
+        skipped_total += 1;
+        if skipped.len() < MAX_SKIPPED_SHOWN {
+            skipped.push(KbSkipped { name, reason });
+        }
+    };
+    let walker = ignore::WalkBuilder::new(root).follow_links(false).sort_by_file_path(|a, b| a.cmp(b)).build();
+    for entry in walker {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
+        if !entry.file_type().is_some_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+        if !EXTENSIONS.contains(&extension(&rel).as_str()) {
+            skip(rel, unsupported_reason(), &mut skipped);
+            continue;
+        }
+        match entry.metadata() {
+            Ok(m) if m.len() > MAX_FILE_BYTES => skip(rel, format!("più grande di {} MB", MAX_FILE_BYTES >> 20), &mut skipped),
+            Ok(_) if files.len() >= max_files => skip(rel, format!("oltre il limite di {max_files} file per cartella"), &mut skipped),
+            Ok(m) => files.push(WalkedFile { path: path.to_path_buf(), name: rel, size: m.len(), mtime_ns: mtime_ns_of(&m) }),
+            Err(e) => {
+                complete = false;
+                skip(rel, format!("non leggibile: {e}"), &mut skipped);
+            }
+        }
+    }
+    (files, skipped, skipped_total, complete)
 }
 
 enum PrepareResult {
     Prepared {
-        doc: KbPreparedDocument,
+        doc: Box<KbPreparedDocument>,
         text_bytes: usize,
     },
     /// Left out before reaching the database, with the reason.
@@ -497,25 +647,616 @@ impl Engine {
         KbStatus {
             embedding_model: self.embedding_model_name(),
             jobs: self.0.kb_jobs.lock().unwrap().list.iter().map(|(j, _)| j.clone()).collect(),
+            local: true,
+        }
+    }
+
+    // ------------------------------------------------------------ watched folders
+    pub fn kb_watched_folders(&self, collection: &str) -> Result<Vec<KbWatchedFolder>> {
+        let col = self.kb_collection(collection)?;
+        self.0.store.kb_watched_folders(&col.id)
+    }
+
+    /// Persists a local folder linked to `collection` and starts an initial incremental sync job.
+    /// `allow_path` must be true (enforced via `IsLocal` in HTTP handlers).
+    pub async fn kb_add_watched_folder(
+        &self,
+        collection: &str,
+        body: KbWatchedFolderCreate,
+        allow_path: bool,
+    ) -> Result<KbWatchedFolderAddResult> {
+        if !allow_path {
+            return Err(Error::Denied("Una cartella del computer si può collegare solo da questo dispositivo.".into()));
+        }
+        let col = self.kb_collection(collection)?;
+        let raw = body.path.trim();
+        if raw.is_empty() {
+            return Err(Error::Invalid("Indica il percorso di una cartella.".into()));
+        }
+        let path = aiw_core::paths::expand_home(raw);
+        if !path.is_absolute() {
+            return Err(Error::Invalid(format!(
+                "«{raw}» non è un percorso assoluto: scrivilo per intero, ad esempio /home/nome/Documenti."
+            )));
+        }
+        let canonical = path.canonicalize().map_err(|_| Error::NotFound(format!("La cartella «{raw}» non esiste su questo computer.")))?;
+        if !canonical.is_dir() {
+            return Err(Error::Invalid(format!("«{raw}» non è una cartella.")));
+        }
+        let canonical_str = canonical.to_string_lossy().into_owned();
+        if self.0.store.kb_watched_folder_by_path(&col.id, &canonical_str)?.is_some() {
+            return Err(Error::Conflict(format!("La cartella «{canonical_str}» è già collegata a questa raccolta.")));
+        }
+        let mut interval_secs = validate_watch_interval(body.interval_secs.unwrap_or(DEFAULT_WATCH_INTERVAL_SECS))?;
+        let mut auto_sync = body.auto_sync.unwrap_or(interval_secs > 0);
+        if interval_secs == 0 {
+            auto_sync = false;
+        } else if auto_sync && interval_secs == 0 {
+            interval_secs = DEFAULT_WATCH_INTERVAL_SECS;
+        }
+        let folder = KbWatchedFolder {
+            id: new_id("kbf"),
+            collection_id: col.id.clone(),
+            path: canonical_str.clone(),
+            auto_sync,
+            interval_secs,
+            last_synced_at: None,
+            last_status: None,
+            last_error: None,
+            file_count: 0,
+            created_at: now_rfc3339(),
+        };
+        self.0.store.kb_watched_folder_insert(&folder)?;
+        self.audit_user("kb.folder.link", &canonical_str);
+        let job = self.kb_start_folder_sync_job(folder.clone())?;
+        Ok(KbWatchedFolderAddResult { folder, job })
+    }
+
+    pub fn kb_update_watched_folder(&self, id: &str, patch: KbWatchedFolderPatch, allow_path: bool) -> Result<KbWatchedFolder> {
+        if !allow_path {
+            return Err(Error::Denied("Le cartelle collegate si possono modificare solo da questo dispositivo.".into()));
+        }
+        let cur = self.0.store.kb_watched_folder(id)?.ok_or_else(|| Error::NotFound(format!("La cartella collegata {id} non esiste.")))?;
+        let mut interval_secs = match patch.interval_secs {
+            Some(v) => validate_watch_interval(v)?,
+            None => cur.interval_secs,
+        };
+        let mut auto_sync = patch.auto_sync.unwrap_or(cur.auto_sync);
+        if patch.interval_secs == Some(0) && patch.auto_sync.is_none() {
+            auto_sync = false;
+        }
+        if auto_sync && interval_secs == 0 {
+            interval_secs = DEFAULT_WATCH_INTERVAL_SECS;
+        }
+        self.0.store.kb_watched_folder_update(&cur.id, auto_sync, interval_secs)?;
+        self.audit_user("kb.folder.update", &cur.path);
+        self.0.store.kb_watched_folder(&cur.id)?.ok_or_else(|| Error::NotFound(format!("La cartella collegata {id} non esiste.")))
+    }
+
+    pub fn kb_delete_watched_folder(&self, id: &str, allow_path: bool) -> Result<()> {
+        if !allow_path {
+            return Err(Error::Denied("Le cartelle collegate si possono scollegare solo da questo dispositivo.".into()));
+        }
+        let cur = self.0.store.kb_watched_folder(id)?.ok_or_else(|| Error::NotFound(format!("La cartella collegata {id} non esiste.")))?;
+        for (j, cancel) in self.0.kb_jobs.lock().unwrap().list.iter() {
+            if j.folder_id.as_deref() == Some(cur.id.as_str()) && j.state == "running" {
+                cancel.cancel();
+            }
+        }
+        self.0.store.kb_watched_folder_delete(&cur.id)?;
+        self.audit_user("kb.folder.unlink", &cur.path);
+        Ok(())
+    }
+
+    pub fn kb_sync_watched_folder(&self, id: &str, allow_path: bool) -> Result<KbAddResult> {
+        if !allow_path {
+            return Err(Error::Denied("La sincronizzazione di una cartella locale si può avviare solo da questo dispositivo.".into()));
+        }
+        let folder =
+            self.0.store.kb_watched_folder(id)?.ok_or_else(|| Error::NotFound(format!("La cartella collegata {id} non esiste.")))?;
+        let job = self.kb_start_folder_sync_job(folder)?;
+        Ok(KbAddResult { job })
+    }
+
+    /// Checks all persisted watched folders and triggers incremental sync for any due folder
+    /// whose auto-sync is enabled and not already running. Returns the number of sync jobs started.
+    pub async fn kb_sync_due_folders(&self) -> Result<usize> {
+        let folders = self.0.store.kb_all_watched_folders()?;
+        let now = jiff::Timestamp::now();
+        let mut started = 0;
+        for folder in folders {
+            if !folder_is_due(&folder, now) {
+                continue;
+            }
+            let already_running = self
+                .0
+                .kb_jobs
+                .lock()
+                .unwrap()
+                .list
+                .iter()
+                .any(|(j, _)| j.state == "running" && j.folder_id.as_deref() == Some(folder.id.as_str()));
+            if already_running {
+                continue;
+            }
+            if self.kb_start_folder_sync_job(folder).is_ok() {
+                started += 1;
+            }
+        }
+        Ok(started)
+    }
+
+    fn kb_start_folder_sync_job(&self, folder: KbWatchedFolder) -> Result<KbJob> {
+        let id = new_id("kbj");
+        let cancel = CancellationToken::new();
+        let job = KbJob {
+            id: id.clone(),
+            collection_id: folder.collection_id.clone(),
+            folder_id: Some(folder.id.clone()),
+            state: "running".into(),
+            total: 0,
+            done: 0,
+            added: 0,
+            unchanged: 0,
+            replaced: 0,
+            failed: 0,
+            current: None,
+            skipped: vec![],
+            skipped_total: 0,
+        };
+        self.0.kb_jobs.lock().unwrap().add(job.clone(), cancel.clone());
+        let handle = tokio::runtime::Handle::try_current().map_err(|_| Error::Other("il motore non è in esecuzione".into()))?;
+        let engine = self.clone();
+        let job_id = id.clone();
+        handle.spawn(async move { engine.kb_run_folder_sync_job(&job_id, folder, cancel).await });
+        Ok(job)
+    }
+
+    async fn kb_run_folder_sync_job(&self, job_id: &str, folder: KbWatchedFolder, cancel: CancellationToken) {
+        let lock = self.0.kb_jobs.lock().unwrap().lock.clone();
+        let _turn = lock.lock().await;
+
+        let root = PathBuf::from(&folder.path);
+        if !root.is_dir() {
+            let msg = format!("La cartella «{}» non è più disponibile su questo computer.", folder.path);
+            let _ = self.0.store.kb_watched_folder_record_sync(&folder.id, &now_rfc3339(), "error", Some(&msg));
+            self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                j.current = None;
+                j.state = "done".into();
+                j.failed += 1;
+            });
+            return;
+        }
+
+        let walk_root = root.clone();
+        let walk_res = tokio::task::spawn_blocking(move || walk_folder_with(&walk_root, MAX_FILES)).await;
+        let (files, skipped, skipped_total, complete) = match walk_res {
+            Ok(v) => v,
+            Err(e) => {
+                let msg = format!("lettura della cartella interrotta: {e}");
+                let _ = self.0.store.kb_watched_folder_record_sync(&folder.id, &now_rfc3339(), "error", Some(&msg));
+                self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                    j.current = None;
+                    j.state = "done".into();
+                    j.failed += 1;
+                });
+                return;
+            }
+        };
+
+        self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+            j.total = files.len();
+            j.skipped = skipped;
+            j.skipped_total = skipped_total;
+        });
+
+        let mut existing_by_source: HashMap<String, KbFolderDocMeta> =
+            match self.0.store.kb_folder_doc_meta(&folder.collection_id, UPLOADED_SOURCE) {
+                Ok(rows) => rows.into_iter().map(|r| (r.source.clone(), r)).collect(),
+                Err(e) => {
+                    let msg = e.to_string();
+                    let _ = self.0.store.kb_watched_folder_record_sync(&folder.id, &now_rfc3339(), "error", Some(&msg));
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.current = None;
+                        j.state = "done".into();
+                        j.failed += 1;
+                    });
+                    return;
+                }
+            };
+
+        let walked: HashSet<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
+        let had_documents = existing_by_source.values().any(|d| d.folder_id.as_deref() == Some(folder.id.as_str()));
+        // Signatures of ready documents in this folder whose paths vanished during this walk.
+        // If one of them had the same (size, mtime_ns) as a surviving path, it may have been
+        // renamed over that path within the same filesystem timestamp tick; skip the mtime/size
+        // fast path for that file so sha256 verification and move detection still run.
+        let mut missing_signatures: HashSet<(u64, i64)> = HashSet::new();
+        let mut missing_unknown_mtime_sizes: HashSet<u64> = HashSet::new();
+        for d in existing_by_source.values() {
+            if d.status == "ready" && d.folder_id.as_deref() == Some(folder.id.as_str()) && !walked.contains(&d.source) {
+                match d.mtime_ns {
+                    Some(m) => {
+                        missing_signatures.insert((d.size, m));
+                    }
+                    None => {
+                        missing_unknown_mtime_sizes.insert(d.size);
+                    }
+                }
+            }
+        }
+        let mut keep_sources: HashSet<String> = HashSet::with_capacity(files.len());
+        let mut cancelled = false;
+        let mut pending: Vec<(String, KbPreparedDocument)> = Vec::with_capacity(INGEST_BATCH_MAX_DOCS);
+        let mut pending_bytes: usize = 0;
+
+        for file in files {
+            if cancel.is_cancelled() {
+                if !pending.is_empty() {
+                    self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+                }
+                cancelled = true;
+                break;
+            }
+            let source = file.path.to_string_lossy().into_owned();
+            keep_sources.insert(source.clone());
+
+            // Fast path: unchanged (source, size, mtime_ns) on a ready document linked to this folder -> skip reading!
+            if let Some(existing) = existing_by_source.get(&source) {
+                let maybe_overwritten_by_rename = file.mtime_ns.is_some_and(|m| missing_signatures.contains(&(file.size, m)))
+                    || missing_unknown_mtime_sizes.contains(&file.size);
+                if existing.status == "ready"
+                    && existing.size == file.size
+                    && existing.mtime_ns.is_some()
+                    && existing.mtime_ns == file.mtime_ns
+                    && existing.folder_id.as_deref() == Some(folder.id.as_str())
+                    && !maybe_overwritten_by_rename
+                {
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
+                        j.unchanged += 1;
+                    });
+                    continue;
+                }
+            }
+
+            let label = file.name.clone();
+            self.0.kb_jobs.lock().unwrap().apply(job_id, |j| j.current = Some(label.clone()));
+
+            // Read bytes and verify sha256 before re-chunking when a ready document already exists at this path.
+            let p = file.path.clone();
+            let read = tokio::task::spawn_blocking(move || {
+                let meta = std::fs::metadata(&p)?;
+                let len = meta.len();
+                if len > MAX_FILE_BYTES {
+                    return Ok(None);
+                }
+                let bytes = std::fs::read(&p)?;
+                Ok::<_, std::io::Error>(Some((bytes, mtime_ns_of(&meta))))
+            })
+            .await;
+
+            let (bytes, actual_mtime) = match read {
+                Ok(Ok(Some(v))) => v,
+                Ok(Ok(None)) => {
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
+                        j.skipped_total += 1;
+                        if j.skipped.len() < MAX_SKIPPED_SHOWN {
+                            j.skipped.push(KbSkipped { name: label, reason: format!("più grande di {} MB", MAX_FILE_BYTES >> 20) });
+                        }
+                    });
+                    continue;
+                }
+                Ok(Err(e)) => {
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
+                        j.skipped_total += 1;
+                        if j.skipped.len() < MAX_SKIPPED_SHOWN {
+                            j.skipped.push(KbSkipped { name: label, reason: format!("non leggibile: {e}") });
+                        }
+                    });
+                    continue;
+                }
+                Err(e) => {
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
+                        j.skipped_total += 1;
+                        if j.skipped.len() < MAX_SKIPPED_SHOWN {
+                            j.skipped.push(KbSkipped { name: label, reason: format!("lettura interrotta: {e}") });
+                        }
+                    });
+                    continue;
+                }
+            };
+
+            if bytes.is_empty() {
+                self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                    j.done += 1;
+                    j.skipped_total += 1;
+                    if j.skipped.len() < MAX_SKIPPED_SHOWN {
+                        j.skipped.push(KbSkipped { name: label, reason: "il file è vuoto".into() });
+                    }
+                });
+                continue;
+            }
+
+            let sha256 = aiw_core::sha256_hex(&bytes);
+            let size = bytes.len() as u64;
+            let mtime_ns = actual_mtime.or(file.mtime_ns);
+
+            // If content hash matches existing ready document at this source, update mtime_ns/folder_id in place
+            // without re-chunking or losing embedding vectors.
+            if let Some(existing) = existing_by_source.get(&source) {
+                if existing.status == "ready" && existing.sha256 == sha256 {
+                    let _ = self.0.store.kb_document_touch_meta(&existing.id, Some(&folder.id), size, mtime_ns);
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
+                        j.unchanged += 1;
+                    });
+                    continue;
+                }
+            }
+
+            // The same content under a path that is gone: the file was renamed or moved (maybe over
+            // another one). Its document follows it, or the cleanup below would remove it.
+            let moved_from = existing_by_source
+                .values()
+                .find(|d| {
+                    d.status == "ready"
+                        && d.sha256 == sha256
+                        && d.folder_id.as_deref() == Some(folder.id.as_str())
+                        && !walked.contains(&d.source)
+                        && (complete || matches!(Path::new(&d.source).try_exists(), Ok(false)))
+                })
+                .map(|d| d.source.clone());
+            if let Some(mut doc) = moved_from.and_then(|old| existing_by_source.remove(&old)) {
+                if self.0.store.kb_document_move(&doc.id, &folder.id, &source, &label, size, mtime_ns).is_ok() {
+                    doc.source = source.clone();
+                    existing_by_source.insert(source, doc);
+                    self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                        j.done += 1;
+                        j.unchanged += 1;
+                    });
+                    continue;
+                }
+            }
+
+            let (kind, mime) = detect(&label, "", &bytes);
+            if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+                self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
+                    j.done += 1;
+                    j.skipped_total += 1;
+                    if j.skipped.len() < MAX_SKIPPED_SHOWN {
+                        j.skipped.push(KbSkipped { name: label, reason: unsupported_reason() });
+                    }
+                });
+                continue;
+            }
+
+            let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
+                Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
+                Err(reason) => (KbPreparedContent::Failed(reason), 0),
+            };
+            let doc = KbPreparedDocument {
+                id: new_id("kbd"),
+                name: label.clone(),
+                source,
+                mime,
+                size,
+                sha256,
+                created_at: now_rfc3339(),
+                folder_id: Some(folder.id.clone()),
+                mtime_ns,
+                content,
+            };
+
+            if !pending.is_empty() && pending_bytes + text_bytes > INGEST_BATCH_MAX_BYTES {
+                self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+                pending_bytes = 0;
+            }
+            pending_bytes += text_bytes;
+            pending.push((label, doc));
+            if pending.len() >= INGEST_BATCH_MAX_DOCS || pending_bytes >= INGEST_BATCH_MAX_BYTES {
+                self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+                pending_bytes = 0;
+            }
+        }
+
+        if !pending.is_empty() {
+            self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+        }
+
+        // Prune deleted files only when the sync completed without cancellation.
+        let mut sync_error: Option<String> = None;
+        if !cancelled {
+            if !complete {
+                sync_error = Some("Alcuni file o cartelle non si leggono: in questa sincronizzazione non è stato eliminato nulla.".into());
+            } else if walked.is_empty() && had_documents {
+                sync_error = Some(
+                    "La cartella non mostra più nessun file: i documenti già indicizzati restano. Se li hai cancellati davvero, rimuovili dalla raccolta."
+                        .into(),
+                );
+            } else if let Err(e) = self.0.store.kb_prune_folder_documents(&folder.id, &keep_sources, UPLOADED_SOURCE) {
+                sync_error = Some(e.to_string());
+            }
+        }
+
+        let status = if cancelled {
+            "cancelled"
+        } else if sync_error.is_some() {
+            "error"
+        } else {
+            "ok"
+        };
+        let _ = self.0.store.kb_watched_folder_record_sync(&folder.id, &now_rfc3339(), status, sync_error.as_deref());
+
+        let needs_embedding = {
+            let mut jobs = self.0.kb_jobs.lock().unwrap();
+            let mut changed = false;
+            jobs.apply(job_id, |j| {
+                j.current = None;
+                j.state = if cancelled { "cancelled" } else { "done" }.into();
+                changed = j.added > 0 || j.replaced > 0;
+            });
+            changed
+        };
+        if needs_embedding {
+            self.schedule_embedding();
         }
     }
 
     // ------------------------------------------------------------ ingestion
-    /// Adds files sent from the app, or a path on this computer, to a collection. Returns at once
-    /// with the job that does the work (see [`Engine::kb_status`]). `allow_path` is false for a
-    /// caller that must not make this computer read its own files (a paired remote device).
+    /// Adds files sent from the app, a path on this computer, or web page URLs to a collection.
+    /// Returns at once with the job that does the work (see [`Engine::kb_status`]). `allow_path`
+    /// is false for a caller that must not make this computer read its own files (a paired remote
+    /// device).
     pub async fn kb_add(&self, collection: &str, body: KbAddBody, allow_path: bool) -> Result<KbAddResult> {
         let col = self.kb_collection(collection)?;
-        match (body.files, body.path) {
-            (Some(files), None) => self.kb_add_files(&col, files),
-            (None, Some(path)) => {
+        match (body.files, body.path, body.urls) {
+            (Some(files), None, None) => self.kb_add_files(&col, files),
+            (None, Some(path), None) => {
                 if !allow_path {
                     return Err(Error::Denied("Una cartella del computer si può aggiungere solo da questo dispositivo.".into()));
                 }
                 self.kb_add_path(&col, &path).await
             }
-            _ => Err(Error::Invalid("Indica i file da inviare oppure un percorso del computer, non entrambi.".into())),
+            (None, None, Some(urls)) => self.kb_add_urls(&col, urls).await,
+            _ => Err(Error::Invalid("Indica i file, un percorso del computer oppure gli indirizzi web, una sola scelta per volta.".into())),
         }
+    }
+
+    fn kb_allow_domains(&self) -> Vec<String> {
+        self.0.config.get("network.allow_domains").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    }
+
+    fn kb_check_outbound_allowed(&self) -> Result<()> {
+        if !self.allow_cloud_models() {
+            let locale = crate::current_request_locale().unwrap_or_else(|| self.resolve_locale(None));
+            let msg = match locale {
+                aiw_core::Locale::En => {
+                    "Web page fetching is blocked (Local only is on). Allow outbound network access in Settings → Privacy and control."
+                }
+                aiw_core::Locale::It => {
+                    "Il recupero di pagine web è bloccato («Solo locale» attivo). Consenti l'accesso alla rete in Impostazioni → Privacy e controllo."
+                }
+            };
+            return Err(Error::Denied(msg.into()));
+        }
+        Ok(())
+    }
+
+    fn kb_clean_urls(raw_urls: Vec<String>) -> Result<Vec<String>> {
+        let mut seen = HashSet::new();
+        let mut urls = Vec::new();
+        for raw in raw_urls {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if seen.insert(trimmed.to_string()) {
+                urls.push(trimmed.to_string());
+            }
+        }
+        if urls.is_empty() {
+            return Err(Error::Invalid("Inserisci almeno un indirizzo web (http:// o https://).".into()));
+        }
+        if urls.len() > MAX_ATTACHMENTS_PER_MESSAGE {
+            return Err(Error::Invalid(format!("Puoi aggiungere al massimo {MAX_ATTACHMENTS_PER_MESSAGE} indirizzi web per volta.")));
+        }
+        Ok(urls)
+    }
+
+    async fn kb_add_urls(&self, col: &KbCollection, raw_urls: Vec<String>) -> Result<KbAddResult> {
+        self.kb_check_outbound_allowed()?;
+        let urls = Self::kb_clean_urls(raw_urls)?;
+        let allow_domains = self.kb_allow_domains();
+        // Pre-vet every submitted URL before spawning the background job so blocked/private/non-HTTP
+        // or disallowed-domain addresses fail immediately with zero outbound requests.
+        for u in &urls {
+            vet_url_with_domains(u, &allow_domains).await?;
+        }
+        let items = urls.into_iter().map(|url| Item::Url { url }).collect();
+        self.audit_user("kb.url.add", &col.name);
+        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, vec![], 0)? })
+    }
+
+    /// Fetches a single public web page through the engine's anti-SSRF fetcher and extracts
+    /// readable text (HTML, plain text, Markdown, or PDF) for inline `#url` chat attachment.
+    pub async fn kb_fetch_url(&self, raw_url: &str) -> Result<KbFetchUrlResult> {
+        self.kb_check_outbound_allowed()?;
+        let url = raw_url.trim();
+        if url.is_empty() {
+            return Err(Error::Invalid("Inserisci un indirizzo web (http:// o https://).".into()));
+        }
+        let allow_domains = self.kb_allow_domains();
+        self.kb_fetch_url_with(url, move |u| {
+            let domains = allow_domains.clone();
+            async move { vet_url_with_domains(&u, &domains).await }
+        })
+        .await
+    }
+
+    pub(crate) async fn kb_fetch_url_with<V, F>(&self, raw_url: &str, vet: V) -> Result<KbFetchUrlResult>
+    where
+        V: Fn(String) -> F,
+        F: Future<Output = Result<Vetted>>,
+    {
+        self.kb_check_outbound_allowed()?;
+        let page = Self::kb_fetch_page_with(raw_url, vet).await?;
+        let size = page.bytes.len() as u64;
+        let text = match page.kind {
+            AttachmentKind::Document => extract_pdf_text(page.bytes).await.ok_or_else(|| {
+                Error::Invalid("il PDF non ha testo leggibile (forse è una scansione: non c'è il riconoscimento del testo)".into())
+            })?,
+            _ => String::from_utf8(page.bytes).map_err(|_| Error::Invalid("la pagina non è testo UTF-8".into()))?,
+        };
+        if text.trim().is_empty() {
+            return Err(Error::Invalid("la pagina non contiene testo leggibile".into()));
+        }
+        Ok(KbFetchUrlResult { url: page.final_url, title: page.name, mime: page.mime, text, size })
+    }
+
+    pub(crate) async fn kb_fetch_page_with<V, F>(raw_url: &str, vet: V) -> Result<FetchedPage>
+    where
+        V: Fn(String) -> F,
+        F: Future<Output = Result<Vetted>>,
+    {
+        let (res, final_url) = fetch_following_with_timeout(raw_url, FETCH_TIMEOUT, vet, |_| Ok(None)).await?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(Error::Runtime(format!("il server ha risposto con stato HTTP {}", status.as_u16())));
+        }
+        let content_type =
+            res.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).map(strip_mime_params).unwrap_or("").to_string();
+        let (bytes, cut) = read_capped_bytes(res, MAX_FILE_BYTES as usize).await?;
+        if cut {
+            return Err(Error::Invalid(format!("più grande di {} MB", MAX_FILE_BYTES >> 20)));
+        }
+        if bytes.is_empty() {
+            return Err(Error::Invalid("la pagina è vuota".into()));
+        }
+        let fallback_name = url_fallback_name(&final_url);
+        let (kind, mime) = detect(&fallback_name, &content_type, &bytes);
+        if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+            return Err(Error::Invalid(unsupported_reason()));
+        }
+        if kind == AttachmentKind::Text && looks_like_html(&mime, &bytes) {
+            let html = String::from_utf8(bytes).map_err(|_| Error::Invalid("la pagina non è testo UTF-8".into()))?;
+            let (title, text) = html_to_text(&html);
+            if text.trim().is_empty() {
+                return Err(Error::Invalid("la pagina non contiene testo leggibile".into()));
+            }
+            let name = title.as_deref().map(sanitize_page_title).filter(|t| !t.is_empty()).unwrap_or(fallback_name);
+            return Ok(FetchedPage {
+                final_url: final_url.to_string(),
+                name,
+                mime: "text/html".into(),
+                kind: AttachmentKind::Text,
+                bytes: text.into_bytes(),
+            });
+        }
+        Ok(FetchedPage { final_url: final_url.to_string(), name: fallback_name, mime, kind, bytes })
     }
 
     fn kb_add_files(&self, col: &KbCollection, uploads: Vec<AttachmentUpload>) -> Result<KbAddResult> {
@@ -557,7 +1298,7 @@ impl Engine {
         let (files, skipped, skipped_total) = tokio::task::spawn_blocking(move || walk(&path))
             .await
             .map_err(|e| Error::Other(format!("lettura della cartella interrotta: {e}")))?;
-        let items = files.into_iter().map(|(path, name)| Item::File { path, name }).collect();
+        let items = files.into_iter().map(|(path, name)| Item::File { path, name, folder_id: None, mtime_ns: None }).collect();
         Ok(KbAddResult { job: self.kb_start_job(&col.id, items, skipped, skipped_total)? })
     }
 
@@ -571,12 +1312,12 @@ impl Engine {
         let mut items = vec![];
         let mut skipped = vec![];
         for d in self.0.store.kb_documents(&col.id)? {
-            if d.source == UPLOADED_SOURCE {
+            if d.source == UPLOADED_SOURCE || is_web_source(&d.source) {
                 continue;
             }
             let path = PathBuf::from(&d.source);
             if path.is_file() {
-                items.push(Item::File { path, name: d.name });
+                items.push(Item::File { path, name: d.name, folder_id: None, mtime_ns: None });
             } else {
                 skipped.push(KbSkipped { name: d.name, reason: "il file non c'è più dove era: il documento resta com'è".into() });
             }
@@ -593,6 +1334,7 @@ impl Engine {
         let job = KbJob {
             id: id.clone(),
             collection_id: collection_id.into(),
+            folder_id: None,
             state: if items.is_empty() { "done" } else { "running" }.into(),
             total: items.len(),
             done: 0,
@@ -634,6 +1376,7 @@ impl Engine {
             }
             let label = match &item {
                 Item::Bytes { name, .. } | Item::File { name, .. } => name.clone(),
+                Item::Url { url } => url.clone(),
             };
             self.0.kb_jobs.lock().unwrap().apply(job_id, |j| j.current = Some(label.clone()));
             match self.kb_prepare(item).await {
@@ -652,7 +1395,7 @@ impl Engine {
                         pending_bytes = 0;
                     }
                     pending_bytes += text_bytes;
-                    pending.push((label, doc));
+                    pending.push((label, *doc));
                     if pending.len() >= INGEST_BATCH_MAX_DOCS || pending_bytes >= INGEST_BATCH_MAX_BYTES {
                         self.kb_flush_batch(job_id, collection_id, &mut pending);
                         pending_bytes = 0;
@@ -742,33 +1485,59 @@ impl Engine {
     /// Reads, detects MIME, hashes, extracts text/PDF, and chunks one item completely outside the
     /// SQLite connection lock.
     async fn kb_prepare(&self, item: Item) -> PrepareResult {
-        let (name, mime, bytes, source) = match item {
-            Item::Bytes { name, mime, bytes } => (name, mime, bytes, UPLOADED_SOURCE.to_string()),
-            Item::File { path, name } => {
+        let (name, kind, mime, bytes, source, folder_id, mtime_ns) = match item {
+            Item::Bytes { name, mime, bytes } => {
+                if bytes.is_empty() {
+                    return PrepareResult::Skipped("il file è vuoto".into());
+                }
+                let (kind, mime) = detect(&name, &mime, &bytes);
+                if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+                    return PrepareResult::Skipped(unsupported_reason());
+                }
+                (name, kind, mime, bytes, UPLOADED_SOURCE.to_string(), None, None)
+            }
+            Item::File { path, name, folder_id, mtime_ns } => {
                 let p = path.clone();
                 let read = tokio::task::spawn_blocking(move || {
-                    let len = std::fs::metadata(&p)?.len();
-                    if len > MAX_FILE_BYTES {
+                    let meta = std::fs::metadata(&p)?;
+                    if meta.len() > MAX_FILE_BYTES {
                         return Ok(None);
                     }
-                    std::fs::read(&p).map(Some)
+                    let bytes = std::fs::read(&p)?;
+                    Ok::<_, std::io::Error>(Some((bytes, mtime_ns_of(&meta))))
                 })
                 .await;
-                match read {
-                    Ok(Ok(Some(b))) => (name, String::new(), b, path.to_string_lossy().into_owned()),
+                let (bytes, mtime_ns) = match read {
+                    Ok(Ok(Some((b, actual_mtime)))) => (b, actual_mtime.or(mtime_ns)),
                     Ok(Ok(None)) => return PrepareResult::Skipped(format!("più grande di {} MB", MAX_FILE_BYTES >> 20)),
                     Ok(Err(e)) => return PrepareResult::Skipped(format!("non leggibile: {e}")),
                     Err(e) => return PrepareResult::Skipped(format!("lettura interrotta: {e}")),
+                };
+                if bytes.is_empty() {
+                    return PrepareResult::Skipped("il file è vuoto".into());
+                }
+                let (kind, mime) = detect(&name, "", &bytes);
+                if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
+                    return PrepareResult::Skipped(unsupported_reason());
+                }
+                (name, kind, mime, bytes, path.to_string_lossy().into_owned(), folder_id, mtime_ns)
+            }
+            Item::Url { url } => {
+                if let Err(e) = self.kb_check_outbound_allowed() {
+                    return PrepareResult::Skipped(e.to_string());
+                }
+                let allow_domains = self.kb_allow_domains();
+                let fetched = Self::kb_fetch_page_with(&url, move |u| {
+                    let domains = allow_domains.clone();
+                    async move { vet_url_with_domains(&u, &domains).await }
+                })
+                .await;
+                match fetched {
+                    Ok(page) => (page.name, page.kind, page.mime, page.bytes, page.final_url, None, None),
+                    Err(e) => return PrepareResult::Skipped(e.to_string()),
                 }
             }
         };
-        if bytes.is_empty() {
-            return PrepareResult::Skipped("il file è vuoto".into());
-        }
-        let (kind, mime) = detect(&name, &mime, &bytes);
-        if !matches!(kind, AttachmentKind::Text | AttachmentKind::Document) {
-            return PrepareResult::Skipped(unsupported_reason());
-        }
         let size = bytes.len() as u64;
         let sha256 = aiw_core::sha256_hex(&bytes);
         let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
@@ -776,9 +1545,51 @@ impl Engine {
             Err(reason) => (KbPreparedContent::Failed(reason), 0),
         };
         PrepareResult::Prepared {
-            doc: KbPreparedDocument { id: new_id("kbd"), name, source, mime, size, sha256, created_at: now_rfc3339(), content },
+            doc: Box::new(KbPreparedDocument {
+                id: new_id("kbd"),
+                name,
+                source,
+                mime,
+                size,
+                sha256,
+                created_at: now_rfc3339(),
+                folder_id,
+                mtime_ns,
+                content,
+            }),
             text_bytes,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn kb_ingest_url_with<V, F>(&self, collection: &str, raw_url: &str, vet: V) -> Result<KbIngestOutcome>
+    where
+        V: Fn(String) -> F,
+        F: Future<Output = Result<Vetted>>,
+    {
+        self.kb_check_outbound_allowed()?;
+        let col = self.kb_collection(collection)?;
+        let page = Self::kb_fetch_page_with(raw_url, vet).await?;
+        let size = page.bytes.len() as u64;
+        let sha256 = aiw_core::sha256_hex(&page.bytes);
+        let (content, _) = match Self::kb_extract_and_chunk(page.kind, page.bytes).await {
+            Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
+            Err(reason) => (KbPreparedContent::Failed(reason), 0),
+        };
+        let doc = KbPreparedDocument {
+            id: new_id("kbd"),
+            name: page.name,
+            source: page.final_url,
+            mime: page.mime,
+            size,
+            sha256,
+            created_at: now_rfc3339(),
+            folder_id: None,
+            mtime_ns: None,
+            content,
+        };
+        let mut outcomes = self.0.store.kb_ingest_batch(&col.id, &[doc], UPLOADED_SOURCE)?;
+        Ok(outcomes.remove(0))
     }
 
     /// Extracts the text of a document and splits it into passages. The error is a message for the
