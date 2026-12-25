@@ -22,8 +22,8 @@ export function ModelSection({
   onChange: (patch: Partial<AgentProfile>) => void;
 }) {
   const [mode] = useUiMode();
-  const recommend = useRecommend();
   const auto = isAutoProfile(agent.inference_profile);
+  const recommend = useRecommend(auto);
   const profile = auto ? undefined : profiles.find((p) => p.id === agent.inference_profile);
   const runtime = runtimes.find((r) => r.id === profile?.runtime_id);
   const error = issues.find((i) => i.field === "inference_profile" && i.level === "error")?.message;
