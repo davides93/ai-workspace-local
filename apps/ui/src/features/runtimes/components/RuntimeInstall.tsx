@@ -11,7 +11,7 @@ import { installProgress } from "../model/runtimes";
 export function RuntimeInstall({ runtime: r }: { runtime: RuntimeInfo }) {
   const plan = useInstallPlan(r.id);
   const job = useInstallJob(r.id);
-  const install = useInstallRuntime();
+  const install = useInstallRuntime(true);
   const p = plan.data;
   const j = job.data ?? null;
   const running = j?.state === "running" || install.isPending;

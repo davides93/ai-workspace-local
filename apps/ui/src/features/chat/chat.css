@@ -551,6 +551,18 @@
   min-width: 28px;
   min-height: 28px;
 }
+.ws-read-aloud-btn.is-remote {
+  position: relative;
+  color: var(--warn);
+}
+.ws-read-aloud-cloud {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  background: var(--surface);
+  border-radius: 999px;
+  pointer-events: none;
+}
 .ws-regen-btn.has-versions {
   background: var(--accent-soft);
   color: var(--accent-ink);
@@ -2867,6 +2879,18 @@ button.ws-note-link {
   border-color: color-mix(in srgb, var(--warn, var(--accent)) 45%, var(--line));
 }
 .ws-temp-pill {
+  flex: none;
+}
+.ws-temp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+.ws-temp-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line-strong);
   flex: none;
 }
 .ws-temp-save-btn {

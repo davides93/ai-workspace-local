@@ -75,10 +75,12 @@ export class TauriTransport extends HttpTransport {
   ): () => void {
     let unlisten: (() => void) | null = null;
     let closed = false;
-    let lastSeq = -1;
+    const initialAfter = callbacks?.afterSeq !== undefined && callbacks.afterSeq >= 0 ? callbacks.afterSeq : undefined;
+    let lastSeq = initialAfter ?? -1;
     const deliver = (seq: number, ev: AgEvent) => {
       if (closed || seq <= lastSeq) return; // replay and live stream can overlap
       lastSeq = seq;
+      callbacks?.onSeq?.(seq);
       onEvent(ev);
     };
     const buffered: { seq: number; event: AgEvent }[] = [];
@@ -99,7 +101,8 @@ export class TauriTransport extends HttpTransport {
       })
       .catch(reportError);
     // Replay what happened before the listener was attached, then flush the live buffer.
-    invoke<{ seq: number; event: AgEvent }[]>("aiw_run_events", { runId })
+    const args = initialAfter !== undefined ? { runId, after: initialAfter } : { runId };
+    invoke<{ seq: number; event: AgEvent }[]>("aiw_run_events", args)
       .then((evs) => {
         if (closed) return;
         callbacks?.onStatus?.("connected");
