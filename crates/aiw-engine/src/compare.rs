@@ -1044,7 +1044,7 @@ mod tests {
     async fn resolution_is_refused_once_the_compare_turn_has_an_answer() {
         let (e, _dir) = test_engine().await;
         let (backend, sid, group) = unresolved_compare(&e).await;
-        e.retry_run(&sid, None, None).await.unwrap();
+        e.retry_run(&sid, None, None, Vec::new(), None).await.unwrap();
         wait_run_done(&e, &sid).await;
         assert_eq!(history(&e, &sid).len(), 2, "one user message and the retried answer");
 
@@ -1333,7 +1333,7 @@ mod tests {
             e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![reply])));
 
             let mut events = e.subscribe();
-            let run = e.retry_run(&sid, None, None).await.unwrap();
+            let run = e.retry_run(&sid, None, None, Vec::new(), None).await.unwrap();
             loop {
                 match events.recv().await {
                     Ok(msg) if msg.run_id == run && msg.event.event.is_terminal() => break,

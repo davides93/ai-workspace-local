@@ -6,14 +6,7 @@ import { coreEn } from "./core-en";
 import { coreIt } from "./core-it";
 import { en } from "./en";
 import { it as itCatalog, type MessageKey } from "./it";
-import {
-  forceLocale,
-  getLanguageSetting,
-  getLocale,
-  localeFromBrowser,
-  resolveLocale,
-  setLanguageSetting,
-} from "./locale";
+import { forceLocale, getLocale, localeFromBrowser, resolveLocale, setLanguageSetting } from "./locale";
 import {
   __resetCatalogsForTest,
   areNamespacesLoaded,
@@ -309,82 +302,93 @@ describe("lazy catalog loading", () => {
   });
 
   it("setLanguageSetting loads core plus all active namespaces and prevents out-of-order switches", async () => {
-    let resolveEnCore!: (c: PartialCatalog) => void;
-    let resolveEnWf!: (c: PartialCatalog) => void;
-    const enCoreLoader = vi.fn(
-      () =>
-        new Promise<PartialCatalog>((resolve) => {
-          resolveEnCore = resolve;
-        }),
-    );
-    const enWfLoader = vi.fn(
-      () =>
-        new Promise<PartialCatalog>((resolve) => {
-          resolveEnWf = resolve;
-        }),
-    );
-    const itCoreLoader = vi.fn(async () => coreIt);
-    const itWfLoader = vi.fn(async () => ({ "workflows.workflow_salvato": itCatalog["workflows.workflow_salvato"] }));
-    __resetCatalogsForTest(
-      { en: enCoreLoader, it: itCoreLoader },
-      { en: { workflows: enWfLoader }, it: { workflows: itWfLoader } },
-    );
-
-    // Start on Italian with core + workflows namespace loaded.
-    await ensureLocale("it");
-    await ensureNamespaces("it", ["workflows"]);
-    forceLocale("it");
-    expect(getLocale()).toBe("it");
-    expect(t("workflows.workflow_salvato")).toBe(itCatalog["workflows.workflow_salvato"]);
-
-    // Trigger a slow switch to English; it must wait for BOTH en core and en workflows before committing.
-    const slowEn = setLanguageSetting("en");
-    expect(getLocale()).toBe("it");
-    resolveEnCore(coreEn);
-    await Promise.resolve();
-    expect(getLocale()).toBe("it");
-
-    // Immediately switch back to Italian before en workflows finishes.
-    await setLanguageSetting("it");
-    expect(getLocale()).toBe("it");
-
-    // Stale English completion must not overwrite the newer Italian selection.
-    resolveEnWf({ "workflows.workflow_salvato": en["workflows.workflow_salvato"] });
-    await slowEn;
-    expect(getLocale()).toBe("it");
-    expect(getLanguageSetting()).toBe("it");
-
-    // Switching to English now succeeds with both core and active workflows already loaded.
-    await setLanguageSetting("en");
-    expect(getLocale()).toBe("en");
-    expect(t("common.language")).toBe("Language");
-    expect(t("workflows.workflow_salvato")).toBe(en["workflows.workflow_salvato"]);
-
-    // Also verify two concurrent async switches when neither catalog is loaded yet.
-    let resolveEn2!: (c: PartialCatalog) => void;
-    let resolveIt2!: (c: PartialCatalog) => void;
-    __resetCatalogsForTest({
-      en: () =>
-        new Promise<PartialCatalog>((resolve) => {
-          resolveEn2 = resolve;
-        }),
-      it: () =>
-        new Promise<PartialCatalog>((resolve) => {
-          resolveIt2 = resolve;
-        }),
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
     });
+    try {
+      let resolveEnCore!: (c: PartialCatalog) => void;
+      let resolveEnWf!: (c: PartialCatalog) => void;
+      const enCoreLoader = vi.fn(
+        () =>
+          new Promise<PartialCatalog>((resolve) => {
+            resolveEnCore = resolve;
+          }),
+      );
+      const enWfLoader = vi.fn(
+        () =>
+          new Promise<PartialCatalog>((resolve) => {
+            resolveEnWf = resolve;
+          }),
+      );
+      const itCoreLoader = vi.fn(async () => coreIt);
+      const itWfLoader = vi.fn(async () => ({ "workflows.workflow_salvato": itCatalog["workflows.workflow_salvato"] }));
+      __resetCatalogsForTest(
+        { en: enCoreLoader, it: itCoreLoader },
+        { en: { workflows: enWfLoader }, it: { workflows: itWfLoader } },
+      );
 
-    const firstSwitch = setLanguageSetting("en");
-    const secondSwitch = setLanguageSetting("it");
-    resolveIt2(coreIt);
-    await secondSwitch;
-    expect(getLocale()).toBe("it");
+      // Start on Italian with core + workflows namespace loaded.
+      await ensureLocale("it");
+      await ensureNamespaces("it", ["workflows"]);
+      forceLocale("it");
+      expect(getLocale()).toBe("it");
+      expect(t("workflows.workflow_salvato")).toBe(itCatalog["workflows.workflow_salvato"]);
 
-    resolveEn2(coreEn);
-    await firstSwitch;
-    expect(getLocale()).toBe("it");
-    expect(getLanguageSetting()).toBe("it");
-    expect(t("common.language")).toBe("Lingua");
+      // Trigger a slow switch to English; it must wait for BOTH en core and en workflows before committing.
+      const slowEn = setLanguageSetting("en");
+      expect(getLocale()).toBe("it");
+      resolveEnCore(coreEn);
+      await Promise.resolve();
+      expect(getLocale()).toBe("it");
+
+      // Immediately switch back to Italian before en workflows finishes.
+      await setLanguageSetting("it");
+      expect(getLocale()).toBe("it");
+
+      // Stale English completion must not overwrite the newer Italian selection.
+      resolveEnWf({ "workflows.workflow_salvato": en["workflows.workflow_salvato"] });
+      await slowEn;
+      expect(getLocale()).toBe("it");
+      expect(localStorage.getItem("aiw.ui.language")).toBe("it");
+
+      // Switching to English now succeeds with both core and active workflows already loaded.
+      await setLanguageSetting("en");
+      expect(getLocale()).toBe("en");
+      expect(localStorage.getItem("aiw.ui.language")).toBe("en");
+      expect(t("common.language")).toBe("Language");
+      expect(t("workflows.workflow_salvato")).toBe(en["workflows.workflow_salvato"]);
+
+      // Also verify two concurrent async switches when neither catalog is loaded yet.
+      let resolveEn2!: (c: PartialCatalog) => void;
+      let resolveIt2!: (c: PartialCatalog) => void;
+      __resetCatalogsForTest({
+        en: () =>
+          new Promise<PartialCatalog>((resolve) => {
+            resolveEn2 = resolve;
+          }),
+        it: () =>
+          new Promise<PartialCatalog>((resolve) => {
+            resolveIt2 = resolve;
+          }),
+      });
+
+      const firstSwitch = setLanguageSetting("en");
+      const secondSwitch = setLanguageSetting("it");
+      resolveIt2(coreIt);
+      await secondSwitch;
+      expect(getLocale()).toBe("it");
+
+      resolveEn2(coreEn);
+      await firstSwitch;
+      expect(getLocale()).toBe("it");
+      expect(localStorage.getItem("aiw.ui.language")).toBe("it");
+      expect(t("common.language")).toBe("Lingua");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

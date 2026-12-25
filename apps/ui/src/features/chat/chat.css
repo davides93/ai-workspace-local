@@ -376,6 +376,24 @@
   background: var(--surface-2);
   color: var(--fg-muted);
 }
+.ws-eject-btn {
+  background: var(--surface);
+  border-color: var(--border-strong, var(--border));
+  color: var(--fg);
+}
+.ws-eject-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ws-auto-unload-item {
+  align-items: center;
+}
+.ws-auto-unload {
+  font-size: var(--fs-xs, 12px);
+  color: var(--fg-muted);
+  padding: 0 2px;
+  white-space: nowrap;
+}
 .ws-meta-text,
 .ws-meta-model {
   overflow: hidden;
@@ -430,7 +448,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 22px max(18px, env(safe-area-inset-right, 0px)) 22px max(18px, env(safe-area-inset-left, 0px));
+  padding: 22px max(18px, env(safe-area-inset-right, 0px)) var(--space-8) max(18px, env(safe-area-inset-left, 0px));
 }
 .ws-log:focus-visible {
   outline-offset: -3px;
@@ -441,7 +459,7 @@
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-7);
 }
 .ws-msg {
   display: flex;
@@ -453,15 +471,6 @@
 .ws-msg.ws-user {
   align-items: flex-end;
   position: relative;
-}
-.ws-msg-tools-user {
-  left: auto;
-  right: 0;
-}
-.ws-user:hover .ws-msg-tools-user,
-.ws-user:focus-within .ws-msg-tools-user {
-  opacity: 1;
-  pointer-events: auto;
 }
 .ws-bubble-user {
   max-width: min(92%, 640px);
@@ -541,7 +550,7 @@
   position: absolute;
   left: -4px;
   top: 100%;
-  margin-top: -4px;
+  margin-top: 0;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -550,11 +559,27 @@
   pointer-events: none;
   transition: opacity var(--dur-fast) var(--ease);
 }
+.ws-msg-tools.ws-msg-tools-user {
+  left: auto;
+  right: 0;
+}
 .ws-msg-tools .icon-btn {
   width: 28px;
   height: 28px;
   min-width: 28px;
   min-height: 28px;
+}
+.ws-read-aloud-btn.is-remote {
+  position: relative;
+  color: var(--warn);
+}
+.ws-read-aloud-cloud {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  background: var(--surface);
+  border-radius: 999px;
+  pointer-events: none;
 }
 .ws-regen-btn.has-versions {
   background: var(--accent-soft);
@@ -601,10 +626,15 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.ws-user:hover .ws-msg-tools-user,
+.ws-user:focus-within .ws-msg-tools-user,
 .ws-assistant:hover .ws-msg-tools,
 .ws-assistant:focus-within .ws-msg-tools {
   opacity: 1;
   pointer-events: auto;
+}
+.ws-msg:focus-within .ws-msg-tools {
+  z-index: 1;
 }
 @media (pointer: coarse) {
   .ws-msg-tools {
@@ -1637,8 +1667,10 @@ button.ws-note-link {
   max-width: 24ch;
 }
 .ws-kb-chip-remove {
-  width: 20px;
-  height: 20px;
+  width: var(--target-min);
+  height: var(--target-min);
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   border-radius: var(--r-pill);
   color: inherit;
 }
@@ -1871,6 +1903,12 @@ button.ws-note-link {
   }
   .ws-composer-box textarea {
     font-size: max(16px, var(--fs-md));
+  }
+  .ws-kb-chip-remove {
+    width: var(--target-coarse);
+    height: var(--target-coarse);
+    min-width: var(--target-coarse);
+    min-height: var(--target-coarse);
   }
 }
 @media (max-width: 700px) {
@@ -2295,7 +2333,7 @@ button.ws-note-link {
   }
   .ws-log {
     padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
-    padding-block: var(--space-4) var(--space-6);
+    padding-block: var(--space-4) var(--space-8);
   }
   .ws-composer {
     padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
@@ -2859,6 +2897,18 @@ button.ws-note-link {
   border-color: color-mix(in srgb, var(--warn, var(--accent)) 45%, var(--line));
 }
 .ws-temp-pill {
+  flex: none;
+}
+.ws-temp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+.ws-temp-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line-strong);
   flex: none;
 }
 .ws-temp-save-btn {

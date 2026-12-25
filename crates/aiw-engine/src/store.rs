@@ -605,6 +605,12 @@ impl Store {
         user_version(&self.conn.lock().unwrap())
     }
 
+    /// Executes arbitrary SQL on the underlying connection for regression tests (e.g. injecting triggers).
+    #[cfg(test)]
+    pub(crate) fn exec_test_sql(&self, sql: &str) {
+        self.conn.lock().unwrap().execute_batch(sql).expect("exec_test_sql");
+    }
+
     /// Installs (or clears when `None`) a SQLite `trace_v2` statement hook for regression tests.
     #[cfg(test)]
     pub(crate) fn trace_sql(&self, log: Option<Arc<Mutex<Vec<String>>>>) {
@@ -1376,6 +1382,82 @@ impl Store {
         }
         tx.commit().map_err(db)
     }
+    /// Loads all exportable user sessions (`updated_at DESC`) and their messages (`seq ASC`)
+    /// in a single `Store::conn` lock acquisition and at most two batched SQLite queries.
+    /// Excludes internal sessions (`kind = 'internal'`), proactive sessions (`agent_id LIKE 'proactive:%'`),
+    /// and archived sessions unless `include_archived` is true.
+    pub fn exportable_sessions_with_messages(&self, include_archived: bool) -> Result<Vec<(Session, Vec<ChatMessage>)>> {
+        let c = self.conn.lock().unwrap();
+        #[cfg(test)]
+        self.count_query();
+        let sessions_sql = if include_archived {
+            format!(
+                "SELECT {SESSION_COLUMNS} FROM sessions
+                 WHERE kind != 'internal' AND agent_id NOT LIKE 'proactive:%'
+                 ORDER BY updated_at DESC"
+            )
+        } else {
+            format!(
+                "SELECT {SESSION_COLUMNS} FROM sessions
+                 WHERE kind != 'internal' AND agent_id NOT LIKE 'proactive:%' AND archived_at IS NULL
+                 ORDER BY updated_at DESC"
+            )
+        };
+        let sessions: Vec<Session> = {
+            let mut st = c.prepare_cached(&sessions_sql).map_err(db)?;
+            let rows = st.query_map([], session_row).map_err(db)?;
+            rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?
+        };
+        if sessions.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        #[cfg(test)]
+        self.count_query();
+        let messages_sql = if include_archived {
+            "SELECT m.session_id, m.json
+             FROM messages m
+             JOIN sessions s ON s.id = m.session_id
+             WHERE s.kind != 'internal' AND s.agent_id NOT LIKE 'proactive:%'
+             ORDER BY m.session_id, m.seq"
+        } else {
+            "SELECT m.session_id, m.json
+             FROM messages m
+             JOIN sessions s ON s.id = m.session_id
+             WHERE s.kind != 'internal' AND s.agent_id NOT LIKE 'proactive:%' AND s.archived_at IS NULL
+             ORDER BY m.session_id, m.seq"
+        };
+        let mut by_session: HashMap<String, Vec<ChatMessage>> = HashMap::with_capacity(sessions.len());
+        {
+            let mut st = c.prepare_cached(messages_sql).map_err(db)?;
+            let mut rows = st.query([]).map_err(db)?;
+            let mut current_sid: Option<String> = None;
+            let mut current_msgs: Vec<ChatMessage> = Vec::new();
+            while let Some(row) = rows.next().map_err(db)? {
+                let sid = row.get_ref(0).map_err(db)?.as_str().map_err(db)?;
+                let json = row.get_ref(1).map_err(db)?.as_str().map_err(db)?;
+                let msg: ChatMessage = serde_json::from_str(json)?;
+                if current_sid.as_deref() != Some(sid) {
+                    if let Some(prev_sid) = current_sid.replace(sid.to_owned()) {
+                        by_session.insert(prev_sid, std::mem::take(&mut current_msgs));
+                    }
+                }
+                current_msgs.push(msg);
+            }
+            if let Some(prev_sid) = current_sid {
+                by_session.insert(prev_sid, current_msgs);
+            }
+        }
+        drop(c);
+
+        Ok(sessions
+            .into_iter()
+            .map(|s| {
+                let msgs = by_session.remove(&s.id).unwrap_or_default();
+                (s, msgs)
+            })
+            .collect())
+    }
     /// Persists a newly imported session and all its ordered messages in a single SQLite transaction.
     /// Existing rows are never overwritten; `messages_ai` trigger indexes every message into `messages_fts`.
     pub fn import_session_with_messages(&self, s: &Session, msgs: &[ChatMessage]) -> Result<()> {
@@ -1409,6 +1491,79 @@ impl Store {
             .map_err(db)?;
         }
         tx.commit().map_err(db)
+    }
+    /// Persists a batch of imported sessions and their ordered messages in a single SQLite transaction
+    /// using cached prepared statements. Each session is wrapped in a `SAVEPOINT` so a persistence
+    /// error rolls back only that session and returns `Err` at its index while valid sessions commit together.
+    /// Existing rows are never overwritten; `messages_ai` trigger indexes every committed message into `messages_fts`.
+    pub fn import_sessions_with_messages(&self, items: &[(Session, Vec<ChatMessage>)]) -> Result<Vec<Result<()>>> {
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Pre-serialize message JSON before acquiring the SQLite connection lock.
+        let serialized: Vec<Result<Vec<String>>> =
+            items.iter().map(|(_, msgs)| msgs.iter().map(|m| serde_json::to_string(m).map_err(Error::from)).collect()).collect();
+
+        let mut c = self.conn.lock().unwrap();
+        let mut tx = c.transaction().map_err(db)?;
+        let mut outcomes = Vec::with_capacity(items.len());
+        for ((s, msgs), msg_jsons) in items.iter().zip(serialized) {
+            let msg_jsons = match msg_jsons {
+                Ok(v) => v,
+                Err(e) => {
+                    outcomes.push(Err(e));
+                    continue;
+                }
+            };
+            let sp = tx.savepoint().map_err(db)?;
+            let res: Result<()> = (|| {
+                let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
+                {
+                    let mut insert_session = sp
+                        .prepare_cached(
+                            "INSERT INTO sessions(id,title,agent_id,created_at,updated_at,last_status,kind,parent_id,fork_message_id,topic,pinned_at,archived_at)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                        )
+                        .map_err(db)?;
+                    insert_session
+                        .execute(params![
+                            s.id,
+                            s.title,
+                            s.agent_id,
+                            s.created_at,
+                            s.updated_at,
+                            s.last_status,
+                            kind,
+                            s.parent_id,
+                            s.fork_message_id,
+                            s.topic,
+                            s.pinned_at,
+                            s.archived_at
+                        ])
+                        .map_err(db)?;
+                }
+                if !msgs.is_empty() {
+                    let mut insert_message =
+                        sp.prepare_cached("INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)").map_err(db)?;
+                    for (i, (m, json)) in msgs.iter().zip(msg_jsons.iter()).enumerate() {
+                        insert_message.execute(params![m.id, s.id, (i + 1) as i64, json]).map_err(db)?;
+                    }
+                }
+                Ok(())
+            })();
+            match res {
+                Ok(()) => {
+                    sp.commit().map_err(db)?;
+                    outcomes.push(Ok(()));
+                }
+                Err(e) => {
+                    sp.finish().map_err(db)?;
+                    outcomes.push(Err(e));
+                }
+            }
+        }
+        tx.commit().map_err(db)?;
+        Ok(outcomes)
     }
     /// Rewrites a stored message in place (same id and position).
     pub fn replace_message(&self, session_id: &str, m: &ChatMessage) -> Result<()> {
@@ -2104,6 +2259,20 @@ impl Store {
         }
         Ok(out)
     }
+    pub fn events_from(&self, run_id: &str, from_seq: u64) -> Result<Vec<SeqEvent>> {
+        let Ok(from) = i64::try_from(from_seq) else {
+            return Ok(Vec::new());
+        };
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare("SELECT seq,json FROM events WHERE run_id=?1 AND seq>=?2 ORDER BY seq").map_err(db)?;
+        let rows = st.query_map(params![run_id, from], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r.map_err(db)?;
+            out.push(SeqEvent { seq: seq as u64, event: serde_json::from_str(&json)? });
+        }
+        Ok(out)
+    }
 
     // ---------------- audit & workflow runs
     pub fn add_audit(&self, e: &AuditEntry) -> Result<()> {
@@ -2455,5 +2624,50 @@ mod tests {
             "unexpected full scan of audit: {audit_for_session_runs_plan}"
         );
         assert!(!audit_for_session_runs_plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {audit_for_session_runs_plan}");
+    }
+
+    #[test]
+    fn events_from_uses_primary_key_and_skips_earlier_rows() {
+        let s = Store::in_memory().unwrap();
+        let plan: String = {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare("EXPLAIN QUERY PLAN SELECT seq,json FROM events WHERE run_id='run_1' AND seq>=10 ORDER BY seq").unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+        assert!(plan.contains("SEARCH events USING"), "expected indexed search on events: {plan}");
+        assert!(plan.contains("run_id=? AND seq>?"), "expected (run_id, seq) range predicate in query plan: {plan}");
+        assert!(!plan.contains("SCAN events"), "unexpected full table scan: {plan}");
+        assert!(!plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {plan}");
+
+        // Insert malformed JSON for seq 0..=2 and valid events for seq 3..=4.
+        // If events_from ever scans or parses rows with seq < from_seq, serde_json will fail.
+        let valid_ev = |delta: &str| {
+            serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::TextMessageContent {
+                message_id: "m1".into(),
+                delta: delta.into(),
+            }))
+            .unwrap()
+        };
+        {
+            let c = s.conn.lock().unwrap();
+            for seq in 0..=2i64 {
+                c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", seq, "{corrupt-json"]).unwrap();
+            }
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 3i64, valid_ev("a")]).unwrap();
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 4i64, valid_ev("b")]).unwrap();
+        }
+
+        // Full read hits the malformed earlier rows, proving the trap works.
+        assert!(s.events("run_1").is_err(), "full Store::events should fail on corrupt early rows");
+
+        // Offset read skips seq 0..=2 completely and parses only seq >= 3.
+        let tail = s.events_from("run_1", 3).unwrap();
+        let seqs: Vec<u64> = tail.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![3, 4]);
+
+        // Past-the-end and u64::MAX offsets return empty without wrapping to negative i64.
+        assert!(s.events_from("run_1", 5).unwrap().is_empty());
+        assert!(s.events_from("run_1", u64::MAX).unwrap().is_empty());
     }
 }

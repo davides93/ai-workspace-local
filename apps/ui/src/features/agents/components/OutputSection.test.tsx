@@ -54,4 +54,20 @@ describe("OutputSection", () => {
     expect(document.getElementById("ag-schema")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/oneOf/);
   });
+
+  it("clears parent schemaError via onError(null) when unmounted", () => {
+    const onError = vi.fn();
+    const { unmount } = render(<OutputSection agent={{}} onChange={vi.fn()} onError={onError} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+    const textarea = document.getElementById("ag-schema") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "{invalid json" } });
+
+    expect(onError).toHaveBeenLastCalledWith(expect.any(String));
+    onError.mockClear();
+
+    unmount();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(null);
+  });
 });

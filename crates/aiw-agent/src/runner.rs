@@ -15,7 +15,9 @@ use aiw_core::api::{
 };
 use aiw_core::events::AgEvent;
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
-use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, ContentPart, ImageUrl, Msg, MsgContent, OaiFunctionCall, OaiToolCall, ToolSpec};
+use aiw_runtimes::{
+    ChatBackend, ChatDelta, ChatRequest, ContentPart, ImageUrl, Lease, Msg, MsgContent, OaiFunctionCall, OaiToolCall, ToolSpec,
+};
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput, ToolRegistry};
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -26,6 +28,21 @@ use std::sync::{Arc, Mutex};
 pub const MAX_DEPTH: u32 = 2;
 pub const MESSAGE_STATS_EVENT: &str = "aiw.message_stats";
 const MAX_TOOL_OUTPUT: usize = 24_000;
+
+/// The servers a run has used, each kept running until the run ends.
+#[derive(Default)]
+struct Leases(Vec<(Arc<dyn ChatBackend>, Option<Lease>)>);
+
+impl Leases {
+    /// Takes a new lease each time: after a restart, the same backend wraps a new process.
+    fn keep(&mut self, backend: &Arc<dyn ChatBackend>) {
+        let lease = backend.lease();
+        match self.0.iter_mut().find(|(b, _)| Arc::ptr_eq(b, backend)) {
+            Some(slot) => slot.1 = lease,
+            None => self.0.push((backend.clone(), lease)),
+        }
+    }
+}
 
 struct ConsumeOutcome {
     text: String,
@@ -758,6 +775,9 @@ impl AgentRunner {
                 return Err(e);
             }
         };
+        // Held until the run ends: the servers it uses stay up while it waits for tools and approvals.
+        let mut leases = Leases::default();
+        leases.keep(&backend);
         let mut routing = Routing::new(input.profile.clone(), backend, input.roles.clone());
         if let Some(plan) = routing.plan() {
             let label = |r: ModelRole| {
@@ -1008,6 +1028,8 @@ impl AgentRunner {
                     return Err(e);
                 }
             };
+            // After the request: a server restarted for this turn has its new backend by now.
+            leases.keep(&picked.backend);
             input.budget.record_turn();
             made_call = true;
             // The stored message keeps the id its live events carry, so that clients can refer to it (feedback).

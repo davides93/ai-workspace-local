@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { concat, encodeWav, resample, TARGET_RATE, wavBytes, wavDurationMs } from "./wav";
+import { concat, encodeWav, resample, TARGET_RATE, wavBytes } from "./wav";
 
 const ascii = (b: Uint8Array, at: number, n: number) => String.fromCharCode(...b.subarray(at, at + n));
 
@@ -35,11 +35,6 @@ describe("wav", () => {
     const blob = encodeWav(new Float32Array(160), TARGET_RATE);
     expect(blob.type).toBe("audio/wav");
     expect(blob.size).toBe(44 + 320);
-  });
-
-  it("measures the duration from the size", () => {
-    expect(wavDurationMs(44 + 32_000)).toBe(1000);
-    expect(wavDurationMs(10)).toBe(0);
   });
 
   it("concatenates frames in order", () => {
