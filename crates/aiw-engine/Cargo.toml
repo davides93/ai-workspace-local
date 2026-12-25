@@ -51,7 +51,6 @@ flate2 = "1"
 base64.workspace = true
 tokio-tungstenite.workspace = true
 rustls.workspace = true
-tokio-rustls.workspace = true
 rcgen.workspace = true
 ring.workspace = true
 pdf-extract = "0.12"
@@ -77,6 +76,7 @@ tempfile = "3"
 aiw-tools = { workspace = true, features = ["testing"] }
 aiw-runtimes = { workspace = true, features = ["testing"] }
 axum.workspace = true
+tokio-rustls.workspace = true
 
 [[bench]]
 name = "hot_paths"
