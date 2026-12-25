@@ -344,6 +344,10 @@ impl RunHost for EngineHost {
         self.engine.is_remote_runtime(runtime_id)
     }
 
+    fn supports_grammar(&self, runtime_id: &str) -> bool {
+        self.engine.0.runtimes.manifest(runtime_id).is_ok_and(|m| m.capabilities.iter().any(|c| c == "grammar"))
+    }
+
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
         let is_remote = self.engine.is_remote_runtime(&profile.runtime_id);
         let policy = self.engine.session_routing_policy(self.session_id.as_deref());
@@ -393,9 +397,8 @@ impl RunHost for EngineHost {
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
                 aiw_runtimes::BackendOptions {
-                    ctx: profile.params.context,
+                    load: aiw_runtimes::LoadOverrides::from_inference_params(&profile.params),
                     adapters: &profile.params.adapters,
-                    gpu_layers: None,
                     hooks,
                     restart_policy: aiw_runtimes::RestartPolicy::Normal,
                 },
@@ -507,8 +510,9 @@ impl RunHost for EngineHost {
         // Same reasoning rule as the parent (`auto` is resolved per call inside the sub-agent's own run);
         // a sub-agent whose model cannot reason still gets nothing.
         input.thinking = parent.thinking.and_then(|m| self.engine.thinking_for(&input.profile, Some(m)));
-        // Same per-run web search choice as the parent (`off` keeps web_search blocked on subagents too).
-        input.web_search = parent.web_search;
+        // Same per-run web search choice as the parent, re-checked fail-closed against session privacy/routing
+        // (`off` keeps web_search blocked on subagents too).
+        input.web_search = self.engine.effective_web_search(self.session_id.as_deref(), parent.web_search);
         if input.in_team && !input.agent.tools.iter().any(|t| t == "*" || t == aiw_agent::internal::TEAM_STATE) {
             input.agent.tools.push(aiw_agent::internal::TEAM_STATE.into());
         }
@@ -628,7 +632,12 @@ impl aiw_workflow::WorkflowHost for EngineHost {
         self.engine.ensure_runtime_allowed(&p.runtime_id, false)?;
         let backend = self
             .engine
-            .open_backend(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
+            .open_backend(
+                &p.runtime_id,
+                (!p.model.is_empty()).then_some(p.model.as_str()),
+                aiw_runtimes::LoadOverrides::from_inference_params(&p.params),
+                &p.params.adapters,
+            )
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),

@@ -1,6 +1,6 @@
 import type { Session } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
-import { Button, Dialog } from "../../../shared/ui";
+import { DecisionDialog } from "../../../shared/ui";
 import { useDeleteSession } from "../api";
 /** Asks before a session and its conversation are removed for good. */
 export function DeleteSessionDialog({
@@ -14,32 +14,18 @@ export function DeleteSessionDialog({
 }) {
   const del = useDeleteSession();
   return (
-    <Dialog
+    <DecisionDialog
       title={t("chat.elimina_la_sessione")}
-      size="sm"
-      onClose={onClose}
-      footer={
-        <>
-          <Button onClick={onClose} data-autofocus>
-            {t("chat.annulla")}
-          </Button>
-          <Button
-            variant="danger"
-            icon="trash"
-            disabled={del.isPending}
-            onClick={() =>
-              del.mutate(session.id, {
-                onSuccess: () => {
-                  onDeleted(session.id);
-                  onClose();
-                },
-              })
-            }
-          >
-            {del.isPending ? t("chat.elimino") : t("chat.elimina")}
-          </Button>
-        </>
-      }
+      confirmLabel={t("chat.elimina")}
+      pendingLabel={t("chat.elimino")}
+      cancelLabel={t("chat.annulla")}
+      icon="trash"
+      onCancel={onClose}
+      onConfirm={async () => {
+        await del.mutateAsync(session.id);
+        onDeleted(session.id);
+        onClose();
+      }}
     >
       <p>{tNode("chat.vuoi_eliminare_la_conversazione", { title: <b>{session.title}</b> })}</p>
       {session.worktree && (
@@ -48,6 +34,6 @@ export function DeleteSessionDialog({
         </p>
       )}
       {session.last_status === "running" && <p className="muted text-sm">{t("chat.l_ultimo_run_di_questa")}</p>}
-    </Dialog>
+    </DecisionDialog>
   );
 }

@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "../../../shared/api/context";
 import { ApiError } from "../../../shared/api/http";
 import type { AgentHarnessBinding, AgentProfile, HarnessSummary } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { toast } from "../../../shared/lib/toast";
+import { useDismissFocus } from "../../../shared/lib/useDismissFocus";
 import {
   Button,
   CodeBlock,
@@ -14,6 +16,7 @@ import {
   ErrorState,
   Field,
   Icon,
+  LiveStatus,
   Panel,
   Pill,
   QueryState,
@@ -200,6 +203,8 @@ export function HarnessVersions() {
   const [inspected, setInspected] = useState<VersionTarget | null>(null);
   const [confirmActivate, setConfirmActivate] = useState<VersionTarget | null>(null);
   const [activateError, setActivateError] = useState<unknown>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const activatedRef = useRef<{ id: string; version: number } | null>(null);
 
   const refresh = () => client.invalidateQueries({ queryKey: harnessesKey });
 
@@ -244,6 +249,7 @@ export function HarnessVersions() {
     setActivateError(null);
     try {
       await api.activateHarness(harness.id, version, harness.active);
+      activatedRef.current = { id: harness.id, version };
       setConfirmActivate(null);
       setInspected(null);
       await refresh();
@@ -257,6 +263,7 @@ export function HarnessVersions() {
 
   const handleImport = async () => {
     if (!selected) return;
+    if (possible.length === 1) markImportDismissed();
     setImporting(true);
     setImportError(null);
     try {
@@ -269,8 +276,43 @@ export function HarnessVersions() {
     }
   };
 
+  const activeSummary = (list.data ?? [])
+    .map((harness) => {
+      const versionText =
+        harness.active === null ? t("settings.h_no_active") : t("settings.h_active", { version: harness.active });
+      return `${harnessDisplayName(harness, agents.data)}: ${versionText}`;
+    })
+    .join(". ");
+  const activeAnnouncement = useLiveAnnouncement(activeSummary, {
+    delay: 0,
+    enabled: list.isSuccess && agents.isSuccess,
+  });
+
   const possible = agentList.filter((agent) => !list.data?.some((harness) => harness.agent_id === agent.id));
   const selected = possible.some((agent) => agent.id === agentId) ? agentId : (possible[0]?.id ?? "");
+
+  // The row that becomes active loses its Activate button, so focus moves to its Inspect button (WCAG 2.2 SC 2.4.3).
+  useEffect(() => {
+    const target = activatedRef.current;
+    if (!target || pendingIds.has(target.id)) return;
+    if (list.data?.find((item) => item.id === target.id)?.active !== target.version) return;
+    activatedRef.current = null;
+    const current = document.activeElement;
+    if (current && current !== document.body) return;
+    const inspect = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-harness-inspect]") ?? [])];
+    inspect
+      .find((button) => button.dataset.harnessInspect === `${target.id}:${target.version}`)
+      ?.focus({ preventScroll: true });
+  }, [list.data, pendingIds]);
+
+  const focusAfterImport = useCallback(() => {
+    const root = rootRef.current;
+    (root?.querySelector<HTMLElement>("[data-harness-inspect]") ?? root)?.focus({ preventScroll: true });
+  }, []);
+  const { regionRef: importRef, markDismissed: markImportDismissed } = useDismissFocus<HTMLDivElement>({
+    active: list.isSuccess && Boolean(selected),
+    onFallback: focusAfterImport,
+  });
 
   const inspectedLiveHarness = inspected
     ? (list.data?.find((item) => item.id === inspected.harness.id) ?? inspected.harness)
@@ -278,7 +320,9 @@ export function HarnessVersions() {
   const confirmBound = confirmActivate ? (bindingsByHarness.get(confirmActivate.harness.id) ?? []) : [];
 
   return (
-    <div className="hv-root">
+    <div ref={rootRef} tabIndex={-1} className="hv-root">
+      {/* The errors have their own alert, inside ErrorState. */}
+      <LiveStatus message={activeAnnouncement.message} />
       <p className="set-note">
         <Icon name="info" size={16} />
         <span>{t("settings.h_archive_hint")}</span>
@@ -358,7 +402,11 @@ export function HarnessVersions() {
                                   : t("settings.h_version_label", { version })}
                               </span>
                               <div className="hv-ver-actions">
-                                <Button size="sm" onClick={() => setInspected({ harness, version })}>
+                                <Button
+                                  size="sm"
+                                  data-harness-inspect={`${harness.id}:${version}`}
+                                  onClick={() => setInspected({ harness, version })}
+                                >
                                   {t("settings.h_inspect")}
                                 </Button>
                                 {!isActive && (
@@ -386,7 +434,7 @@ export function HarnessVersions() {
             )}
 
             {selected && (
-              <div className="hv-import">
+              <div ref={importRef} className="hv-import">
                 {importError !== undefined && importError !== null && (
                   <ErrorState error={importError} onRetry={() => void handleImport()} retrying={importing} />
                 )}

@@ -303,6 +303,9 @@ pub struct RuntimeInfo {
     /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
     #[serde(default)]
     pub is_external: bool,
+    /// AIW holds the model itself (a process it started or an in-process engine): `unload` frees it.
+    #[serde(default)]
+    pub managed: bool,
 }
 
 fn default_route_priority() -> u32 {
@@ -310,6 +313,63 @@ fn default_route_priority() -> u32 {
 }
 
 // ---------------------------------------------------------------- models
+
+/// Per-model hardware load defaults persisted in the engine store (`model_load_config`).
+/// All fields are optional: omitted fields inherit from global runtime settings and then manifest defaults.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelLoadConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx_size: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_layers: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_attn: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
+}
+
+impl ModelLoadConfig {
+    /// Returns `true` when no override field is set.
+    pub fn is_empty(&self) -> bool {
+        self.ctx_size.is_none()
+            && self.gpu_layers.is_none()
+            && self.flash_attn.is_none()
+            && self.cache_type.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none()
+            && self.threads.is_none()
+    }
+
+    /// Normalizes blank `cache_type` strings to `None` and validates field ranges.
+    pub fn normalize_and_validate(&mut self) -> Result<(), String> {
+        if let Some(ct) = self.cache_type.as_deref() {
+            let trimmed = ct.trim();
+            if trimmed.is_empty() {
+                self.cache_type = None;
+            } else if !matches!(trimmed, "f16" | "q8_0" | "q4_0") {
+                return Err("cache_type deve essere uno tra f16, q8_0, q4_0".into());
+            } else if trimmed != ct {
+                self.cache_type = Some(trimmed.to_string());
+            }
+        }
+        if let Some(c) = self.ctx_size {
+            if !(512..=1_048_576).contains(&c) {
+                return Err("ctx_size deve essere compreso tra 512 e 1048576".into());
+            }
+        }
+        if let Some(g) = self.gpu_layers {
+            if !(-1..=999).contains(&g) {
+                return Err("gpu_layers deve essere compreso tra -1 e 999".into());
+            }
+        }
+        if let Some(t) = self.threads {
+            if !(1..=256).contains(&t) {
+                return Err("threads deve essere compreso tra 1 e 256".into());
+            }
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct LocalModel {
@@ -348,6 +408,9 @@ pub struct LocalModel {
     pub fit: String,
     #[serde(default)]
     pub fit_detail: String,
+    /// Per-model hardware load defaults saved by the user, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_config: Option<ModelLoadConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -767,8 +830,99 @@ pub enum WebSearchMode {
 /// Maximum length (in Unicode scalar values) accepted for a per-session or per-run system prompt override.
 pub const MAX_SESSION_SYSTEM_PROMPT_CHARS: usize = 32_000;
 
-/// Per-session or per-run overrides for sampling parameters and context window size.
-/// Absent fields inherit from the lower-priority layer (`RunBody` > `Session` > `InferenceProfile`).
+/// Supported JSON Schema primitive types validated by [`check_json_schema`].
+const JSON_SCHEMA_TYPES: [&str; 7] = ["object", "array", "string", "number", "integer", "boolean", "null"];
+
+/// Checks that `schema` is a usable JSON Schema object whose `type`, `required`, `properties`,
+/// `items`, `enum`, `minItems`, and `maxItems` keywords are structurally valid.
+pub fn check_json_schema(schema: &serde_json::Value) -> Result<(), String> {
+    check_json_schema_at(schema, "$")
+}
+
+fn check_json_schema_at(schema: &serde_json::Value, path: &str) -> Result<(), String> {
+    let Some(obj) = schema.as_object() else {
+        return Err(format!("{path}: lo schema deve essere un oggetto JSON"));
+    };
+    if let Some(t) = obj.get("type") {
+        let names: Vec<&serde_json::Value> = match t {
+            serde_json::Value::Array(a) => a.iter().collect(),
+            other => vec![other],
+        };
+        if names.is_empty() {
+            return Err(format!("{path}: tipo `[]` non valido (usa {})", JSON_SCHEMA_TYPES.join(", ")));
+        }
+        for n in names {
+            if !n.as_str().is_some_and(|n| JSON_SCHEMA_TYPES.contains(&n)) {
+                return Err(format!("{path}: tipo `{n}` non valido (usa {})", JSON_SCHEMA_TYPES.join(", ")));
+            }
+        }
+    }
+    if let Some(r) = obj.get("required") {
+        if !r.as_array().is_some_and(|a| a.iter().all(serde_json::Value::is_string)) {
+            return Err(format!("{path}: `required` deve essere un elenco di nomi"));
+        }
+    }
+    if let Some(p) = obj.get("properties") {
+        let Some(p) = p.as_object() else {
+            return Err(format!("{path}: `properties` deve essere un oggetto"));
+        };
+        for (k, v) in p {
+            check_json_schema_at(v, &format!("{path}.{k}"))?;
+        }
+    }
+    if let Some(i) = obj.get("items") {
+        check_json_schema_at(i, &format!("{path}[]"))?;
+    }
+    if let Some(e) = obj.get("enum") {
+        if !e.is_array() {
+            return Err(format!("{path}: `enum` deve essere un elenco"));
+        }
+    }
+    for k in ["minItems", "maxItems"] {
+        if obj.get(k).is_some_and(|v| v.as_u64().is_none()) {
+            return Err(format!("{path}: `{k}` deve essere un intero non negativo"));
+        }
+    }
+    Ok(())
+}
+
+/// OpenAI-compatible `json_schema` payload inside [`ResponseFormat::JsonSchema`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct JsonSchemaFormat {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub schema: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict: Option<bool>,
+}
+
+/// OpenAI-compatible `response_format` constraint for chat completions and session overrides.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResponseFormat {
+    Text,
+    JsonObject,
+    JsonSchema { json_schema: JsonSchemaFormat },
+}
+
+impl ResponseFormat {
+    /// Validates `self`, ensuring `json_schema` has a non-empty name and a valid JSON Schema object.
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Text | Self::JsonObject => Ok(()),
+            Self::JsonSchema { json_schema } => {
+                if json_schema.name.trim().is_empty() {
+                    return Err("json_schema.name non può essere vuoto".into());
+                }
+                check_json_schema(&json_schema.schema)
+            }
+        }
+    }
+}
+
+/// Per-agent, per-session, or per-run overrides for sampling parameters, context window size, and structured output.
+/// Absent fields inherit from the lower-priority layer (`RunBody` > `Session` > `AgentProfile` > `InferenceProfile`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct InferenceOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -779,12 +933,18 @@ pub struct InferenceOverrides {
     pub max_tokens: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<ResponseFormat>,
 }
 
 impl InferenceOverrides {
     /// Returns `true` when no override field is set.
     pub fn is_empty(&self) -> bool {
-        self.temperature.is_none() && self.top_p.is_none() && self.max_tokens.is_none() && self.context.is_none()
+        self.temperature.is_none()
+            && self.top_p.is_none()
+            && self.max_tokens.is_none()
+            && self.context.is_none()
+            && self.response_format.is_none()
     }
 
     /// Validates parameter bounds:
@@ -792,6 +952,7 @@ impl InferenceOverrides {
     /// - `top_p`: finite number in `0.0..=1.0`
     /// - `max_tokens`: integer in `1..=`[`MAX_OVERRIDE_MAX_TOKENS`]
     /// - `context`: integer in `1..=`[`MAX_OVERRIDE_CONTEXT`]
+    /// - `response_format`: valid `ResponseFormat` (non-empty name and valid JSON Schema when `json_schema`)
     pub fn validate(&self) -> Result<(), String> {
         if let Some(t) = self.temperature {
             if !t.is_finite() || !(0.0..=2.0).contains(&t) {
@@ -812,6 +973,9 @@ impl InferenceOverrides {
             if c == 0 || c > MAX_OVERRIDE_CONTEXT {
                 return Err(format!("context deve essere un intero tra 1 e {MAX_OVERRIDE_CONTEXT}"));
             }
+        }
+        if let Some(rf) = &self.response_format {
+            rf.validate()?;
         }
         Ok(())
     }
@@ -897,6 +1061,18 @@ pub struct InferenceParams {
     /// before streaming (load, context-overflow, or unsupported-capability errors).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_profile_id: Option<String>,
+    /// Optional per-profile GPU layer offload override (`-1` = full offload, `0` = CPU only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_layers: Option<i32>,
+    /// Optional per-profile Flash Attention override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flash_attn: Option<bool>,
+    /// Optional per-profile KV cache quantization override (`f16`, `q8_0`, `q4_0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_type: Option<String>,
+    /// Optional per-profile CPU thread count override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<u32>,
 }
 
 /// A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT.
@@ -972,6 +1148,10 @@ pub struct AgentProfile {
     /// On save an absent value keeps the stored one (like `isolation`); `set_agent_harness` stores `none` as absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<AgentHarnessBinding>,
+    /// Optional sampling & context overrides stored on the agent itself.
+    /// Applied over `InferenceProfile.params` with precedence `RunBody` > `Session` > `AgentProfile` > `InferenceProfile`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_overrides: Option<InferenceOverrides>,
 }
 
 /// Where an agent takes its prompt from: `none` (its own `system_prompt`), `own` (the harness of the agent) or `inherit`
@@ -1279,6 +1459,18 @@ pub struct Session {
     pub system_prompt: Option<String>,
 }
 
+/// One ranked match returned by `GET /api/sessions/search`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionSearchHit {
+    pub session_id: String,
+    pub session_title: String,
+    pub agent_id: String,
+    pub message_id: String,
+    pub snippet: String,
+    pub updated_at: String,
+    pub match_count: usize,
+}
+
 /// Request to route a user message from the single-stream inbox (`POST /api/sessions/route`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RouteMessageRequest {
@@ -1434,6 +1626,14 @@ pub const BLOCKED_PROMPT_MESSAGE: &str = "aiw.blocked_prompt";
 /// next agent's run (`[Passaggio da …] summary`, sent to the model) and the `system` notes about a
 /// handoff that was not carried out (history only).
 pub const HANDOFF_MESSAGE: &str = "aiw.handoff";
+/// `name` of a stored `system` audit message recording a cloud escalation notice (`content` is
+/// count-/metadata-only JSON: provider, runtime, model, reason). Part of chat history, never sent
+/// to the model.
+pub const CLOUD_NOTICE_MESSAGE: &str = "aiw.cloud_notice";
+/// `name` of a stored `system` audit message recording count-only cloud privacy telemetry
+/// (`content` is JSON matching `aiw.privacy`: mode, image_policy, counts, optional runtime/model).
+/// Never carries raw secrets, PII values, or image bytes; never sent to the model.
+pub const PRIVACY_NOTICE_MESSAGE: &str = "aiw.privacy";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatMessage {
@@ -1482,6 +1682,82 @@ pub struct TurnVersionsResponse {
     pub active_index: usize,
     pub total: usize,
     pub versions: Vec<TurnVersionSummary>,
+}
+
+/// Inference telemetry captured for one candidate in a compare turn.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CompareStats {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens_per_s: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<String>,
+}
+
+/// One model's candidate response within a multi-model compare turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompareCandidate {
+    pub id: String,
+    pub group_id: String,
+    pub slot_index: usize,
+    pub profile_id: String,
+    pub profile_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub runtime_id: String,
+    /// Routing badge for this slot: `"local"` | `"cloud"` | `"cloud_masked"`.
+    pub routing: String,
+    pub run_id: String,
+    /// Slot lifecycle: `"queued"` | `"running"` | `"succeeded"` | `"failed"` | `"cancelled"`.
+    pub status: String,
+    #[serde(default)]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<CompareStats>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+}
+
+/// One multi-model compare turn anchored at a persisted user message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompareGroup {
+    pub id: String,
+    pub session_id: String,
+    pub anchor_message_id: String,
+    /// Group lifecycle: `"running"` | `"completed"` | `"selected"` | `"merged"` | `"cancelled"`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_candidate_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_message_id: Option<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<String>,
+    pub candidates: Vec<CompareCandidate>,
+}
+
+/// Request body for `POST /api/sessions/{id}/compare/{group_id}/select`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SelectCompareRequest {
+    pub candidate_id: String,
+}
+
+/// Result of promoting a compare candidate or merging sibling responses into linear history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CompareResolveResponse {
+    pub group: CompareGroup,
+    pub message: ChatMessage,
+    pub versions: TurnVersionsResponse,
 }
 
 /// Most attachments one message can carry.
@@ -1769,6 +2045,31 @@ pub struct MemoryHit {
 
 // ---------------------------------------------------------------- knowledge base
 
+/// Default target passage size (characters) for a knowledge-base collection.
+pub const DEFAULT_KB_CHUNK_SIZE: usize = 1_200;
+/// Default overlap (characters) repeated between consecutive passages.
+pub const DEFAULT_KB_CHUNK_OVERLAP: usize = 150;
+/// Default number of passages returned by a collection search.
+pub const DEFAULT_KB_TOP_K: usize = 5;
+/// Default minimum cosine similarity threshold for semantic matches.
+pub const DEFAULT_KB_MIN_SIMILARITY: f32 = 0.25;
+
+fn default_kb_chunk_size() -> usize {
+    DEFAULT_KB_CHUNK_SIZE
+}
+
+fn default_kb_chunk_overlap() -> usize {
+    DEFAULT_KB_CHUNK_OVERLAP
+}
+
+fn default_kb_top_k() -> usize {
+    DEFAULT_KB_TOP_K
+}
+
+fn default_kb_min_similarity() -> f32 {
+    DEFAULT_KB_MIN_SIMILARITY
+}
+
 /// A set of documents the assistant can search (the local knowledge base).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KbCollection {
@@ -1786,6 +2087,18 @@ pub struct KbCollection {
     /// Passages that also have a vector for the current embedding model.
     #[serde(default)]
     pub embedded_chunks: usize,
+    /// Target passage size in characters (`200..=4000`).
+    #[serde(default = "default_kb_chunk_size")]
+    pub chunk_size: usize,
+    /// Overlap in characters repeated between consecutive passages (`0..=chunk_size / 2`).
+    #[serde(default = "default_kb_chunk_overlap")]
+    pub chunk_overlap: usize,
+    /// Default maximum number of passages returned per search (`1..=30`).
+    #[serde(default = "default_kb_top_k")]
+    pub top_k: usize,
+    /// Minimum cosine similarity threshold for semantic retrieval (`0.0..=1.0`).
+    #[serde(default = "default_kb_min_similarity")]
+    pub min_similarity: f32,
 }
 
 /// Body of `POST /api/kb/collections`.
@@ -1794,6 +2107,14 @@ pub struct KbCollectionCreate {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub chunk_size: Option<usize>,
+    #[serde(default)]
+    pub chunk_overlap: Option<usize>,
+    #[serde(default)]
+    pub top_k: Option<usize>,
+    #[serde(default)]
+    pub min_similarity: Option<f32>,
 }
 
 /// Body of `PATCH /api/kb/collections/{id}`.
@@ -1803,6 +2124,22 @@ pub struct KbCollectionPatch {
     pub name: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default)]
+    pub chunk_size: Option<usize>,
+    #[serde(default)]
+    pub chunk_overlap: Option<usize>,
+    #[serde(default)]
+    pub top_k: Option<usize>,
+    #[serde(default)]
+    pub min_similarity: Option<f32>,
+}
+
+/// Body of `POST /api/kb/collections/{id}/reindex`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbReindexBody {
+    /// When true, re-chunks local-path files even if their SHA-256 content has not changed.
+    #[serde(default)]
+    pub force_rechunk: bool,
 }
 
 /// One document of a collection.
@@ -1829,14 +2166,38 @@ pub struct KbDocument {
     pub created_at: String,
 }
 
-/// Body of `POST /api/kb/collections/{id}/documents`: files sent from the app, or a path on this
-/// computer (a file or a folder). Exactly one of the two.
+/// Body of `POST /api/kb/collections/{id}/documents`: files sent from the app, a path on this
+/// computer (a file or a folder), or web page URLs. Exactly one of the three.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct KbAddBody {
     #[serde(default)]
     pub files: Option<Vec<AttachmentUpload>>,
     #[serde(default)]
     pub path: Option<String>,
+    #[serde(default)]
+    pub urls: Option<Vec<String>>,
+}
+
+/// Body of `POST /api/kb/fetch-url`: fetches a single public web page through the engine's
+/// anti-SSRF fetcher and extracts readable text for inline chat attachment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbFetchUrlBody {
+    pub url: String,
+}
+
+/// Extracted web page returned by `POST /api/kb/fetch-url`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KbFetchUrlResult {
+    /// Canonical final URL after following vetted redirects.
+    pub url: String,
+    /// Extracted page title, or host and path fallback.
+    pub title: String,
+    /// Detected MIME type (`text/html`, `text/plain`, `text/markdown`, `application/pdf`, …).
+    pub mime: String,
+    /// Extracted readable text content.
+    pub text: String,
+    /// Size of the fetched/extracted content in bytes.
+    pub size: u64,
 }
 
 /// A file that was not added, and why (Italian, for the person).
@@ -1851,6 +2212,9 @@ pub struct KbSkipped {
 pub struct KbJob {
     pub id: String,
     pub collection_id: String,
+    /// Watched folder id when this job was triggered by a watched folder sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     /// running | done | cancelled
     pub state: String,
     /// Files to process.
@@ -1877,6 +2241,59 @@ pub struct KbAddResult {
     pub job: KbJob,
 }
 
+/// A persisted local folder linked to a knowledge base collection for incremental sync.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolder {
+    pub id: String,
+    pub collection_id: String,
+    /// Canonical absolute path on this computer.
+    pub path: String,
+    pub auto_sync: bool,
+    /// Sync interval in seconds (`0` when manual only; otherwise e.g. 300, 900, 3600).
+    pub interval_secs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_synced_at: Option<String>,
+    /// ok | error | cancelled
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    /// Number of indexed documents currently linked to this folder.
+    #[serde(default)]
+    pub file_count: usize,
+    pub created_at: String,
+}
+
+/// Body of `POST /api/kb/collections/{id}/folders`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolderCreate {
+    pub path: String,
+    #[serde(default)]
+    pub auto_sync: Option<bool>,
+    #[serde(default)]
+    pub interval_secs: Option<u64>,
+}
+
+/// Body of `PATCH /api/kb/folders/{id}`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolderPatch {
+    #[serde(default)]
+    pub auto_sync: Option<bool>,
+    #[serde(default)]
+    pub interval_secs: Option<u64>,
+}
+
+/// Answer of `POST /api/kb/collections/{id}/folders`: the persisted folder and its initial sync job.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KbWatchedFolderAddResult {
+    pub folder: KbWatchedFolder,
+    pub job: KbJob,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Answer of `GET /api/kb/status`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KbStatus {
@@ -1885,6 +2302,9 @@ pub struct KbStatus {
     pub embedding_model: Option<String>,
     /// Running jobs and the most recent finished ones, newest first.
     pub jobs: Vec<KbJob>,
+    /// Whether the caller is on this host computer and allowed to link or manage local folders.
+    #[serde(default = "default_true")]
+    pub local: bool,
 }
 
 /// Body of `POST /api/kb/search`.

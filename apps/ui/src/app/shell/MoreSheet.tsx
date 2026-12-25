@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { PhoneBrowserView } from "../../features/browser/PhoneBrowserView";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { openCollaboratorsSheet } from "../../features/collaborators/openCollaboratorsSheet";
-import { ContainerSetup } from "../../features/containers/ContainerSetup";
 import { openDocumentsDrawer } from "../../features/documents/openDocumentsDrawer";
 import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
@@ -13,6 +11,7 @@ import { activeUserLayer } from "../../features/settings/model/config";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
 import type { RoutingMode } from "../../shared/api/types";
 import { areNamespacesLoaded, ensureNamespaces, type I18nNamespace, t, tNode, useLocale } from "../../shared/i18n";
+import { useLiveAnnouncement } from "../../shared/lib/liveStatus";
 import {
   effectiveRoutingCeiling,
   effectiveRoutingMode,
@@ -26,15 +25,23 @@ import {
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import { useSystem } from "../../shared/query/system";
-import { Icon, Segmented, Sheet, Toggle } from "../../shared/ui";
+import { Icon, LiveStatus, Segmented, Sheet, Toggle } from "../../shared/ui";
 import { LanguageSelect } from "../LanguageSelect";
 import { hasNavigation, navGroups, routeLabel } from "../navigation";
 import { Link } from "../router";
 import { GROUPS, ROUTES, type RouteId, routeHref } from "../routes";
 import { useUiMode } from "../useUiMode";
 import { DeviceChip } from "./DeviceChip";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { KillSwitch } from "./KillSwitch";
 import type { MenuSection } from "./openMenu";
+
+const PhoneBrowserView = lazy(() =>
+  import("../../features/browser/PhoneBrowserView").then((m) => ({ default: m.PhoneBrowserView })),
+);
+const ContainerSetup = lazy(() =>
+  import("../../features/containers/ContainerSetup").then((m) => ({ default: m.ContainerSetup })),
+);
 
 export const MORE_SHEET_NAMESPACES: readonly I18nNamespace[] = [
   "browser",
@@ -148,6 +155,16 @@ export function MoreSheet({
     : cloudBlocked
       ? t("shell.routing_privacy_blocked_reason")
       : routingModeHint(routingMode);
+  const routingNoticeText = [
+    cloudBlocked ? t("shell.routing_privacy_locked", { link: "" }).trim() : "",
+    workspaceRestricted && effectiveCeiling
+      ? t("shell.routing_workspace_restricted", { mode: routingModeLabel(effectiveCeiling) })
+      : "",
+    !cloudBlocked && runtimes.data && !remoteConfigured ? t("shell.routing_remote_unconfigured") : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const routingNoticeLive = useLiveAnnouncement(routingNoticeText, { delay: 0 });
   return (
     <>
       <Sheet
@@ -296,8 +313,9 @@ export function MoreSheet({
                 <span className="muted text-sm" data-testid="more-routing-hint">
                   {routingHint}
                 </span>
+                <LiveStatus message={routingNoticeLive.message} />
                 {cloudBlocked && (
-                  <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-privacy-notice">
+                  <div className="ws-note ws-note-warn" data-testid="more-routing-privacy-notice">
                     <Icon name="lock" size={15} />
                     {simple && !strictOffline ? (
                       <div className="ws-note-body more-routing-privacy-body">
@@ -321,9 +339,10 @@ export function MoreSheet({
                             <button
                               type="button"
                               className="ws-note-link"
-                              onClick={() =>
-                                privacySectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" })
-                              }
+                              onClick={() => {
+                                privacySectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+                                privacyPanelRef.current?.focus({ preventScroll: true });
+                              }}
                             >
                               {t("settings.privacy_e_controllo")}
                             </button>
@@ -338,7 +357,7 @@ export function MoreSheet({
                   </div>
                 )}
                 {workspaceRestricted && effectiveCeiling && (
-                  <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
+                  <div className="ws-note ws-note-warn" data-testid="more-routing-workspace-notice">
                     <Icon name="lock" size={15} />
                     <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(effectiveCeiling) })}</span>
                   </div>
@@ -346,7 +365,7 @@ export function MoreSheet({
               </div>
             </section>
             {!cloudBlocked && runtimes.data && !remoteConfigured && (
-              <div className="ws-note" role="status" data-testid="more-routing-remote-notice">
+              <div className="ws-note" data-testid="more-routing-remote-notice">
                 <Icon name="cloud" size={15} />
                 <span>{t("shell.routing_remote_unconfigured")}</span>
               </div>
@@ -402,8 +421,20 @@ export function MoreSheet({
           )}
         </div>
       </Sheet>
-      {watch && namespacesReady && <PhoneBrowserView onClose={() => setWatch(false)} />}
-      {containers && namespacesReady && <ContainerSetup onClose={() => setContainers(false)} />}
+      {watch && namespacesReady && (
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <PhoneBrowserView onClose={() => setWatch(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
+      {containers && namespacesReady && (
+        <ErrorBoundary scope="overlay">
+          <Suspense fallback={null}>
+            <ContainerSetup onClose={() => setContainers(false)} />
+          </Suspense>
+        </ErrorBoundary>
+      )}
     </>
   );
 }

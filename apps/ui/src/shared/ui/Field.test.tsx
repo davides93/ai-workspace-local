@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Field, FieldError, FieldGroup, Input, Select, Textarea } from "./Field";
+import { Segmented } from "./Segmented";
 import { TagInput } from "./TagInput";
 import { Toggle } from "./Toggle";
 
@@ -208,6 +209,65 @@ describe("Field ARIA auto-wiring", () => {
     const warnInput = document.getElementById("soft-warn")!;
     expect(warnInput).not.toHaveAttribute("aria-invalid");
     expect(warnInput).toHaveAttribute("aria-describedby", "ext-warn");
+  });
+
+  it("applies labelClassName to the Field label while preserving FieldContext linkage", () => {
+    render(
+      <Field label="Routing" htmlFor="routing-select" labelClassName="eyebrow" hint="Applies to this chat">
+        <Select id="routing-select">
+          <option value="local">Local</option>
+        </Select>
+      </Field>,
+    );
+
+    const label = document.querySelector('label[for="routing-select"]')!;
+    const select = screen.getByLabelText("Routing");
+    const hint = screen.getByText("Applies to this chat");
+    expect(label).toHaveClass("eyebrow");
+    expect(select).toHaveAttribute("aria-describedby", hint.id);
+  });
+
+  it("links Segmented aria-describedby both standalone and merged with FieldContext", () => {
+    render(
+      <>
+        <span id="standalone-hint">Standalone helper</span>
+        <Segmented
+          label="Masking"
+          aria-describedby="standalone-hint"
+          value="mask"
+          onChange={vi.fn()}
+          options={[
+            { id: "mask", label: "Mask" },
+            { id: "off", label: "Off" },
+          ]}
+        />
+        <span id="extra-seg-hint">Extra context</span>
+        <Field label="Policy" hint="Field helper" error="Field error">
+          <Segmented
+            label="Policy"
+            aria-describedby="extra-seg-hint"
+            value="ask"
+            onChange={vi.fn()}
+            options={[
+              { id: "ask", label: "Ask" },
+              { id: "block", label: "Block" },
+            ]}
+          />
+        </Field>
+      </>,
+    );
+
+    const standaloneGroup = screen.getByRole("group", { name: "Masking" });
+    expect(standaloneGroup).toHaveAttribute("aria-describedby", "standalone-hint");
+
+    const fieldGroup = screen.getByRole("group", { name: "Policy" });
+    const fieldHint = screen.getByText("Field helper");
+    const fieldError = screen.getByRole("alert");
+    expect((fieldGroup.getAttribute("aria-describedby") ?? "").split(" ")).toEqual([
+      fieldError.id,
+      "extra-seg-hint",
+      fieldHint.id,
+    ]);
   });
 });
 

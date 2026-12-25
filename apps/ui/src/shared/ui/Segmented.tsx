@@ -1,4 +1,5 @@
 import { cx } from "../lib/cx";
+import { mergeDescribedBy, useFieldIds } from "./Field";
 
 export interface SegmentedOption<T extends string> {
   id: T;
@@ -14,15 +15,19 @@ export function Segmented<T extends string>({
   onChange,
   label,
   className,
+  "aria-describedby": ariaDescribedBy,
 }: {
   options: SegmentedOption<T>[];
   value: T;
   onChange: (id: T) => void;
   label: string;
   className?: string;
+  "aria-describedby"?: string;
 }) {
+  const field = useFieldIds();
+  const describedBy = mergeDescribedBy(field.errorId, ariaDescribedBy, field.hintId);
   return (
-    <div className={cx("seg", className)} role="group" aria-label={label}>
+    <div className={cx("seg", className)} role="group" aria-label={label} aria-describedby={describedBy}>
       {options.map((o) => (
         <button
           key={o.id}

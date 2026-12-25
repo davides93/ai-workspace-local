@@ -5,7 +5,7 @@ import type { DatasetInfo, TrainDoctor, TrainJob } from "../../../shared/api/typ
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { formatDateTime, relTime } from "../../../shared/lib/format";
-import { Button, EmptyState, Icon, Meter, QueryState, Section, StatusPill } from "../../../shared/ui";
+import { Button, DecisionDialog, EmptyState, Icon, Meter, QueryState, Section, StatusPill } from "../../../shared/ui";
 import { useCancelTrainJob, useTrainLog } from "../api";
 import { isActive, jobPercent, METHOD_LABEL, metricsLine } from "../model/training";
 import { DoctorPanel } from "./DoctorPanel";
@@ -44,13 +44,15 @@ function JobLog({ job }: { job: TrainJob }) {
 
 function JobCard({ job }: { job: TrainJob }) {
   const [showLog, setShowLog] = useState(job.status === "failed");
+  const [confirmStop, setConfirmStop] = useState(false);
   const cancel = useCancelTrainJob();
   const pct = jobPercent(job);
   const metrics = metricsLine(job.metrics);
+  const label = job.name ?? `${METHOD_LABEL[job.method]} · ${job.base_model}`;
   return (
     <li className="tr-job">
       <div className="tr-job-head">
-        <b className="grow">{job.name ?? `${METHOD_LABEL[job.method]} · ${job.base_model}`}</b>
+        <b className="grow">{label}</b>
         <StatusPill status={job.status} />
       </div>
       <span className="faint text-sm">
@@ -79,7 +81,7 @@ function JobCard({ job }: { job: TrainJob }) {
             size="sm"
             variant="danger"
             icon="stop"
-            onClick={() => cancel.mutate(job.id)}
+            onClick={() => setConfirmStop(true)}
             disabled={cancel.isPending}
           >
             {t("training.interrompi")}
@@ -92,6 +94,20 @@ function JobCard({ job }: { job: TrainJob }) {
         )}
       </div>
       {showLog && <JobLog job={job} />}
+      {confirmStop && (
+        <DecisionDialog
+          title={t("training.interrompi_job_titolo")}
+          confirmLabel={t("training.interrompi")}
+          icon="stop"
+          onCancel={() => setConfirmStop(false)}
+          onConfirm={async () => {
+            await cancel.mutateAsync(job.id);
+            setConfirmStop(false);
+          }}
+        >
+          <p>{t("training.interrompi_job_corpo", { name: label })}</p>
+        </DecisionDialog>
+      )}
     </li>
   );
 }

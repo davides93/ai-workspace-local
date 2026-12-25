@@ -303,9 +303,8 @@ select.input.placeholder-select {
   background: var(--warn-soft);
   color: var(--warn);
 }
-.json-preview pre {
+.json-preview .codeblock-scroll {
   max-height: 24rem;
-  overflow: auto;
 }
 .json-editor {
   min-height: 22rem;

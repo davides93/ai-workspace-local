@@ -83,6 +83,7 @@ export const uiEn: Record<keyof typeof uiIt, string> = {
   "ui.schema_bad_count": "{path}: “{key}” must be a non-negative integer.",
   "ui.tabella": "Table",
   "ui.formula_matematica": "Math formula",
+  "ui.blocco_di_codice": "Code block",
   "ui.preview_mode": "Code block view mode",
   "ui.preview_code": "Code",
   "ui.preview_preview": "Preview",

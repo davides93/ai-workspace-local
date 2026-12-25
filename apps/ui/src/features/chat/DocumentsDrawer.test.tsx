@@ -173,4 +173,39 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     await user.click(toggle);
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
   });
+
+  it("ingests a web page URL inside Simple-mode DocumentsDrawer and attaches a webpage via #url in chat", async () => {
+    const api = new MockTransport();
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
+
+    // 1. Open DocumentsDrawer and add a URL via the inline form
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    const popover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
+    await user.click(within(popover).getByRole("button", { name: "Gestisci documenti" }));
+
+    const drawer = await screen.findByRole("dialog", { name: "Documenti" });
+    const urlInput = await within(drawer).findByLabelText("Aggiungi pagina web");
+    await user.type(urlInput, "https://docs.example.com/guide");
+    await user.click(within(drawer).getByRole("button", { name: "Aggiungi URL" }));
+    expect(
+      await within(drawer).findByText(/https:\/\/docs\.example\.com\/guide/, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+
+    // Close drawer
+    await user.click(within(drawer).getByRole("button", { name: "Chiudi" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Documenti" })).toBeNull());
+
+    // 2. Attach a webpage inline via `#https://...` in the chat composer
+    await user.clear(box());
+    await user.type(box(), "Riassumi #https://docs.example.com/guide");
+    const hashPopover = await screen.findByRole("dialog", { name: "Scegli una raccolta" });
+    await user.click(within(hashPopover).getByRole("option", { name: /Allega pagina web/ }));
+
+    expect(box()).toHaveValue("Riassumi ");
+    const attList = await screen.findByRole("list", { name: "Allegati del messaggio" });
+    const chipLabel = within(attList).getByText("Guide.txt");
+    expect(chipLabel).toHaveAttribute("title", "Guide.txt — https://docs.example.com/guide");
+    await user.click(within(attList).getByRole("button", { name: "Rimuovi l'allegato Guide.txt" }));
+    expect(screen.queryByRole("list", { name: "Allegati del messaggio" })).toBeNull();
+  }, 30_000);
 });

@@ -110,16 +110,35 @@ export function relTime(iso: string | number | Date, now: number = Date.now()): 
   return formatDate(t);
 }
 
+let dateTimeFormat: { locale: string; f: Intl.DateTimeFormat } | null = null;
+function dtf(): Intl.DateTimeFormat {
+  const LOCALE = intlTag();
+  if (!dateTimeFormat || dateTimeFormat.locale !== LOCALE)
+    dateTimeFormat = {
+      locale: LOCALE,
+      f: new Intl.DateTimeFormat(LOCALE, { dateStyle: "short", timeStyle: "short" }),
+    };
+  return dateTimeFormat.f;
+}
+
+let dateFormat: { locale: string; f: Intl.DateTimeFormat } | null = null;
+function df(): Intl.DateTimeFormat {
+  const LOCALE = intlTag();
+  if (!dateFormat || dateFormat.locale !== LOCALE)
+    dateFormat = { locale: LOCALE, f: new Intl.DateTimeFormat(LOCALE, { dateStyle: "short" }) };
+  return dateFormat.f;
+}
+
 /** Short date and time ("02/11/2026, 20:15"). */
 export function formatDateTime(iso: string | number | Date): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat(intlTag(), { dateStyle: "short", timeStyle: "short" }).format(d);
+  return dtf().format(d);
 }
 
 /** Short date ("02/11/2026"). */
 export function formatDate(iso: string | number | Date): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat(intlTag(), { dateStyle: "short" }).format(d);
+  return df().format(d);
 }
