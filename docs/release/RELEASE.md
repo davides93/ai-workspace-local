@@ -76,6 +76,11 @@ artefatti restano scaricabili dalla pagina dell'esecuzione).
    con tutti i file e solo dopo la pubblica. Non parte se `desktop` o `core-tests` sono falliti o annullati (può partire se
    sono stati saltati, per esempio in un'esecuzione manuale con soli target non predefiniti). Se la generazione delle
    attestazioni fallisce, il lavoro si ferma prima di creare o rendere immutabile la release.
+6. **`images`** (dopo `publish`, chiamando `.github/workflows/docker.yml`): costruisce e pubblica le immagini multi-arch
+   su GHCR (`ghcr.io/davides93/aiw` e `ghcr.io/davides93/aiw-agent-computer`) e, nel lavoro `manifest`, genera le
+   attestazioni di provenienza (`actions/attest-build-provenance` con `push-to-registry: true`) sul digest della manifest
+   list finale. Non blocca la release: se fallisce, la release resta pubblicata e `docker.yml` si può rilanciare a mano con
+   il `tag`.
 
 Il repository ha le **release immutabili**: i file si possono allegare solo mentre la release è una bozza, e pubblicarla
 blocca per sempre release e tag. Per questo la release nasce come bozza con tutti i file.
@@ -127,7 +132,7 @@ flusso eseguono già `release-check.yml` (solo `cargo check`, senza impacchettar
   nella versione `woa64` (nativa arm64) se non c'è una `libclang.dll` arm64, CMake e Ninja (wheel pip) se mancano.
 - Accorgimenti ereditati dalle build Windows precedenti: `pwsh` (il `link.exe` della bash di Git oscura quello di MSVC),
   generatore **Ninja** (con quello di Visual Studio l'installazione dei sotto-progetti di llama.cpp falliva), cartella di
-  build corta `C:\t` per il daemon (i sotto-progetti CMake superano `MAX_PATH` sotto `D:\a\…`). L'app usa la cartella
+  build corta sullo stesso disco del workspace (`<drive>:\t`, cioè `D:\t` sui runner GitHub, mappata in `Swatinem/rust-cache`) per il daemon (i sotto-progetti CMake superano `MAX_PATH` sotto `D:\a\…`). L'app usa la cartella
   normale, come il lavoro x64.
 - llama.cpp incorporato: **solo CPU**. `computer-use` non è attivato nella build arm64 (lo è in x64): `xcap` e l'input
   sintetico non sono mai stati compilati per arm64; si aggiunge a `args` dopo una prima build verde.
@@ -182,7 +187,7 @@ come facoltativo (#7). Provato su GitHub il 14 novembre 2026 (esecuzione 4360683
 nell'esecuzione 42513812773 che aveva dimostrato la correzione).
 
 - Windows: SDK Vulkan di LunarG scaricato con controllo che sia un eseguibile vero, Ninja al posto del generatore Visual Studio
-  e cartella di build corta (`C:\t`) perché i progetti CMake annidati di llama.cpp superano MAX_PATH; build da `pwsh`, perché il
+  e cartella di build corta sullo stesso disco del workspace (`<drive>:\t`, cioè `D:\t` sui runner GitHub, mappata in `Swatinem/rust-cache`) perché i progetti CMake annidati di llama.cpp superano MAX_PATH; build da `pwsh`, perché il
   `link.exe` di Git bash oscura quello di MSVC.
 - Non si distribuisce nulla dell'SDK: il loader Vulkan è quello del sistema (lo porta il driver della GPU).
 - Mai eseguito su una GPU vera: la build prova solo che compila e collega.
@@ -212,6 +217,18 @@ build (SLSA) tramite `actions/attest-build-provenance` per ogni file in `release
 
 ```bash
 gh attestation verify <file> --repo davides93/ai-workspace-local
+```
+
+Allo stesso modo, il lavoro `manifest` in `.github/workflows/docker.yml` (invocato da `release.yml` o da *Run workflow* con
+un `tag`) genera un'attestazione di provenienza SLSA per il digest della manifest list multi-arch di entrambe le immagini
+pubblicate su GHCR (`ghcr.io/davides93/aiw` e `ghcr.io/davides93/aiw-agent-computer`), salvandola su GitHub e allegandola al
+registro OCI (`push-to-registry: true`). I permessi OIDC (`id-token: write` e `attestations: write`) restano isolati al solo
+lavoro `manifest`, mentre le build di verifica su pull request restano in sola lettura. Per verificare un'immagine prima del
+deploy:
+
+```bash
+gh attestation verify oci://ghcr.io/davides93/aiw:<versione> --repo davides93/ai-workspace-local
+gh attestation verify oci://ghcr.io/davides93/aiw-agent-computer:<versione> --repo davides93/ai-workspace-local
 ```
 
 ## 5. Dopo la pubblicazione

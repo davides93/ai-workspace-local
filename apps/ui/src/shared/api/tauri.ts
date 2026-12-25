@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getLocale } from "../i18n";
 import { blobToBase64 } from "../lib/base64";
-import { type ErrorParams, translateApiError } from "./errors";
+import { parseApiErrorBody } from "./errors";
 import { ApiError, HttpTransport } from "./http";
 import type { RunSubscriptionCallbacks, TransportCapabilities } from "./transport";
 import type { AgEvent, BackgroundStatus, FoldersAdded, FoldersInfo, Transcript, WorkspaceEvent } from "./types";
@@ -33,21 +33,9 @@ export class TauriTransport extends HttpTransport {
       locale: getLocale(),
     });
     if (res.status >= 400) {
-      const b = res.body as {
-        error?: unknown;
-        error_code?: unknown;
-        error_params?: unknown;
-        code?: unknown;
-        params?: unknown;
-      } | null;
-      const code = typeof b?.error_code === "string" ? b.error_code : typeof b?.code === "string" ? b.code : undefined;
-      const rawParams = b?.error_params ?? b?.params;
-      const params =
-        rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
-          ? (rawParams as ErrorParams)
-          : undefined;
-      const msg = translateApiError(code, params, typeof b?.error === "string" ? b.error : `HTTP ${res.status}`);
-      throw new ApiError(res.status, msg, code, params);
+      const fallback = `HTTP ${res.status}`;
+      const { message, code, params } = parseApiErrorBody(res.body, fallback);
+      throw new ApiError(res.status, message || fallback, code, params);
     }
     return res.body as T;
   }
