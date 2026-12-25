@@ -1849,6 +1849,7 @@ export interface ConfigView {
   layers: ConfigLayer[];
   effective: Record<string, unknown>;
   schema: SettingsSchema;
+  ignored_workspace_keys?: string[];
 }
 
 export interface AuditEntry {

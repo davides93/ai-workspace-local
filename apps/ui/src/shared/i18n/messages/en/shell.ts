@@ -114,6 +114,9 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
     "The effective mode restricts routing to “{mode}”: looser options are disabled.",
   "shell.routing_privacy_locked":
     "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
+  "shell.routing_cloud_disabled_notice":
+    "Cloud models are disabled in privacy settings, so cloud routing is locked to On-device only.",
+  "shell.routing_allow_cloud_models": "Allow cloud models",
   "shell.routing_remote_unconfigured":
     "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
   "shell.cmd_new_temporary_session": "New temporary chat",

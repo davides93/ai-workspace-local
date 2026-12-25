@@ -1,7 +1,8 @@
 import { t } from "../../../shared/i18n";
 import { Pill, Toggle } from "../../../shared/ui";
 import { useRuntimes } from "../../runtimes/api";
-import { useConfig, useSetConfig } from "../api";
+import { useConfig, useSetConfigBatch } from "../api";
+import { activeUserLayer } from "../model/config";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../model/privacy";
 import { CloudPrivacyControls } from "./CloudPrivacyControls";
 
@@ -13,14 +14,20 @@ import { CloudPrivacyControls } from "./CloudPrivacyControls";
 export function PrivacyPanel() {
   const cfg = useConfig();
   const runtimes = useRuntimes();
-  const setConfig = useSetConfig();
+  const setConfigBatch = useSetConfigBatch();
   const eff = cfg.data?.effective;
   if (!eff) return null;
   const on = isLocalOnly(eff);
   const lines = privacyLines(eff, runtimes.data);
   const apply = (next: boolean) => {
-    for (const [key, value] of localOnlyWrites(next, eff))
-      setConfig.mutate({ layer: "global", key, value, title: key });
+    setConfigBatch.mutate({
+      entries: localOnlyWrites(next, eff).map(([key, value]) => ({
+        layer: activeUserLayer(cfg.data, key),
+        key,
+        value,
+      })),
+      title: t("settings.privacy_solo_locale"),
+    });
   };
   return (
     <section className="panel set-privacy" aria-labelledby="privacy-title" data-testid="privacy-panel">
@@ -33,7 +40,7 @@ export function PrivacyPanel() {
           checked={on}
           onChange={apply}
           label={t("settings.privacy_solo_locale")}
-          disabled={setConfig.isPending}
+          disabled={setConfigBatch.isPending}
         />
       </div>
       <p className="set-privacy-state">
@@ -41,7 +48,7 @@ export function PrivacyPanel() {
           {on ? t("settings.privacy_solo_locale_attivo") : t("settings.privacy_solo_locale_spento")}
         </Pill>
       </p>
-      <CloudPrivacyControls effective={eff} disabled={setConfig.isPending} />
+      <CloudPrivacyControls config={cfg.data} effective={eff} disabled={setConfigBatch.isPending} />
       <ul className="set-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
         {lines.map((l) => (
           <li key={l.id} data-leaves={l.leaves ? "yes" : "no"}>
