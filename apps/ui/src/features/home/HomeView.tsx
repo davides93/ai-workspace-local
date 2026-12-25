@@ -44,7 +44,7 @@ interface HomeBodyProps {
 }
 
 function SimpleHomeBody({ dismissed, onDismiss }: HomeBodyProps) {
-  const first = useSimpleFirstRun();
+  const first = useSimpleFirstRun(!dismissed);
   const approvals = useApprovals();
   const lessons = useLessons("pending");
 

@@ -13,18 +13,20 @@ import { defaultProfile, followsAdviser, type SimpleFirstRun, simpleFirstRun } f
  * for the first time is `loading`; a refresh of it later (after a download) does not flip the state back, so the panel
  * does not flash in an empty conversation.
  */
-export function useSimpleFirstRun() {
+export function useSimpleFirstRun(needFirstRun = true) {
   const runtimes = useRuntimes();
   const models = useModels();
   const agents = useAgents();
   const profiles = useProfiles();
   const sessions = useSessions();
   const config = useConfig();
-  const catalog = useCatalog();
-  const recommend = useRecommend();
   const system = useSystem();
   const agentId = simpleAgentId(agents.data ?? [], config.data?.effective["agent.default"]);
   const auto = followsAdviser(agents.data ?? [], agentId);
+  const needCatalog = needFirstRun && models.data?.length === 0;
+  const needRecommend = needFirstRun && (models.data?.length === 0 || auto);
+  const catalog = useCatalog(needCatalog);
+  const recommend = useRecommend(needRecommend);
   const profile = defaultProfile(agents.data ?? [], profiles.data ?? [], agentId);
   const ready = !!(runtimes.data && models.data && profiles.data && sessions.data && agents.data);
   // An adviser that cannot answer (older server) is `null`: the first run falls back to the old rule.
@@ -36,7 +38,7 @@ export function useSimpleFirstRun() {
         profile,
         catalog: catalog.data,
         recommendation,
-        recommendationPending: recommend.isPending,
+        recommendationPending: needRecommend && recommend.isPending,
         followsAdviser: auto,
       })
     : undefined;
