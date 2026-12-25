@@ -27,6 +27,8 @@ export function useListRemovalFocus<
   listRef: RefObject<TList | null>;
   fallbackRef: RefObject<TFallback | null>;
   markRemoved: (index: number) => void;
+  /** Forgets a pending removal, when it failed or the list was refreshed instead. */
+  clearRemoved: () => void;
 } {
   const selector = options?.selector ?? "[data-row-remove]";
   const changeKey = options?.changeKey;
@@ -41,6 +43,10 @@ export function useListRemovalFocus<
 
   const markRemoved = useCallback((index: number) => {
     pendingIndexRef.current = index;
+  }, []);
+
+  const clearRemoved = useCallback(() => {
+    pendingIndexRef.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -74,5 +80,5 @@ export function useListRemovalFocus<
     }
   }, [count, selector, changeKey]);
 
-  return { listRef, fallbackRef, markRemoved };
+  return { listRef, fallbackRef, markRemoved, clearRemoved };
 }

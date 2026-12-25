@@ -247,7 +247,15 @@ impl Wire {
                 )
             }
             AgEvent::StateSnapshot { snapshot } => {
-                let aiw = serde_json::to_value(snapshot).unwrap_or_else(|_| json!({}));
+                let mut aiw = serde_json::to_value(snapshot).unwrap_or_else(|_| json!({}));
+                // A snapshot that names neither (usage, plan, shared state) leaves runtime and model as they were.
+                if snapshot.runtime.is_none() && snapshot.model.is_none() {
+                    for key in ["runtime", "model"] {
+                        if let Some(v) = self.last_aiw.as_ref().and_then(|last| last.get(key)) {
+                            aiw[key] = v.clone();
+                        }
+                    }
+                }
                 self.last_aiw = Some(aiw.clone());
                 match self.sent.replace(aiw.clone()) {
                     None => one(json!({"type": "STATE_SNAPSHOT", "snapshot": self.full_state(&aiw)})),
@@ -608,6 +616,17 @@ mod tests {
         w.translate(&ev(4, AgEvent::SubagentStarted { subagent_id: "sub_2".into(), name: "coder".into(), run_id: None }));
         let failed = w.translate(&ev(5, AgEvent::SubagentFinished { subagent_id: "sub_2".into(), result: None }));
         assert_eq!((failed[0]["type"].as_str(), failed[0]["subagentRunId"].as_str()), (Some("SUBAGENT_ERROR"), Some("sub_2")));
+    }
+
+    #[test]
+    fn a_snapshot_that_names_neither_runtime_nor_model_does_not_remove_them() {
+        let mut w = Wire::new("t", "r", &json!({}));
+        let first = RunState { runtime: Some("llama".into()), model: Some("m1".into()), ..Default::default() };
+        w.translate(&ev(0, AgEvent::StateSnapshot { snapshot: first }));
+        let usage_only = RunState { usage: Some(Default::default()), ..Default::default() };
+        let out = w.translate(&ev(1, AgEvent::StateSnapshot { snapshot: usage_only }));
+        let removed: Vec<_> = out[0]["delta"].as_array().unwrap().iter().filter(|op| op["op"] == "remove").collect();
+        assert!(removed.is_empty(), "{removed:?}");
     }
 
     #[test]

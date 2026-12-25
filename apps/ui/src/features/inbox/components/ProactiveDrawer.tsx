@@ -97,14 +97,13 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           }
         />
 
-        {killed && (
-          <ProactiveHaltedBanner
-            disabled={resuming}
-            hasDisabledChannels={hasDisabledChannels}
-            onResume={() => resume(level)}
-            fallbackRef={settingsBtnRef}
-          />
-        )}
+        <ProactiveHaltedBanner
+          halted={killed}
+          disabled={resuming}
+          hasDisabledChannels={hasDisabledChannels}
+          onResume={() => resume(level)}
+          fallbackRef={settingsBtnRef}
+        />
 
         <ProposalSections
           proposals={proposals}

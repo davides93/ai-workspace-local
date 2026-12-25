@@ -46,28 +46,25 @@ export function ProactiveControls() {
         }}
         options={LEVELS.map((id) => ({ id, label: proactiveLevelLabel(id) }))}
       />
-      {killed ? (
-        <ProactiveHaltedBanner
-          disabled={isPending}
-          hasDisabledChannels={hasDisabledChannels}
-          onResume={() => resume(level)}
-          onFallback={() => {
-            const target =
-              controlsRef.current?.querySelector<HTMLElement>('.seg button[aria-pressed="true"]') ??
-              controlsRef.current?.querySelector<HTMLElement>(".seg button:not(:disabled)");
-            target?.focus({ preventScroll: true });
-          }}
-        />
-      ) : (
-        status.data &&
-        level !== "off" && (
-          <p className="muted text-xs ib-budget">
-            {t("inbox.proactive_budget_today", {
-              used: formatNumber(status.data.budget_used_minutes),
-              total: formatNumber(status.data.budget_minutes),
-            })}
-          </p>
-        )
+      <ProactiveHaltedBanner
+        halted={killed}
+        disabled={isPending}
+        hasDisabledChannels={hasDisabledChannels}
+        onResume={() => resume(level)}
+        onFallback={() => {
+          const target =
+            controlsRef.current?.querySelector<HTMLElement>('.seg button[aria-pressed="true"]') ??
+            controlsRef.current?.querySelector<HTMLElement>(".seg button:not(:disabled)");
+          target?.focus({ preventScroll: true });
+        }}
+      />
+      {!killed && status.data && level !== "off" && (
+        <p className="muted text-xs ib-budget">
+          {t("inbox.proactive_budget_today", {
+            used: formatNumber(status.data.budget_used_minutes),
+            total: formatNumber(status.data.budget_minutes),
+          })}
+        </p>
       )}
     </div>
   );

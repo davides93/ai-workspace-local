@@ -24,6 +24,29 @@ updates:
       desktop-minor-patch:
         update-types: [minor, patch]
 
+  - package-ecosystem: npm
+    directory: /tests/agui-client
+    schedule:
+      interval: weekly
+    groups:
+      agui-client-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "@ag-ui/client-1.0.2"
+      - dependency-name: "@ag-ui/client"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /tests/agui-copilotkit
+    schedule:
+      interval: weekly
+    groups:
+      agui-copilotkit-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "@ag-ui/client"
+      - dependency-name: "@copilotkit/runtime"
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

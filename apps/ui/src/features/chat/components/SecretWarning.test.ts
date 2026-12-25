@@ -10,8 +10,13 @@ const FAKE_HF = ["hf", "9aK2xLmQp7vR4sT8wN1zB"].join("_");
 const BUTTON = "Togli il testo e chiedi il campo protetto";
 const WARNING = "Sembra una chiave o un token";
 
-const render = (text: string, onAskProtectedField?: () => void, remote?: boolean, maskingActive?: boolean) =>
-  renderToStaticMarkup(createElement(SecretWarning, { text, onAskProtectedField, remote, maskingActive }));
+const render = (
+  text: string,
+  onAskProtectedField?: () => void,
+  remote?: boolean,
+  maskingActive?: boolean,
+  hybrid?: boolean,
+) => renderToStaticMarkup(createElement(SecretWarning, { text, onAskProtectedField, remote, hybrid, maskingActive }));
 
 describe("SecretWarning", () => {
   it("a secret: the warning and, when the agent can ask for the protected field, the button", () => {
@@ -27,6 +32,21 @@ describe("SecretWarning", () => {
   it("a secret targeting a remote cloud model with masking active: explains local privacy masking will redact it", () => {
     const html = render(`Usa ${FAKE_HF}`, () => {}, true, true);
     expect(html).toContain("mascheramento locale lo oscurerà prima dell&#x27;invio al cloud");
+    expect(html).toContain('data-masked=""');
+    expect(html).toContain(BUTTON);
+  });
+  it("a secret in a hybrid conversation with masking off: warns that hybrid routing may send it to a cloud model", () => {
+    const html = render(`Usa ${FAKE_HF}`, () => {}, false, false, true);
+    expect(html).toContain("routing ibrido può inviare il messaggio a un modello cloud remoto");
+    expect(html).toContain('data-remote=""');
+    expect(html).not.toContain('data-masked=""');
+    expect(html).toContain(BUTTON);
+  });
+  it("a secret in a hybrid conversation with masking active: explains hybrid cloud risk and local privacy masking", () => {
+    const html = render(`Usa ${FAKE_HF}`, () => {}, false, true, true);
+    expect(html).toContain("routing ibrido può inviare il messaggio a un modello cloud");
+    expect(html).toContain("mascheramento locale lo oscurerà prima dell&#x27;invio");
+    expect(html).toContain('data-remote=""');
     expect(html).toContain('data-masked=""');
     expect(html).toContain(BUTTON);
   });

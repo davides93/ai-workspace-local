@@ -11,6 +11,8 @@ export interface PendingFile {
   size: number;
   mime: string;
   kind: AttachmentKind;
+  /** Canonical URL when the attachment was fetched from a web page via `#url`. */
+  sourceUrl?: string;
 }
 
 let counter = 0;
@@ -18,10 +20,18 @@ let counter = 0;
 /** Names like «image.png» are what a browser gives to any pasted picture: they get a name of their own. */
 const GENERIC_PASTED = /^image\.(png|jpe?g|gif|webp)$/i;
 
-export function toPending(file: File, pasted = false): PendingFile {
+export function toPending(file: File, pasted = false, sourceUrl?: string): PendingFile {
   const mime = file.type || "";
   const name = pasted && GENERIC_PASTED.test(file.name) ? pastedName(mime) : file.name || "allegato";
-  return { key: `att-${Date.now()}-${counter++}`, file, name, size: file.size, mime, kind: guessKind(name, mime) };
+  return {
+    key: `att-${Date.now()}-${counter++}`,
+    file,
+    name,
+    size: file.size,
+    mime,
+    kind: guessKind(name, mime),
+    ...(sourceUrl ? { sourceUrl } : {}),
+  };
 }
 
 /** The bytes of the chosen files as the API wants them (base64). */

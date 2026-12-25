@@ -901,14 +901,10 @@ impl Engine {
         Ok(a)
     }
 
-    /// `session id → channel kind` for the badge in the chat list (`shared` for the session of a shared context).
-    pub(crate) fn channel_session_kinds(&self) -> HashMap<String, String> {
-        let mut kinds: HashMap<String, String> =
-            self.0.store.list_docs::<ConvDoc>("channel_conv").unwrap_or_default().into_iter().map(|c| (c.session_id, c.kind)).collect();
-        for c in self.contexts_raw() {
-            kinds.insert(c.session_id, "shared".into());
-        }
-        kinds
+    /// `session id → channel kind` for the badge in the chat list (`shared` for the session of a
+    /// shared context), resolved only for the requested `session_ids` via the partial index.
+    pub(crate) fn channel_session_kinds_for(&self, session_ids: &[&str]) -> HashMap<String, String> {
+        self.0.store.channel_kinds_for_sessions(session_ids).unwrap_or_default()
     }
 
     /// The session a message belongs to: the shared one when it belongs to a shared context, the one of its own

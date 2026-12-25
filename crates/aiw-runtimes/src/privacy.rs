@@ -1463,6 +1463,10 @@ fn wrap_delta_stream(inner: DeltaStream, vault: PrivacyVault) -> DeltaStream {
 
 #[async_trait]
 impl ChatBackend for PrivacyMaskingBackend {
+    fn lease(&self) -> Option<crate::types::Lease> {
+        self.inner.lease()
+    }
+
     async fn list_models(&self) -> Result<Vec<String>> {
         self.inner.list_models().await
     }
@@ -1551,6 +1555,10 @@ impl ChatBackend for PrivacyMaskingBackend {
 
     fn with_gpu_layers(&self, gpu_layers: i32) -> Option<Arc<dyn ChatBackend>> {
         self.inner.with_gpu_layers(gpu_layers).map(|b| self.rewrap(b))
+    }
+
+    fn with_threads(&self, threads: u32) -> Option<Arc<dyn ChatBackend>> {
+        self.inner.with_threads(threads).map(|b| self.rewrap(b))
     }
 }
 

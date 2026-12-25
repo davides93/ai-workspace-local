@@ -14,6 +14,10 @@ const makeCol = (id: string, name: string): KbCollection => ({
   created_at: NOW,
   documents: 1,
   chunks: 4,
+  chunk_size: 800,
+  chunk_overlap: 100,
+  top_k: 5,
+  min_similarity: 0,
   embedded_chunks: 4,
 });
 

@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import type { AgentProfile, InferenceProfile, RoutingMode, RunState, Session } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { SIMPLE_AGENT_ID } from "../../../shared/lib/agents";
@@ -9,7 +9,7 @@ import { Button, Icon, IconButton, Led, Pill, type PillTone } from "../../../sha
 import { useOpenProposalCount } from "../../inbox/api";
 import { InboxBadge } from "../../inbox/components/InboxBadge";
 import { modeInfo, RUN_STATUS_LABEL, sandboxInfo } from "../model/labels";
-import { hasSessionOverrides } from "../model/sessionOverrides";
+import { effectiveStructuredOutputMode, hasSessionOverrides } from "../model/sessionOverrides";
 /** Id of the «Browser» button: the chat gives the focus back to it when the panel closes. */
 export const BROWSER_BUTTON_ID = "ws-browser-btn";
 /** One fact about the session: icon, text, a tooltip and a spoken label so the icon is not the only cue. */
@@ -51,6 +51,10 @@ export const ChatHeader = memo(function ChatHeader({
   role,
   routing,
   cloudMasked = false,
+  localRuntimeState,
+  onEjectLocal,
+  ejectPending = false,
+  idleTtlMinutes,
   routingMode,
   usage,
   running,
@@ -65,16 +69,25 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenBrowser,
   browserLive,
   onOpenMenu,
+  compare,
 }: {
   session: Session | null;
   agent: AgentProfile | null;
   profile: InferenceProfile | null;
   /** Simple interface: the role of the model («Intelligente»), shown before the model's own name; absent when unknown. */
   role?: string;
-  /** Whether the active runtime runs locally on this device or sends prompts to a remote cloud runtime. */
-  routing?: "local" | "cloud";
+  /** Whether the active runtime runs locally, can escalate via hybrid routing, or sends prompts to a remote cloud runtime. */
+  routing?: "local" | "hybrid" | "cloud";
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
+  /** Whether the active local runtime currently has a model loaded in RAM/VRAM or has been unloaded. */
+  localRuntimeState?: "loaded" | "unloaded";
+  /** One-click handler to unload the active local runtime from RAM/VRAM. */
+  onEjectLocal?: () => void;
+  /** True while the unload request is in flight. */
+  ejectPending?: boolean;
+  /** Configured idle auto-unload timeout in minutes (0 = disabled). */
+  idleTtlMinutes?: number;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
   routingMode?: { effective: RoutingMode; overridden: boolean; locked?: boolean };
   /** Live run usage telemetry; used to show a compact context fullness pill in simple mode. */
@@ -107,9 +120,45 @@ export const ChatHeader = memo(function ChatHeader({
   browserLive?: { open: boolean; onToggle: () => void; status: string; attention: boolean; overlay: boolean };
   /** Simple interface: opens the menu (shown on phones only, where there is no rail). */
   onOpenMenu?: () => void;
+  /** Side-by-side multi-model comparison controls next to the model pill. */
+  compare?: {
+    activeIds: string[];
+    profiles: InferenceProfile[];
+    primaryProfileId?: string;
+    disabled?: boolean;
+    onToggleProfile: (id: string) => void;
+    onClear: () => void;
+  };
 }) {
+  const [compareOpen, setCompareOpen] = useState(false);
+  const compareWrapRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!compareOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (compareWrapRef.current && !compareWrapRef.current.contains(e.target as Node)) setCompareOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCompareOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [compareOpen]);
+  useEffect(() => {
+    if (compare?.disabled) setCompareOpen(false);
+  }, [compare?.disabled]);
   const mode = modeInfo(session?.mode ?? agent?.mode);
   const sandbox = sandboxInfo(agent?.sandbox);
+  const structuredMode = effectiveStructuredOutputMode(session, agent);
+  const structuredLabel =
+    structuredMode === "json_schema"
+      ? t("chat.output_strutturato_json_schema")
+      : structuredMode === "json_object"
+        ? t("chat.output_strutturato_json_object")
+        : null;
   const openProposals = useOpenProposalCount();
   const ctxMax = usage?.context_max ?? profile?.params.context;
   const ctxUsed = usage?.context_used;
@@ -143,25 +192,31 @@ export const ChatHeader = memo(function ChatHeader({
             {t("chat.chat_temporanea_badge")}
           </Pill>
         )}
-        {temporary?.canSave && (
-          <Button
-            size="sm"
-            variant="primary"
-            icon="download"
-            className="ws-temp-save-btn"
-            disabled={temporary.saving || running}
-            onClick={temporary.onSave}
-          >
-            {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
-          </Button>
-        )}
         {temporary && (
-          <IconButton
-            icon="close"
-            aria-label={t("chat.chiudi_chat_temporanea")}
-            title={t("chat.chiudi_chat_temporanea")}
-            onClick={temporary.onClose}
-          />
+          <div className="ws-temp-actions">
+            {temporary.canSave && (
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="download"
+                  className="ws-temp-save-btn"
+                  disabled={temporary.saving || running}
+                  onClick={temporary.onSave}
+                >
+                  {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
+                </Button>
+                <span className="ws-temp-divider" aria-hidden="true" />
+              </>
+            )}
+            <IconButton
+              icon="close"
+              className="ws-temp-close-btn"
+              aria-label={t("chat.chiudi_chat_temporanea")}
+              title={t("chat.chiudi_chat_temporanea")}
+              onClick={temporary.onClose}
+            />
+          </div>
         )}
         {running && (
           <Pill tone="run">
@@ -283,17 +338,116 @@ export const ChatHeader = memo(function ChatHeader({
                 {!simple && profile.model && <span className="mono ws-meta-model">{profile.model}</span>}
               </Meta>
             ))}
+          {profile &&
+            compare &&
+            (() => {
+              const primaryId = compare.primaryProfileId ?? profile.id;
+              const extraCount = compare.activeIds.length;
+              const totalCount = 1 + extraCount;
+              const otherProfiles = compare.profiles.filter((p) => p.id !== primaryId);
+              const activeLabels = [
+                profile.model || profile.name,
+                ...compare.activeIds.map((id) => {
+                  const p = compare.profiles.find((x) => x.id === id);
+                  return p?.model || p?.name || id;
+                }),
+              ];
+              return (
+                <li className="ws-compare-wrap" ref={compareWrapRef}>
+                  <button
+                    type="button"
+                    className={cx("pill pill-btn ws-compare-pill", extraCount > 0 ? "is-active" : "neutral")}
+                    aria-haspopup="dialog"
+                    aria-expanded={compareOpen}
+                    disabled={compare.disabled}
+                    onClick={() => setCompareOpen((v) => !v)}
+                    title={t("chat.confronta_titolo")}
+                    data-testid="chat-compare-pill"
+                  >
+                    <Icon name="columns" size={13} />
+                    <span>{extraCount > 0 ? tr("chat.confronta_attivo", { n: totalCount }) : t("chat.confronta")}</span>
+                    {extraCount > 0 && <span className="ws-compare-pill-vs">· {activeLabels.join(" vs ")}</span>}
+                  </button>
+                  {compareOpen && (
+                    <div className="ws-compare-pop" role="dialog" aria-label={t("chat.confronta_titolo")}>
+                      <div className="ws-compare-pop-head">
+                        <strong>{t("chat.confronta_titolo")}</strong>
+                        <p className="faint text-xs">{t("chat.confronta_scegli_modelli")}</p>
+                      </div>
+                      <div className="ws-compare-pop-list">
+                        <label className="ws-compare-opt is-primary">
+                          <input type="checkbox" checked disabled />
+                          <span className="ws-compare-opt-name">
+                            <span>{profile.name}</span>
+                            {profile.model && <span className="mono faint text-xs">{profile.model}</span>}
+                          </span>
+                          <span className="ws-compare-primary-tag">{t("chat.confronta_modello_principale")}</span>
+                        </label>
+                        {otherProfiles.length === 0 ? (
+                          <p className="faint text-xs ws-compare-empty">{t("chat.confronta_nessun_altro_profilo")}</p>
+                        ) : (
+                          otherProfiles.map((p) => {
+                            const checked = compare.activeIds.includes(p.id);
+                            const limitReached = !checked && extraCount >= 2;
+                            return (
+                              <label key={p.id} className={cx("ws-compare-opt", limitReached && "is-disabled")}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  disabled={limitReached}
+                                  onChange={() => compare.onToggleProfile(p.id)}
+                                />
+                                <span className="ws-compare-opt-name">
+                                  <span>{p.name}</span>
+                                  {p.model && <span className="mono faint text-xs">{p.model}</span>}
+                                </span>
+                              </label>
+                            );
+                          })
+                        )}
+                      </div>
+                      {extraCount > 0 && (
+                        <div className="ws-compare-pop-foot">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              compare.onClear();
+                              setCompareOpen(false);
+                            }}
+                          >
+                            {t("chat.confronta_pulisci")}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })()}
           {profile && routing && (
             <Meta
-              icon={routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : "device"}
+              icon={
+                routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : routing === "hybrid" ? "cloud" : "device"
+              }
               label={t("chat.destinazione_modello")}
-              tone={routing === "cloud" ? "warn" : "ok"}
+              tone={
+                routing === "cloud"
+                  ? "warn"
+                  : routing === "hybrid" || localRuntimeState === "unloaded"
+                    ? "neutral"
+                    : "ok"
+              }
               title={t(
                 routing === "cloud"
                   ? cloudMasked
                     ? "chat.badge_cloud_masked_hint"
                     : "chat.badge_cloud_hint"
-                  : "chat.badge_locale_hint",
+                  : routing === "hybrid"
+                    ? "chat.badge_ibrido_hint"
+                    : localRuntimeState === "unloaded"
+                      ? "chat.badge_locale_unloaded_hint"
+                      : "chat.badge_locale_hint",
               )}
             >
               {t(
@@ -301,10 +455,40 @@ export const ChatHeader = memo(function ChatHeader({
                   ? cloudMasked
                     ? "chat.badge_cloud_masked"
                     : "chat.badge_cloud"
-                  : "chat.badge_locale",
+                  : routing === "hybrid"
+                    ? "chat.badge_ibrido"
+                    : localRuntimeState === "unloaded"
+                      ? "chat.badge_locale_unloaded"
+                      : "chat.badge_locale",
               )}
             </Meta>
           )}
+          {profile && localRuntimeState === "loaded" && onEjectLocal && (
+            <li>
+              <button
+                type="button"
+                className="pill neutral pill-btn ws-eject-btn"
+                disabled={running || ejectPending}
+                onClick={onEjectLocal}
+                title={running ? t("chat.eject_disabled_running") : t("chat.eject_hint")}
+                data-testid="chat-eject-btn"
+              >
+                <Icon name="eject" size={13} />
+                <span>{t("chat.eject")}</span>
+              </button>
+            </li>
+          )}
+          {profile &&
+            routing === "local" &&
+            localRuntimeState === "loaded" &&
+            idleTtlMinutes !== undefined &&
+            idleTtlMinutes > 0 && (
+              <li className="ws-auto-unload-item">
+                <span className="ws-auto-unload" data-testid="chat-auto-unload">
+                  {t("chat.auto_unload_label", { m: idleTtlMinutes })}
+                </span>
+              </li>
+            )}
           {routingMode &&
             !routingMode.locked &&
             (routingMode.effective !== "local_only" || routingMode.overridden) &&
@@ -366,6 +550,19 @@ export const ChatHeader = memo(function ChatHeader({
               <span className="pill ws-topic-pill" title={`${t("chat.argomento")}: ${session.topic}`}>
                 <span className="sr-only">{t("chat.argomento")}: </span>
                 {session.topic}
+              </span>
+            </li>
+          )}
+          {structuredLabel && (
+            <li>
+              <span
+                className="pill ws-schema-pill"
+                data-testid="chat-schema-pill"
+                title={t("chat.output_strutturato_pill_hint", { mode: structuredLabel })}
+              >
+                <Icon name="braces" size={13} />
+                <span className="sr-only">{t("chat.output_strutturato")}: </span>
+                {structuredLabel}
               </span>
             </li>
           )}

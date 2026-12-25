@@ -84,14 +84,13 @@ export function InboxView() {
           </>
         ) : (
           <>
-            {killed && (
-              <ProactiveHaltedBanner
-                disabled={resuming}
-                onResume={() => resume(level)}
-                fallbackRef={refreshBtnRef}
-                onFallback={() => document.getElementById("ib-tab-suggestions")?.focus({ preventScroll: true })}
-              />
-            )}
+            <ProactiveHaltedBanner
+              halted={killed}
+              disabled={resuming}
+              onResume={() => resume(level)}
+              fallbackRef={refreshBtnRef}
+              onFallback={() => document.getElementById("ib-tab-suggestions")?.focus({ preventScroll: true })}
+            />
             <ProposalSections
               proposals={proposals}
               variant="page"

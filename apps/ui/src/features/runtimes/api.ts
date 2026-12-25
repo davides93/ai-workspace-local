@@ -39,13 +39,20 @@ export function useRuntimeAction(handled = false) {
   const qc = useQueryClient();
   return useMutation({
     meta: { handled },
-    mutationFn: (v: { runtime: RuntimeInfo; action: "start" | "stop"; model?: string }) =>
+    mutationFn: (v: { runtime: RuntimeInfo; action: "start" | "stop" | "unload"; model?: string }) =>
       api.runtimeAction(v.runtime.id, v.action, v.model ? { model: v.model } : undefined),
     onSuccess: (_r, v) => {
       toast(
         v.model
           ? t("runtimes.avviato_con", { name: v.runtime.name, model: v.model })
-          : t(v.action === "start" ? "runtimes.started_name" : "runtimes.stopped_name", { name: v.runtime.name }),
+          : t(
+              v.action === "start"
+                ? "runtimes.started_name"
+                : v.action === "unload"
+                  ? "common.runtime_unloaded"
+                  : "runtimes.stopped_name",
+              { name: v.runtime.name },
+            ),
       );
       void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
     },
@@ -100,12 +107,12 @@ export function useInstallJob(id: string) {
 }
 
 /** Installs a runtime by itself, no further confirmation: one click. */
-export function useInstallRuntime() {
+export function useInstallRuntime(handled = false) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (runtime: Pick<RuntimeInfo, "id" | "name">) => api.installRuntime(runtime.id, runtime.id === "localai"),
-    meta: { handled: true },
+    meta: { handled },
     onSuccess: (job, runtime) => {
       qc.setQueryData(qk.runtimes.install(runtime.id), job);
       toast(t("runtimes.installazione_di_avviata", { name: runtime.name }));

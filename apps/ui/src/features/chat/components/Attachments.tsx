@@ -29,16 +29,17 @@ function useObjectUrl(file: File, enabled: boolean): string | undefined {
 
 function PendingChip({ item, onRemove }: { item: PendingFile; onRemove: () => void }) {
   const preview = useObjectUrl(item.file, item.kind === "image");
+  const tooltip = item.sourceUrl ? `${item.name} — ${item.sourceUrl}` : item.name;
   return (
     <li className="ws-att-chip">
       {preview ? (
         <img className="ws-att-thumb" src={preview} alt="" />
       ) : (
         <span className="ws-att-icon" aria-hidden="true">
-          <Icon name={iconFor(item.kind)} size={16} />
+          <Icon name={item.sourceUrl ? "globe" : iconFor(item.kind)} size={16} />
         </span>
       )}
-      <span className="ws-att-name" title={item.name}>
+      <span className="ws-att-name" title={tooltip}>
         {item.name}
       </span>
       <span className="ws-att-size">{humanSize(item.size)}</span>
