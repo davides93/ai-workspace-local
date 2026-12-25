@@ -1,0 +1,12 @@
+# Pinned Python build tools for scripts/ci/setup-windows-arm64.ps1.
+# Installed via: python -m pip install --user --disable-pip-version-check --require-hashes -r scripts/ci/requirements-windows-arm64.txt
+cmake==4.5.1 \
+    --hash=sha256:55ab6f654bf2c1f2606ff63c4d8bb2a9dfd1e8a02e584beef3dfb5378b5e1d48 \
+    --hash=sha256:0ed06e4d5cee956328663a33ad6b76f0ec36a8df611dba8b212c282776263fdb \
+    --hash=sha256:5eedbef10836b92d982eaee0722211a7044780224c98069adda0c9dc136a86fc \
+    --hash=sha256:a6183dc25bcdf2a686caf49e81a7ec2edc92ba408070f1549a3e927a6e8fb5c7
+ninja==1.13.2 \
+    --hash=sha256:1db9852e528efa7702f5123969f86678663e46d57ff28ab13f5fd84d64a85fb1 \
+    --hash=sha256:1293f4078278b70d0ee4b6cc8f3a9e030656c9b2f59909970343c4fe76070118 \
+    --hash=sha256:792cadbb9decfd1f776d4d0a6930feb46d08302eb57c176bcf26b09de5748e9f \
+    --hash=sha256:525bfa3fc88aa30a4467df270fd5be6f9fcae8061d54d4df74ea1dc5abd5a975
