@@ -103,6 +103,31 @@ describe("TauriTransport.subscribeRun", () => {
     expect(onError).not.toHaveBeenCalled();
     expect(onStatus).not.toHaveBeenCalled();
   });
+
+  it("passes after to aiw_run_events when afterSeq is provided, skips older events, and notifies onSeq", async () => {
+    const ev4: AgEvent = { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "old" };
+    const ev5: AgEvent = { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "new" };
+    const ev6: AgEvent = { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "live" };
+    invokeMock.mockResolvedValue([
+      { seq: 4, event: ev4 },
+      { seq: 5, event: ev5 },
+    ]);
+
+    const events: AgEvent[] = [];
+    const seqs: number[] = [];
+    const stop = new TauriTransport().subscribeRun("r1", (e) => events.push(e), {
+      afterSeq: 4,
+      onSeq: (seq) => seqs.push(seq),
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("aiw_run_events", { runId: "r1", after: 4 });
+    liveHandler?.({ payload: { run_id: "r1", seq: 6, event: ev6 } });
+
+    await flush();
+    expect(seqs).toEqual([5, 6]);
+    expect(events).toEqual([ev5, ev6]);
+    stop();
+  });
 });
 
 describe("TauriTransport.req", () => {

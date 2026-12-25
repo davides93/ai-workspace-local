@@ -276,8 +276,6 @@ export const agentsIt = {
   "agents.tutto_il_lavoro_lo_fa": "Tutto il lavoro lo fa il modello scelto in «Modello». È il comportamento di sempre.",
   "agents.scegli_tu_un_profilo_per":
     "Scegli tu un profilo per ogni ruolo; quelli lasciati vuoti usano il modello dell'agente.",
-  "agents.ruoli_automatici": "Ruoli automatici",
-  "agents.ruoli_personalizzati": "Ruoli personalizzati ({n})",
   "agents.preciso": "Preciso",
   "agents.risposte_sobrie_e_prevedibili": "Risposte sobrie e prevedibili.",
   "agents.bilanciato": "Bilanciato",
@@ -342,6 +340,8 @@ export const agentsIt = {
   "agents.schema_fix_json_first": "Correggi prima gli errori nel JSON per passare alla vista visuale.",
   "agents.il_profilo": "il profilo «{name}»",
   "agents.il_nuovo_profilo": "il nuovo profilo",
+  "agents.avvia_chat": "Avvia chat",
+  "agents.avvia_chat_con": "Avvia chat con {name}",
   "agents.hardware_load_overrides": "Sovrascritture di caricamento hardware",
   "agents.hardware_load_hint":
     "Sovrascritture facoltative per profilo. I campi vuoti ereditano le impostazioni di caricamento del modello, poi quelle globali del runtime.",

@@ -1485,7 +1485,11 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
     })
 }
 
-type Starter = Box<dyn Fn(&RouteStep, u32, Option<i32>) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> + Send + Sync>;
+type Starter = Box<
+    dyn Fn(&RouteStep, u32, Option<i32>, aiw_runtimes::RestartPolicy) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>>
+        + Send
+        + Sync,
+>;
 type Notifier = Box<dyn Fn(&RouteStep, &str, &str) + Send + Sync>;
 type RemoteConfirmer = Box<dyn Fn(&RouteStep, &str) -> futures::future::BoxFuture<'static, Result<()>> + Send + Sync>;
 
@@ -1544,7 +1548,9 @@ pub(crate) async fn start_chain(
         let mut ctx_retry = false;
         let mut gpu_retry = false;
         loop {
-            match (env.starter)(step, ctx, gpu_layers).await {
+            let policy =
+                if gpu_retry || ctx_retry { aiw_runtimes::RestartPolicy::OomRecovery } else { aiw_runtimes::RestartPolicy::Normal };
+            match (env.starter)(step, ctx, gpu_layers, policy).await {
                 Ok(b) => {
                     let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
                     if let Some((name, kind)) = failed.take() {
@@ -1641,7 +1647,7 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                         } else {
                             break;
                         }
-                        match (env.starter)(&step, ctx, gpu_layers).await {
+                        match (env.starter)(&step, ctx, gpu_layers, aiw_runtimes::RestartPolicy::OomRecovery).await {
                             Ok(backend) => {
                                 let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
                                 {
@@ -1873,7 +1879,8 @@ impl crate::Engine {
             Box::new(
                 move |step: &RouteStep,
                       ctx: u32,
-                      gpu_layers: Option<i32>|
+                      gpu_layers: Option<i32>,
+                      policy: aiw_runtimes::RestartPolicy|
                       -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
                     let (engine, step, adapters, session_for_starter, hooks, profile_load) =
                         (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone(), profile_load.clone());
@@ -1904,7 +1911,13 @@ impl crate::Engine {
                             });
                             load.cap_gpu_layers = explicit.is_none();
                         }
-                        engine.open_backend_with_privacy(&step.runtime_id, model, load, step_adapters, hooks).await
+                        engine
+                            .open_backend_with_privacy(
+                                &step.runtime_id,
+                                model,
+                                aiw_runtimes::BackendOptions { load, adapters: step_adapters, hooks, restart_policy: policy },
+                            )
+                            .await
                     })
                 },
             )

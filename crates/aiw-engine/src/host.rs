@@ -344,6 +344,10 @@ impl RunHost for EngineHost {
         self.engine.is_remote_runtime(runtime_id)
     }
 
+    fn supports_grammar(&self, runtime_id: &str) -> bool {
+        self.engine.0.runtimes.manifest(runtime_id).is_ok_and(|m| m.capabilities.iter().any(|c| c == "grammar"))
+    }
+
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
         let is_remote = self.engine.is_remote_runtime(&profile.runtime_id);
         let policy = self.engine.session_routing_policy(self.session_id.as_deref());
@@ -392,9 +396,12 @@ impl RunHost for EngineHost {
             .open_backend_with_privacy(
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
-                aiw_runtimes::LoadOverrides::from_inference_params(&profile.params),
-                &profile.params.adapters,
-                hooks,
+                aiw_runtimes::BackendOptions {
+                    load: aiw_runtimes::LoadOverrides::from_inference_params(&profile.params),
+                    adapters: &profile.params.adapters,
+                    hooks,
+                    restart_policy: aiw_runtimes::RestartPolicy::Normal,
+                },
             )
             .await
     }

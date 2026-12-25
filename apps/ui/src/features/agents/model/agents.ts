@@ -1,8 +1,9 @@
 // Agent profiles: identity of the seeded agents, ids, defaults, normalization and the checks made
 // before saving. Pure, so it can be tested without a DOM.
 
-import type { AgentProfile, BudgetLimits } from "../../../shared/api/types";
+import type { AgentProfile, BudgetLimits, InferenceOverrides } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
+import { uniqueCopyName } from "../../../shared/lib/copyName";
 import { validateJsonSchema } from "../../../shared/lib/jsonSchema";
 import { slugify as slug, uniqueSlug } from "../../../shared/lib/slug";
 import { isAutoProfile } from "../../models/model/adviser";
@@ -51,10 +52,7 @@ export function blankAgent(inferenceProfile: string): AgentProfile {
 
 /** `Copia di Coder`, then `Copia di Coder (2)`… */
 export function copyName(name: string, existing: readonly string[]): string {
-  const base = t("agents.copy_of", { name });
-  const taken = new Set(existing.map((n) => n.toLowerCase()));
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let n = 2; ; n++) if (!taken.has(`${base} (${n})`.toLowerCase())) return `${base} (${n})`;
+  return uniqueCopyName(t("agents.copy_of", { name }), existing);
 }
 
 export function duplicateAgent(src: AgentProfile, existing: readonly AgentProfile[]): AgentProfile {
@@ -84,20 +82,41 @@ export function cleanBudget(b: BudgetLimits | undefined): BudgetLimits | undefin
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** Keeps valid finite sampling overrides; returns `undefined` when none are set. */
+export function cleanInferenceOverrides(ov: InferenceOverrides | undefined): InferenceOverrides | undefined {
+  if (!ov) return undefined;
+  const out: InferenceOverrides = {};
+  if (typeof ov.temperature === "number" && Number.isFinite(ov.temperature)) out.temperature = ov.temperature;
+  if (typeof ov.top_p === "number" && Number.isFinite(ov.top_p)) out.top_p = ov.top_p;
+  if (typeof ov.max_tokens === "number" && Number.isFinite(ov.max_tokens)) out.max_tokens = ov.max_tokens;
+  if (typeof ov.context === "number" && Number.isFinite(ov.context)) out.context = ov.context;
+  if (ov.response_format) out.response_format = ov.response_format;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Form values trimmed and clamped the way the backend will keep them. */
 export function normalizeAgent(a: AgentProfile): AgentProfile {
   const turns = Number.isFinite(a.max_turns) ? Math.round(a.max_turns) : 30;
-  const { budget: _budget, candidate_profiles: _candidates, roles: _roles, knowledge: _knowledge, ...rest } = a;
+  const {
+    budget: _budget,
+    candidate_profiles: _candidates,
+    roles: _roles,
+    knowledge: _knowledge,
+    inference_overrides: _inferenceOverrides,
+    ...rest
+  } = a;
   const knowledge = [...new Set(a.knowledge ?? [])];
   const budget = cleanBudget(a.budget);
   const candidates = [...new Set(a.candidate_profiles ?? [])];
   const roles = normalizeRoles(a.roles);
+  const inferenceOverrides = cleanInferenceOverrides(a.inference_overrides);
   return {
     ...rest,
     ...(budget ? { budget } : {}),
     ...(candidates.length > 0 ? { candidate_profiles: candidates } : {}),
     ...(roles ? { roles } : {}),
     ...(knowledge.length > 0 ? { knowledge } : {}),
+    ...(inferenceOverrides ? { inference_overrides: inferenceOverrides } : {}),
     name: a.name.trim(),
     description: a.description.trim(),
     system_prompt: a.system_prompt,
@@ -221,7 +240,7 @@ export function validateAgent(a: AgentProfile, ctx: AgentContext): AgentIssue[] 
   return issues;
 }
 
-export const hasErrors = (issues: readonly AgentIssue[]): boolean => issues.some((i) => i.level === "error");
+export { hasErrors } from "../../../shared/lib/validation";
 
 /** Rough token count of a prompt (the backend's own estimate: three characters per token). */
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 3);

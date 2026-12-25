@@ -277,8 +277,6 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.tutto_il_lavoro_lo_fa":
     "All the work is done by the model chosen under “Model”. That's how it has always worked.",
   "agents.scegli_tu_un_profilo_per": "You choose a profile for each role; those left empty use the agent's model.",
-  "agents.ruoli_automatici": "Automatic roles",
-  "agents.ruoli_personalizzati": "Custom roles ({n})",
   "agents.preciso": "Precise",
   "agents.risposte_sobrie_e_prevedibili": "Focused, predictable answers.",
   "agents.bilanciato": "Balanced",
@@ -342,6 +340,8 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.schema_fix_json_first": "Fix the JSON errors first before switching to visual mode.",
   "agents.il_profilo": 'profile "{name}"',
   "agents.il_nuovo_profilo": "the new profile",
+  "agents.avvia_chat": "Start chat",
+  "agents.avvia_chat_con": "Start chat with {name}",
   "agents.hardware_load_overrides": "Hardware load overrides",
   "agents.hardware_load_hint":
     "Optional per-profile overrides. Blank fields inherit the model's saved load defaults, then global runtime settings.",

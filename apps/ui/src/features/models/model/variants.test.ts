@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { job, rt, variant } from "./testdata";
+import { job, local, rt, variant } from "./testdata";
 import {
   fileCountLabel,
+  findInstalledVariant,
   findJob,
   groupVariants,
   sharedRuntimes,
@@ -117,5 +118,54 @@ describe("findJob", () => {
   });
   it("an empty variant on the job (recommended chosen by the server) matches any variant of the model", () => {
     expect(findJob(jobs, { provider: "hf", model: "a/c", variant: "Q4_K_M" })?.id).toBe("3");
+  });
+});
+
+describe("findInstalledVariant", () => {
+  it("matches exact sidecar source including optional revision and variant suffix", () => {
+    const m = local({ id: "qwen-q4", source: "hf:Qwen/Qwen3-4B-GGUF@main#Q4_K_M" });
+    const other = local({ id: "qwen-q8", source: "hf:Qwen/Qwen3-4B-GGUF@main#Q8_0" });
+    expect(
+      findInstalledVariant([other, m], {
+        provider: "hf",
+        model: "Qwen/Qwen3-4B-GGUF",
+        variant: variant({ id: "Q4_K_M", installed: true }),
+      }),
+    ).toBe(m);
+  });
+
+  it("matches weights file basename when sidecar source is absent", () => {
+    const m = local({ id: "manual-gguf", path: "/models/Qwen3-4B-Q4_K_M.gguf", source: undefined });
+    expect(
+      findInstalledVariant([m], {
+        provider: "hf",
+        model: "Qwen/Qwen3-4B-GGUF",
+        variant: variant({
+          id: "Q4_K_M",
+          files: [{ path: "sub/qwen3-4b-q4_k_m.gguf", size_bytes: 100, role: "weights" }],
+          installed: true,
+        }),
+      }),
+    ).toBe(m);
+  });
+
+  it("matches ollama tags and demo/mock source without #variant", () => {
+    const ollamaModel = local({ id: "ollama:llama3.2:3b", source: "ollama:library/llama3.2:3b" });
+    expect(
+      findInstalledVariant([ollamaModel], {
+        provider: "ollama",
+        model: "llama3.2",
+        variant: variant({ id: "3b", files: [{ path: "model.gguf", size_bytes: 100, role: "weights" }] }),
+      }),
+    ).toBe(ollamaModel);
+
+    const mockModel = local({ id: "qwen3-4b-q4_k_m", source: "hf:Qwen/Qwen3-4B-GGUF", quant: "Q4_K_M" });
+    expect(
+      findInstalledVariant([mockModel], {
+        provider: "hf",
+        model: "Qwen/Qwen3-4B-GGUF",
+        variant: variant({ id: "Q4_K_M", quant: "Q4_K_M", files: [] }),
+      }),
+    ).toBe(mockModel);
   });
 });
