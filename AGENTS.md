@@ -124,13 +124,15 @@ cargo test -p tauri-plugin-aiw-native
 
 ### Dependency audits (`.github/workflows/audit.yml`)
 
-Triggered when lockfiles (`Cargo.lock`, `Cargo.toml`, `deny.toml`, `apps/ui/package-lock.json`, `apps/desktop/package-lock.json`) change:
+Triggered on pull requests and pushes to `main` when lockfiles (`Cargo.lock`, `Cargo.toml`, `deny.toml`, `apps/ui/package-lock.json`, `apps/desktop/package-lock.json`, `tests/agui-client/package-lock.json`, `tests/agui-copilotkit/package-lock.json`) change:
 
 ```sh
 cargo audit
 cargo deny check advisories bans licenses sources
 npm --prefix apps/ui audit --omit=dev --audit-level=high
-npm --prefix apps/desktop audit --omit=dev --audit-level=high
+npm --prefix apps/desktop audit --audit-level=high
+node scripts/ci/audit-agui.mjs tests/agui-client
+node scripts/ci/audit-agui.mjs tests/agui-copilotkit
 ```
 
 ## Repository conventions
