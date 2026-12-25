@@ -75,7 +75,7 @@ export const SessionList = memo(function SessionList({
   showArchived: boolean;
   onToggleArchived: () => void;
   onCreate: (input: NewSessionInput) => void;
-  onCreateTemporary?: () => void;
+  onCreateTemporary?: (agentId?: string) => void;
   temporaryActive?: boolean;
   onSelect: (id: string) => void;
   onPin: (session: Session) => void;
@@ -302,7 +302,7 @@ export const SessionList = memo(function SessionList({
               aria-pressed={temporaryActive}
               title={tr("chat.nuova_chat_temporanea_hint")}
               disabled={!(simple ? defaultAgent : agent) || creating}
-              onClick={onCreateTemporary}
+              onClick={() => onCreateTemporary(simple ? defaultAgent : agent)}
             >
               {tr("chat.temporanea")}
             </Button>

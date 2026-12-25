@@ -84,10 +84,19 @@ describe("ApprovalCard", () => {
 
   it("a selectable card reports being selected when it is clicked or focused", async () => {
     const onSelect = vi.fn();
-    const { user } = show({ onSelect, selected: true });
-    expect(screen.getByRole("article", { name: "shell" })).toHaveAttribute("aria-current", "true");
+    const { user, rerender } = show({ onSelect, selected: true });
+    const card = screen.getByRole("article", { name: "shell" });
+    expect(card).toHaveAttribute("aria-current", "true");
+    expect(card).toHaveAttribute("tabindex", "-1");
+    expect(card).toHaveAttribute("data-approval-card", "");
     await user.click(screen.getByRole("button", { name: "Nega" }));
     expect(onSelect).toHaveBeenCalled();
+
+    // Inline cards without onSelect stay non-focusable.
+    rerender(<ApprovalCard request={request()} onRespond={vi.fn()} />);
+    const inlineCard = screen.getByRole("article", { name: "shell" });
+    expect(inlineCard).not.toHaveAttribute("tabindex");
+    expect(inlineCard).not.toHaveAttribute("data-approval-card");
   });
 
   it("after reading outside content a waiting card says so (and a management tool never offers «per la sessione»)", () => {

@@ -4,7 +4,6 @@ import {
   cleanOptions,
   dropReferences,
   freshStepId,
-  gatedIds,
   innerIds,
   isKnownTail,
   newStep,
@@ -125,12 +124,6 @@ describe("renaming and removing", () => {
     const cond = dropReferences(steps, "act")[1] as Extract<StepDraft, { kind: "condition" }>;
     expect(cond.then).toEqual([]);
     expect(cond.else).toEqual(["skip"]);
-  });
-});
-
-describe("conditions", () => {
-  it("collects the steps they steer", () => {
-    expect([...gatedIds(steps)].sort()).toEqual(["act", "skip"]);
   });
 });
 

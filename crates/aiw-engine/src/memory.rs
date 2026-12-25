@@ -232,6 +232,7 @@ pub fn prompt_sections(pinned: &[Memory], recalled: &[Memory]) -> Vec<String> {
 // ------------------------------------------------------------------ the engine
 
 /// Where the vectors come from.
+#[derive(Clone)]
 pub(crate) enum Embedder {
     /// The adviser's installed embedding model on a runtime that is already up.
     Auto,
@@ -613,6 +614,9 @@ impl Engine {
     /// Computes the missing vectors in the background; returns at once. Nothing happens (and
     /// nothing is shown) when there is no embedding model or the runtime cannot embed.
     pub(crate) fn schedule_embedding(&self) {
+        if self.0.embedding_busy.load(Ordering::SeqCst) {
+            self.0.embedding_dirty.store(true, Ordering::SeqCst);
+        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
         let engine = self.clone();
         handle.spawn(async move {
@@ -624,57 +628,83 @@ impl Engine {
     /// One pass at a time; a save that lands while one runs is picked up by the loop.
     pub(crate) async fn embed_pending(&self, embedder: Embedder) -> Result<usize> {
         if self.0.embedding_busy.swap(true, Ordering::SeqCst) {
+            self.0.embedding_dirty.store(true, Ordering::SeqCst);
             return Ok(0);
         }
-        let res = self.embed_loop(embedder).await;
-        self.0.embedding_busy.store(false, Ordering::SeqCst);
-        res
-    }
-
-    async fn embed_loop(&self, embedder: Embedder) -> Result<usize> {
-        let missing = |model: &str| {
-            self.0.store.memory_missing_embeddings(model, 1).map(|m| !m.is_empty()).unwrap_or(false)
-                || self.0.store.kb_missing_embeddings(model, 1).map(|m| !m.is_empty()).unwrap_or(false)
-        };
-        let Some((backend, model)) = self.embed_target(embedder, missing).await else { return Ok(0) };
-        let mut done = 0;
-        // The memories first (small and what the next reply may need), then the documents.
+        let mut total = 0;
         loop {
-            let batch = self.0.store.memory_missing_embeddings(&model, EMBED_BATCH)?;
-            if batch.is_empty() {
-                break;
-            }
-            let texts: Vec<String> = batch.iter().map(|(_, t)| t.clone()).collect();
-            let vectors = match backend.embed(&model, &texts).await {
-                Ok(v) if v.len() == batch.len() => v,
-                Ok(_) => return Ok(done),
-                Err(e) => {
-                    tracing::debug!("embedding dei ricordi non disponibile: {e}");
-                    return Ok(done);
+            self.0.embedding_dirty.store(false, Ordering::SeqCst);
+            let res = self.embed_loop(&embedder).await;
+            self.0.embedding_busy.store(false, Ordering::SeqCst);
+            match res {
+                Ok((done, completed_pass)) => {
+                    total += done;
+                    if completed_pass
+                        && self.0.embedding_dirty.load(Ordering::SeqCst)
+                        && !self.0.embedding_busy.swap(true, Ordering::SeqCst)
+                    {
+                        continue;
+                    }
+                    return Ok(total);
                 }
-            };
-            for ((id, _), v) in batch.iter().zip(&vectors) {
-                self.0.store.memory_set_embedding(id, &model, v)?;
-                done += 1;
+                Err(e) => return Err(e),
             }
         }
+    }
+
+    async fn embed_loop(&self, embedder: &Embedder) -> Result<(usize, bool)> {
+        let missing = |model: &str| {
+            self.0.store.memory_missing_embeddings_after(model, 0, 1).map(|m| !m.is_empty()).unwrap_or(false)
+                || self.0.store.kb_missing_embeddings_after(model, 0, 1).map(|m| !m.is_empty()).unwrap_or(false)
+        };
+        let Some((backend, model)) = self.embed_target(embedder.clone(), missing).await else {
+            return Ok((0, false));
+        };
+        let mut done = 0;
         loop {
-            let batch = self.0.store.kb_missing_embeddings(&model, EMBED_BATCH)?;
-            if batch.is_empty() {
-                return Ok(done);
-            }
-            let texts: Vec<String> = batch.iter().map(|(_, t)| t.clone()).collect();
-            let vectors = match backend.embed(&model, &texts).await {
-                Ok(v) if v.len() == batch.len() => v,
-                Ok(_) => return Ok(done),
-                Err(e) => {
-                    tracing::debug!("embedding dei documenti non disponibile: {e}");
-                    return Ok(done);
+            // The memories first (small and what the next reply may need), then the documents.
+            let mut after_seq: i64 = 0;
+            loop {
+                let batch = self.0.store.memory_missing_embeddings_after(&model, after_seq, EMBED_BATCH)?;
+                if batch.is_empty() {
+                    break;
                 }
-            };
-            for ((id, _), v) in batch.iter().zip(&vectors) {
-                self.0.store.kb_set_embedding(id, &model, v)?;
-                done += 1;
+                after_seq = batch.last().unwrap().0;
+                let texts: Vec<String> = batch.iter().map(|(_, _, t)| t.clone()).collect();
+                let vectors = match backend.embed(&model, &texts).await {
+                    Ok(v) if v.len() == batch.len() => v,
+                    Ok(_) => return Ok((done, false)),
+                    Err(e) => {
+                        tracing::debug!("embedding dei ricordi non disponibile: {e}");
+                        return Ok((done, false));
+                    }
+                };
+                let items: Vec<(String, Vec<f32>)> = batch.into_iter().zip(vectors).map(|((_, id, _), v)| (id, v)).collect();
+                self.0.store.memory_set_embeddings(&model, &items)?;
+                done += items.len();
+            }
+            let mut after_rid: i64 = 0;
+            loop {
+                let batch = self.0.store.kb_missing_embeddings_after(&model, after_rid, EMBED_BATCH)?;
+                if batch.is_empty() {
+                    break;
+                }
+                after_rid = batch.last().unwrap().0;
+                let texts: Vec<String> = batch.iter().map(|(_, _, t)| t.clone()).collect();
+                let vectors = match backend.embed(&model, &texts).await {
+                    Ok(v) if v.len() == batch.len() => v,
+                    Ok(_) => return Ok((done, false)),
+                    Err(e) => {
+                        tracing::debug!("embedding dei documenti non disponibile: {e}");
+                        return Ok((done, false));
+                    }
+                };
+                let items: Vec<(String, Vec<f32>)> = batch.into_iter().zip(vectors).map(|((_, id, _), v)| (id, v)).collect();
+                self.0.store.kb_set_embeddings(&model, &items)?;
+                done += items.len();
+            }
+            if !self.0.embedding_dirty.swap(false, Ordering::SeqCst) {
+                return Ok((done, true));
             }
         }
     }

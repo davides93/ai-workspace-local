@@ -79,12 +79,42 @@ export function createApiClient({ getToken: resolveToken = getToken, fetchImpl =
 export const api = createApiClient();
 const sleep = ms => new Promise(res => setTimeout(res, ms));
 
+const PLATFORM_CONFIG_KEY = {
+  IOS: 'iOS',
+  MAC_OS: 'macOS',
+};
+const POSITIVE_INT_STR_RE = /^[1-9]\d*$/;
+
+export function resolveBuildNumber(platform, requested, conf) {
+  const platformKey = PLATFORM_CONFIG_KEY[platform];
+  if (!platformKey) {
+    throw new Error('Uso: testflight-ready.mjs <IOS|MAC_OS> [build]');
+  }
+  const hasOverride = requested !== undefined && requested !== '';
+  let build;
+  if (hasOverride) {
+    if (typeof requested !== 'string') {
+      throw new Error('La build deve essere numerica');
+    }
+    build = requested;
+  } else {
+    const raw = conf?.bundle?.[platformKey]?.bundleVersion;
+    if (typeof raw !== 'string') {
+      throw new Error(`Valore bundle.${platformKey}.bundleVersion mancante o non valido in tauri.conf.json`);
+    }
+    build = raw;
+  }
+  if (!POSITIVE_INT_STR_RE.test(build)) {
+    throw new Error('La build deve essere numerica');
+  }
+  return build;
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const [platform, requested] = argv;
   if (!['IOS', 'MAC_OS'].includes(platform)) throw new Error('Uso: testflight-ready.mjs <IOS|MAC_OS> [build]');
   const conf = JSON.parse(readFileSync(new URL('../../apps/desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
-  const build = requested || String(conf.bundle.iOS?.bundleVersion ?? conf.bundle.android.versionCode);
-  if (!/^\d+$/.test(build)) throw new Error('La build deve essere numerica');
+  const build = resolveBuildNumber(platform, requested, conf);
 
   const apps = await api(`/apps?${new URLSearchParams({ 'filter[bundleId]': bundle })}`);
   const app = apps.data[0];
