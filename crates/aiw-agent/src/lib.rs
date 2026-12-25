@@ -75,6 +75,8 @@ mod tests {
         pub(crate) boundaries: Mutex<Vec<usize>>,
         /// Additional runtime IDs (e.g. non-loopback sidecars) that this test host treats as remote.
         pub(crate) remote_runtimes: Mutex<HashSet<String>>,
+        /// Runtime IDs that advertise `"grammar"` capability in this test host.
+        pub(crate) grammar_runtimes: Mutex<HashSet<String>>,
         /// Approval requests received by `approve`.
         pub(crate) approval_requests: Mutex<Vec<ApprovalRequest>>,
     }
@@ -93,6 +95,9 @@ mod tests {
         }
         fn is_remote_runtime(&self, runtime_id: &str) -> bool {
             matches!(runtime_id, "remote-openai" | "aiw-peer") || self.remote_runtimes.lock().unwrap().contains(runtime_id)
+        }
+        fn supports_grammar(&self, runtime_id: &str) -> bool {
+            self.grammar_runtimes.lock().unwrap().contains(runtime_id)
         }
         async fn backend(&self, p: &InferenceProfile) -> Result<Arc<dyn ChatBackend>> {
             if self.unavailable.lock().unwrap().contains(&p.model) {
@@ -150,6 +155,7 @@ mod tests {
             checkpoints: Default::default(),
             boundaries: Default::default(),
             remote_runtimes: Default::default(),
+            grammar_runtimes: Default::default(),
             approval_requests: Default::default(),
         });
         (host, tempfile::tempdir().unwrap())
@@ -210,6 +216,7 @@ mod tests {
             roles: None,
             hybrid: None,
             knowledge_collections: None,
+            response_format: None,
         }
     }
 
@@ -1163,6 +1170,108 @@ mod structured_output_tests {
         let out = AgentRunner::run(tests_support::input(dir.path(), "auto"), host.clone()).await.unwrap();
         assert_eq!((out.final_text.as_str(), out.structured), ("testo libero", None));
         assert!(!custom(&host, "aiw.format_check"));
+    }
+
+    #[tokio::test]
+    async fn grammar_capable_runtime_receives_response_format_without_tools() {
+        let (host, dir) = tests_support::setup(vec![ScriptedBackend::text_turn(r#"{"totale": 7}"#)], true);
+        host.grammar_runtimes.lock().unwrap().insert("llama-server".into());
+        let mut inp = with_schema(dir.path());
+        inp.profile.runtime_id = "llama-server".into();
+        inp.agent.tools.clear();
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.structured, Some(json!({"totale": 7})));
+        assert!(!custom(&host, "aiw.format_check"));
+        let reqs = host.backend.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert!(matches!(reqs[0].response_format, Some(aiw_runtimes::ResponseFormat::JsonSchema { .. })));
+    }
+
+    #[tokio::test]
+    async fn tool_turns_do_not_attach_response_format_grammar() {
+        let (host, dir) = tests_support::setup(
+            vec![ScriptedBackend::tool_turn("c1", "list_dir", json!({"path": "."})), ScriptedBackend::text_turn(r#"{"totale": 2}"#)],
+            true,
+        );
+        host.grammar_runtimes.lock().unwrap().insert("llama-server".into());
+        let mut inp = with_schema(dir.path());
+        inp.profile.runtime_id = "llama-server".into();
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.structured, Some(json!({"totale": 2})));
+        let reqs = host.backend.requests.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        // Tools are offered on both turns, so response_format grammar must not be attached.
+        assert!(reqs[0].response_format.is_none());
+        assert!(reqs[1].response_format.is_none());
+    }
+
+    #[tokio::test]
+    async fn runtime_without_grammar_falls_back_to_prompt_and_retry() {
+        let (host, dir) =
+            tests_support::setup(vec![ScriptedBackend::text_turn("non json"), ScriptedBackend::text_turn(r#"{"totale": 9}"#)], true);
+        let mut inp = with_schema(dir.path());
+        inp.agent.tools.clear();
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.structured, Some(json!({"totale": 9})));
+        assert!(custom(&host, "aiw.format_check"));
+        let reqs = host.backend.requests.lock().unwrap();
+        assert!(reqs.iter().all(|r| r.response_format.is_none()));
+    }
+
+    #[tokio::test]
+    async fn backend_rejecting_response_format_falls_back_cleanly() {
+        use aiw_runtimes::{ChatBackend, ChatRequest, DeltaStream};
+        use async_trait::async_trait;
+        use std::sync::{Arc, Mutex};
+        use tokio_util::sync::CancellationToken;
+
+        struct RejectGrammarBackend {
+            seen: Mutex<Vec<Option<aiw_runtimes::ResponseFormat>>>,
+        }
+        #[async_trait]
+        impl ChatBackend for RejectGrammarBackend {
+            async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+                Ok(vec!["m".into()])
+            }
+            async fn chat(&self, req: ChatRequest, _cancel: CancellationToken) -> aiw_core::Result<DeltaStream> {
+                self.seen.lock().unwrap().push(req.response_format.clone());
+                if req.response_format.is_some() {
+                    return Err(aiw_core::Error::Runtime("unsupported grammar keyword".into()));
+                }
+                let deltas = ScriptedBackend::text_turn(r#"{"totale": 4}"#).into_iter().map(Ok);
+                Ok(Box::pin(futures::stream::iter(deltas)))
+            }
+        }
+
+        let (host, dir) = tests_support::setup(vec![], true);
+        let backend = Arc::new(RejectGrammarBackend { seen: Mutex::new(vec![]) });
+        *host.replacement.lock().unwrap() = Some(backend.clone());
+        host.grammar_runtimes.lock().unwrap().insert("llama-server".into());
+        let mut inp = with_schema(dir.path());
+        inp.profile.runtime_id = "llama-server".into();
+        inp.agent.tools.clear();
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.structured, Some(json!({"totale": 4})));
+        let seen = backend.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].is_some());
+        assert!(seen[1].is_none());
+    }
+
+    #[tokio::test]
+    async fn session_response_format_overrides_agent_output_schema() {
+        let (host, dir) = tests_support::setup(vec![ScriptedBackend::text_turn(r#"{"any_key": "ok"}"#)], true);
+        host.grammar_runtimes.lock().unwrap().insert("llama-server".into());
+        let mut inp = with_schema(dir.path());
+        inp.profile.runtime_id = "llama-server".into();
+        inp.agent.tools.clear();
+        inp.response_format = Some(aiw_runtimes::ResponseFormat::JsonObject);
+
+        let out = AgentRunner::run(inp, host.clone()).await.unwrap();
+        assert_eq!(out.structured, Some(json!({"any_key": "ok"})));
+        let reqs = host.backend.requests.lock().unwrap();
+        assert_eq!(reqs[0].response_format, Some(aiw_runtimes::ResponseFormat::JsonObject));
     }
 }
 

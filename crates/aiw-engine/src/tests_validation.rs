@@ -171,7 +171,13 @@ async fn agent_inference_overrides_validate_and_roundtrip_backward_compatibly() 
     }
 
     // Valid overrides persist cleanly; empty overrides normalize to None and stay out of serialized JSON.
-    let valid = InferenceOverrides { temperature: Some(0.3), top_p: Some(0.85), max_tokens: Some(2048), context: Some(16_384) };
+    let valid = InferenceOverrides {
+        temperature: Some(0.3),
+        top_p: Some(0.85),
+        max_tokens: Some(2048),
+        context: Some(16_384),
+        response_format: None,
+    };
     let saved = e.save_agent(AgentProfile { inference_overrides: Some(valid.clone()), ..ok.clone() }).unwrap();
     assert_eq!(saved.inference_overrides, Some(valid.clone()));
     assert_eq!(e.agent("mio").unwrap().inference_overrides, Some(valid));

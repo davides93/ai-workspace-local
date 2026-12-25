@@ -1,4 +1,4 @@
-import type { RuntimeInfo } from "../../../shared/api/types";
+import type { ConfigView, RuntimeInfo } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 
 /** What «Strict offline mode» changes, in the configuration. */
@@ -22,6 +22,10 @@ type Effective = Record<string, unknown> | undefined;
 export type CloudMaskingMode = "mask" | "strict" | "off";
 export type CloudImagePolicy = "ask" | "strip" | "allow" | "block";
 
+/** Strictest to loosest order, matching `WORKSPACE_TIGHTEN_ONLY` in `crates/aiw-core/src/config.rs`. */
+export const CLOUD_MASKING_ORDER: readonly CloudMaskingMode[] = ["strict", "mask", "off"] as const;
+export const CLOUD_IMAGE_ORDER: readonly CloudImagePolicy[] = ["block", "strip", "ask", "allow"] as const;
+
 export function cloudMaskingMode(eff: Effective): CloudMaskingMode {
   const v = eff?.["privacy.cloud_masking_mode"];
   return v === "strict" || v === "off" || v === "mask" ? v : "mask";
@@ -30,6 +34,46 @@ export function cloudMaskingMode(eff: Effective): CloudMaskingMode {
 export function cloudImagePolicy(eff: Effective): CloudImagePolicy {
   const v = eff?.["privacy.cloud_image_policy"];
   return v === "strip" || v === "allow" || v === "block" || v === "ask" ? v : "ask";
+}
+
+/** Strictest `privacy.cloud_masking_mode` set by the workspace layer, if any (`WORKSPACE_TIGHTEN_ONLY`). */
+export function workspaceCloudMaskingCeiling(config: ConfigView | undefined): CloudMaskingMode | null {
+  const ws = config?.layers.find((l) => l.name === "workspace")?.values["privacy.cloud_masking_mode"];
+  return ws === "strict" || ws === "mask" || ws === "off" ? ws : null;
+}
+
+/** Whether `mode` is looser than the workspace ceiling for `privacy.cloud_masking_mode`. */
+export function isCloudMaskingBlocked(mode: CloudMaskingMode, ceiling: CloudMaskingMode | null): boolean {
+  return ceiling !== null && CLOUD_MASKING_ORDER.indexOf(mode) > CLOUD_MASKING_ORDER.indexOf(ceiling);
+}
+
+/** Strictest `privacy.cloud_image_policy` set by the workspace layer, if any (`WORKSPACE_TIGHTEN_ONLY`). */
+export function workspaceCloudImageCeiling(config: ConfigView | undefined): CloudImagePolicy | null {
+  const ws = config?.layers.find((l) => l.name === "workspace")?.values["privacy.cloud_image_policy"];
+  return ws === "block" || ws === "strip" || ws === "ask" || ws === "allow" ? ws : null;
+}
+
+/** Whether `policy` is looser than the workspace ceiling for `privacy.cloud_image_policy`. */
+export function isCloudImagePolicyBlocked(policy: CloudImagePolicy, ceiling: CloudImagePolicy | null): boolean {
+  return ceiling !== null && CLOUD_IMAGE_ORDER.indexOf(policy) > CLOUD_IMAGE_ORDER.indexOf(ceiling);
+}
+
+export function cloudMaskingLabel(mode: CloudMaskingMode): string {
+  return mode === "strict"
+    ? t("settings.privacy_masking_strict")
+    : mode === "off"
+      ? t("settings.privacy_masking_off")
+      : t("settings.privacy_masking_mask");
+}
+
+export function cloudImageLabel(policy: CloudImagePolicy): string {
+  return policy === "strip"
+    ? t("settings.privacy_images_strip")
+    : policy === "allow"
+      ? t("settings.privacy_images_allow")
+      : policy === "block"
+        ? t("settings.privacy_images_block")
+        : t("settings.privacy_images_ask");
 }
 
 /** True when `endpoint` targets loopback (`localhost`, `127.0.0.0/8`, `::1`). */
@@ -70,23 +114,10 @@ export function isMaskingActiveForRuntime(runtime: RuntimeInfo | undefined, eff:
 
 /** Short footer label for the active workspace cloud privacy defaults. */
 export function cloudPrivacySummary(eff: Effective): string {
-  const mask = cloudMaskingMode(eff);
-  const img = cloudImagePolicy(eff);
-  const maskLabel =
-    mask === "strict"
-      ? t("settings.privacy_masking_strict")
-      : mask === "off"
-        ? t("settings.privacy_masking_off")
-        : t("settings.privacy_masking_mask");
-  const imgLabel =
-    img === "strip"
-      ? t("settings.privacy_images_strip")
-      : img === "allow"
-        ? t("settings.privacy_images_allow")
-        : img === "block"
-          ? t("settings.privacy_images_block")
-          : t("settings.privacy_images_ask");
-  return t("chat.composer_privacy_summary", { mask: maskLabel, images: imgLabel });
+  return t("chat.composer_privacy_summary", {
+    mask: cloudMaskingLabel(cloudMaskingMode(eff)),
+    images: cloudImageLabel(cloudImagePolicy(eff)),
+  });
 }
 
 /** The proactive assistant may read the web only at «act_readonly»: «Solo locale» lowers it to «propose». */

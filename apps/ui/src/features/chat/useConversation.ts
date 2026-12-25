@@ -20,12 +20,50 @@ import { type A2uiAction, actionText } from "./a2ui";
 import { useCancelRun, useStartRun } from "./api";
 import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
-import { type ApprovalItem, HANDOFF, type Item, type QuestionItem, type SecretItem } from "./model/items";
+import {
+  type ApprovalItem,
+  HANDOFF,
+  type Item,
+  type QuestionItem,
+  type SecretItem,
+  type ToolImage,
+} from "./model/items";
 import { localAttachments, type PendingFile, toUploads } from "./model/pending";
 import { parseImageEvent, reduceBatch, settle } from "./model/reduce";
+import { holdStart, watchRunFailures } from "./runWrites";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
 export type StreamStatus = "idle" | "connected" | "reconnecting" | "disconnected";
 type ReconcileOutcome = "cleared" | "switched" | "active" | "unreachable" | "stale";
+
+/** Invokes a secondary fetch synchronously so it starts in the same turn, falling back on sync throw or rejection. */
+function callSafely<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return Promise.resolve(fn()).catch(() => fallback);
+  } catch {
+    return Promise.resolve(fallback);
+  }
+}
+
+/** Patches newly loaded screenshots onto matching tool cards in place without touching live stream rows. */
+function patchToolImages(prev: Item[], lookup: (toolCallId: string) => ToolImage[] | undefined): Item[] {
+  let changed = false;
+  const next = prev.map((it) => {
+    if (it.kind !== "tool") return it;
+    const imgs = lookup(it.id);
+    if (!imgs || imgs.length === 0) return it;
+    const existing = it.images;
+    if (!existing || existing.length === 0) {
+      changed = true;
+      return { ...it, images: imgs };
+    }
+    const seen = new Set(existing.map((img) => img.data));
+    const additions = imgs.filter((img) => !seen.has(img.data));
+    if (additions.length === 0) return it;
+    changed = true;
+    return { ...it, images: [...existing, ...additions] };
+  });
+  return changed ? next : prev;
+}
 
 /**
  * State of the open conversation: the rows (stored history first, then the live AG-UI events of the
@@ -64,9 +102,12 @@ export function useConversation(
   const unsub = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
   const activeRunRef = useRef<string | null>(null);
+  const lastSeqRef = useRef<{ runId: string; seq: number } | null>(null);
   const inFlightReconcile = useRef<{ id: number; key: string; promise: Promise<ReconcileOutcome> } | null>(null);
   const reconcileSeq = useRef(0);
-  const attachRef = useRef<((id: string, forSession: string, initialStatus?: StreamStatus) => void) | null>(null);
+  const attachRef = useRef<
+    ((id: string, forSession: string, initialStatus?: StreamStatus, afterSeq?: number) => void) | null
+  >(null);
   const queueRef = useRef<AgEvent[]>([]);
   const rafRef = useRef<number | null>(null);
   // The run asked to hand the conversation over: the engine starts the next agent's run once this one is stored.
@@ -160,6 +201,7 @@ export function useConversation(
         unsub.current?.();
         unsub.current = null;
         activeRunRef.current = null;
+        lastSeqRef.current = null;
         setRunId(null);
         setStreamStatus("idle");
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
@@ -241,6 +283,7 @@ export function useConversation(
             unsub.current?.();
             unsub.current = null;
             activeRunRef.current = null;
+            lastSeqRef.current = null;
             setItems((prev) => settle(prev));
             setRunId(null);
             setStreamStatus("idle");
@@ -295,14 +338,22 @@ export function useConversation(
   );
 
   const attach = useCallback(
-    (id: string, forSession: string, initialStatus: StreamStatus = "connected") => {
+    (id: string, forSession: string, initialStatus: StreamStatus = "connected", afterSeq?: number) => {
       cancelPendingFlush();
       unsub.current?.();
       rememberRun(id, forSession);
       activeRunRef.current = id;
+      const resumeAfter = afterSeq !== undefined && afterSeq >= 0 ? afterSeq : undefined;
+      lastSeqRef.current = resumeAfter !== undefined ? { runId: id, seq: resumeAfter } : null;
       setRunId(id);
       setStreamStatus(initialStatus);
       unsub.current = api.subscribeRun(id, (e) => handle(forSession, e), {
+        ...(resumeAfter !== undefined ? { afterSeq: resumeAfter } : {}),
+        onSeq: (seq) => {
+          if (!mounted.current || current.current !== forSession || activeRunRef.current !== id) return;
+          if (lastSeqRef.current && lastSeqRef.current.runId === id && seq <= lastSeqRef.current.seq) return;
+          lastSeqRef.current = { runId: id, seq };
+        },
         onStatus: (status) => {
           if (!mounted.current || current.current !== forSession || activeRunRef.current !== id) return;
           if (status === "connected") {
@@ -355,6 +406,7 @@ export function useConversation(
     unsub.current?.();
     unsub.current = null;
     activeRunRef.current = null;
+    lastSeqRef.current = null;
     setRunId(null);
     setStreamStatus("idle");
     setRunState({});
@@ -367,35 +419,46 @@ export function useConversation(
     }
     setHistory({ status: "loading" });
     let alive = true;
+    // Launch all four independent session-open fetches concurrently in the same turn.
+    const messagesPromise = qc.fetchQuery({
+      queryKey: qk.sessions.messages(sessionId),
+      queryFn: () => api.messages(sessionId),
+      staleTime: 0,
+    });
+    // A run may still be going on (started elsewhere, or before switching session): re-attach once messages settle.
+    // The screenshots of earlier runs come from the stored run events. An old server, a 404 or a network
+    // error only means the cards show no image: it must not stop the conversation from opening.
+    const activeRunPromise = callSafely(() => api.activeRun(sessionId), null);
+    const imagesPromise = callSafely(() => api.sessionImages(sessionId), []);
+    const versionsPromise = callSafely(() => api.sessionVersions(sessionId), {});
+
+    void versionsPromise.then((storedVersions) => {
+      if (!alive || current.current !== sessionId) return;
+      setVersions(storedVersions);
+    });
+
+    void imagesPromise.then((stored) => {
+      if (!alive || current.current !== sessionId) return;
+      if (!Array.isArray(stored) || stored.length === 0) return;
+      rememberSessionImages(sessionId, stored);
+      setItems((prev) => patchToolImages(prev, imagesFor(sessionId)));
+    });
+
     (async () => {
       try {
-        const msgs = await qc.fetchQuery({
-          queryKey: qk.sessions.messages(sessionId),
-          queryFn: () => api.messages(sessionId),
-          staleTime: 0,
-        });
-        // A run may still be going on (started elsewhere, or before switching session): re-attach.
-        // The screenshots of earlier runs come from the stored run events. An old server, a 404 or a network
-        // error only means the cards show no image: it must not stop the conversation from opening.
-        const [running, stored, storedVersions] = await Promise.all([
-          api.activeRun(sessionId).catch(() => null),
-          Promise.resolve()
-            .then(() => api.sessionImages(sessionId))
-            .catch(() => []),
-          Promise.resolve()
-            .then(() => api.sessionVersions(sessionId))
-            .catch(() => ({})),
-        ]);
-        if (!alive) return;
-        rememberSessionImages(sessionId, stored);
+        const msgs = await messagesPromise;
+        if (!alive || current.current !== sessionId) return;
         // The history already holds the prompt of the running turn; the events rebuild the rest.
         setItems(historyToItems(msgs, { images: imagesFor(sessionId) }));
-        setVersions(storedVersions);
         setReadySessionId(sessionId);
         setHistory({ status: "ready" });
-        if (running) attach(running, sessionId);
+        void activeRunPromise.then((running) => {
+          if (!alive || current.current !== sessionId) return;
+          if (running && !activeRunRef.current) attach(running, sessionId);
+        });
       } catch (e) {
-        if (!alive) return;
+        if (!alive || current.current !== sessionId) return;
+        alive = false;
         // Deleted from another client: nothing to retry, the view moves away (and says why).
         if (isNotFound(e) && onGone.current) return void onGone.current(sessionId);
         setHistory({ status: "error", error: e });
@@ -474,14 +537,27 @@ export function useConversation(
       }
       let uploads: AttachmentUpload[] = [];
       if (files.length > 0) {
+        const choiceFailed = watchRunFailures(qc, sid);
         try {
           uploads = await toUploads(files);
         } catch (e) {
           onRejected?.();
           return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
         }
-        // The conversation changed while the files were read.
-        if (current.current !== sid) return void onRejected?.();
+        // The conversation changed while the files were read, or a choice made meanwhile could not be saved.
+        if (current.current !== sid || choiceFailed()) return void onRejected?.();
+      }
+      // Last before starting: the approval mode just chosen must be saved, the server reads it now.
+      const hold = holdStart(qc, sid);
+      if (hold === false) return void onRejected?.();
+      if (hold) {
+        try {
+          await hold;
+        } catch (e) {
+          onRejected?.();
+          return void toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+        }
+        if (!mounted.current || current.current !== sid) return void onRejected?.();
       }
       const superseding = !!rid && (!!oq || !!os);
       const tempId = `u-${Date.now()}`;
@@ -507,7 +583,9 @@ export function useConversation(
           },
         ];
       });
-      start.mutate(
+      // The promise, not `onError`: that one is skipped once the page is left or another message is sent, and a
+      // refused message would be lost.
+      const starting = start.mutateAsync(
         {
           sessionId: sid,
           input: text,
@@ -524,33 +602,42 @@ export function useConversation(
             }
             join(run_id, sid);
           },
-          onError: (e) => {
-            setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
-            onRejected?.();
-            if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-            toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
-          },
         },
       );
+      void starting.catch((e) => {
+        setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+        onRejected?.();
+        if (isNotFound(e) && mounted.current && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+      });
     },
     [api, qc],
   );
 
-  const sendAction = useCallback((a: A2uiAction) => {
-    const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
-    if (!sid || rid) return;
-    setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
-    start.mutate(
-      { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
-      {
-        onSuccess: ({ run_id }) => join(run_id, sid),
-        onError: (e) => {
-          if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-          toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
-        },
-      },
-    );
-  }, []);
+  const sendAction = useCallback(
+    (a: A2uiAction) => {
+      const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
+      if (!sid || rid) return;
+      const failed = (e: unknown) => {
+        if (isNotFound(e) && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
+      };
+      const go = () => {
+        setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
+        start.mutate(
+          { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
+          { onSuccess: ({ run_id }) => join(run_id, sid), onError: failed },
+        );
+      };
+      const hold = holdStart(qc, sid);
+      if (hold === false) return;
+      if (!hold) return go();
+      void hold.then(() => {
+        if (mounted.current && current.current === sid) go();
+      }, failed);
+    },
+    [qc],
+  );
 
   const stop = useCallback(() => {
     const { sessionId: sid, runId: rid, cancelRun: cancel } = latest.current;
@@ -573,7 +660,8 @@ export function useConversation(
   const retryStream = useCallback(() => {
     const { sessionId: sid, runId: rid, attach: join } = latest.current;
     if (sid && rid) {
-      join(rid, sid, "reconnecting");
+      const afterSeq = lastSeqRef.current?.runId === rid ? lastSeqRef.current.seq : undefined;
+      join(rid, sid, "reconnecting", afterSeq);
     } else {
       setReloadTick((n) => n + 1);
     }
@@ -628,7 +716,13 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
-        const { run_id } = await api.editMessage(sid, messageId, content, thinking.current);
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
+        const { run_id } = await api.editMessage(sid, messageId, content, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
           const idx = prev.findIndex((i) => i.kind === "user" && i.id === messageId);
@@ -647,7 +741,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Regenerates an assistant reply in place and streams a new variant. */
@@ -656,7 +750,13 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
-        const { run_id } = await api.regenerateMessage(sid, messageId, thinking.current);
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
+        const { run_id } = await api.regenerateMessage(sid, messageId, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
           const idx = prev.findIndex((i) => i.kind === "text" && i.id === messageId);
@@ -681,7 +781,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Clears trailing errors/partial output and restarts the last user prompt in place. */
@@ -689,7 +789,13 @@ export function useConversation(
     const { sessionId: sid, runId: rid, attach: join } = latest.current;
     if (!sid || rid) return false;
     try {
-      const { run_id } = await api.retryRun(sid, thinking.current);
+      const hold = holdStart(qc, sid);
+      if (hold === false) return false;
+      if (hold) {
+        await hold;
+        if (!mounted.current || current.current !== sid) return false;
+      }
+      const { run_id } = await api.retryRun(sid, thinking.current, webSearch.current);
       if (current.current !== sid) return false;
       setItems((prev) => {
         let lastUser = -1;
@@ -711,7 +817,7 @@ export function useConversation(
       toast(t("chat.impossibile_riprovare_run", { error: errorMessage(e) }), "crit");
       return false;
     }
-  }, [api]);
+  }, [api, qc]);
 
   /** Switches a turn to a saved version snapshot and reloads the conversation. */
   const switchVersion = useCallback(

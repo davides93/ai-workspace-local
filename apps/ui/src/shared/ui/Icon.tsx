@@ -16,6 +16,7 @@ const paths = {
   stop: "M6 6h8v8H6z",
   pause: "M7 4v12M13 4v12",
   power: "M10 3v7M6.2 5.8a6 6 0 1 0 7.6 0",
+  eject: "M10 5l-5.5 6.5h11L10 5zM4.5 15h11",
   play: "M7 5l8 5-8 5z",
   download: "M10 3v10M6 9l4 4 4-4M4 16h12",
   close: "M5 5l10 10M15 5L5 15",
@@ -66,6 +67,8 @@ const paths = {
   book: "M4 16.5v-12A2 2 0 0 1 6 2.5h10v15H6a2 2 0 0 0-2 2zM6 14.5h10",
   archive: "M3 4h14v3H3zM4 7v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7M8 11h4",
   subbranch: "M5 3v9h10M12 9l3 3-3 3",
+  braces:
+    "M7 5C5.5 5 5 5.8 5 7v1.5c0 .8-.5 1.5-1.2 1.5.7 0 1.2.7 1.2 1.5V13c0 1.2.5 2 2 2M13 5c1.5 0 2 .8 2 2v1.5c0 .8.5 1.5 1.2 1.5-.7 0-1.2.7-1.2 1.5V13c0 1.2-.5 2-2 2",
   bookmarkPlus: "M5 4a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 15 4v13l-5-2.6L5 17V4zM10 6.5v4M8 8.5h4",
 } as const;
 

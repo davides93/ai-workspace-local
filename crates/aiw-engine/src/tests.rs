@@ -441,6 +441,294 @@ async fn team_state_is_not_offered_outside_teams() {
 }
 
 #[tokio::test]
+async fn run_events_from_active_temporary_and_2000_event_latency() {
+    let (e, _d, _w) = engine(vec![]).await;
+
+    // Unknown run returns empty with done = true.
+    let (unknown_evs, unknown_done) = e.run_events_from("run_missing", 0);
+    assert!(unknown_evs.is_empty());
+    assert!(unknown_done);
+
+    // Active in-memory run: returns only unseen events and done = false atomically.
+    let active_rid = "run_active_offset";
+    for i in 0..5u64 {
+        e.emit(active_rid, AgEvent::TextMessageContent { message_id: "m1".into(), delta: format!("chunk-{i}") });
+    }
+    let (slice, done) = e.run_events_from(active_rid, 3);
+    assert!(!done, "active run must report done = false");
+    assert_eq!(slice.iter().map(|ev| ev.seq).collect::<Vec<_>>(), vec![3, 4]);
+    let (empty_tail, still_active) = e.run_events_from(active_rid, 5);
+    assert!(empty_tail.is_empty());
+    assert!(!still_active);
+
+    // Ephemeral / temporary session run: persists in temporary store and slices via partition_point.
+    let tmp_session = e.create_temporary_session("planner", None).unwrap();
+    let tmp_rid = "run_tmp_offset";
+    let tmp_evs: Vec<SeqEvent> = (0..6u64)
+        .map(|seq| SeqEvent {
+            seq,
+            event: TimedEvent::now(AgEvent::TextMessageContent { message_id: "mt".into(), delta: format!("t-{seq}") }),
+        })
+        .collect();
+    e.0.temporary.lock().unwrap().get_mut(&tmp_session.id).unwrap().run_events.insert(tmp_rid.into(), tmp_evs);
+    let (tmp_tail, tmp_done) = e.run_events_from(tmp_rid, 4);
+    assert!(tmp_done, "temporary persisted run must report done = true");
+    assert_eq!(tmp_tail.iter().map(|ev| ev.seq).collect::<Vec<_>>(), vec![4, 5]);
+    let (tmp_past, tmp_past_done) = e.run_events_from(tmp_rid, 10);
+    assert!(tmp_past.is_empty());
+    assert!(tmp_past_done);
+
+    // 2,000-event persisted run: compare baseline run_events vs offset-indexed run_events_from.
+    let big_rid = "run_2000_events";
+    let payload = "x".repeat(256);
+    let mut big_events: Vec<SeqEvent> = (0..1999u64)
+        .map(|seq| SeqEvent {
+            seq,
+            event: TimedEvent::now(AgEvent::TextMessageContent { message_id: "mb".into(), delta: payload.clone() }),
+        })
+        .collect();
+    big_events.push(SeqEvent {
+        seq: 1999,
+        event: TimedEvent::now(AgEvent::RunFinished { thread_id: "t".into(), run_id: big_rid.into(), result: None }),
+    });
+    e.0.store.save_events(big_rid, &big_events).unwrap();
+
+    // Warm up SQLite page cache, then measure repeated calls.
+    let _ = e.run_events(big_rid);
+    let (single, done_flag) = e.run_events_from(big_rid, 1999);
+    assert!(done_flag);
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].seq, 1999);
+
+    let iters = 10;
+    let t_full_start = std::time::Instant::now();
+    for _ in 0..iters {
+        let all = e.run_events(big_rid);
+        assert_eq!(all.len(), 2000);
+    }
+    let full_elapsed = t_full_start.elapsed();
+
+    let t_offset_start = std::time::Instant::now();
+    for _ in 0..iters {
+        let (tail, is_done) = e.run_events_from(big_rid, 1999);
+        assert!(is_done);
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].seq, 1999);
+    }
+    let offset_elapsed = t_offset_start.elapsed();
+
+    assert!(
+        offset_elapsed < full_elapsed,
+        "expected run_events_from(1999) ({offset_elapsed:?}) to be faster than full run_events ({full_elapsed:?})"
+    );
+}
+
+/// OpenAI-compatible server: the first chat asks for `write_file`, the next ones answer in text.
+/// Transcriptions wait for `release`, so a test can look at the runtime while one is running.
+async fn fake_sidecar(release: Arc<tokio::sync::Notify>, transcribing: Arc<tokio::sync::Notify>) -> String {
+    use axum::routing::{get, post};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = axum::Router::new()
+        .route("/v1/models", get(|| async { axum::Json(json!({"data": [{"id": "m"}]})) }))
+        .route(
+            "/v1/chat/completions",
+            post(move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    let (delta, reason) = if n == 0 {
+                        let call = json!({"index": 0, "id": "c1", "type": "function", "function": {
+                            "name": "write_file", "arguments": "{\"path\":\"nota.md\",\"content\":\"x\"}"}});
+                        (json!({"tool_calls": [call]}), "tool_calls")
+                    } else {
+                        (json!({"content": "Fatto."}), "stop")
+                    };
+                    let body = format!(
+                        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                        json!({"choices": [{"delta": delta}]}),
+                        json!({"choices": [{"delta": {}, "finish_reason": reason}]})
+                    );
+                    ([("content-type", "text/event-stream")], body)
+                }
+            }),
+        )
+        .route(
+            "/v1/audio/transcriptions",
+            post(move || {
+                let (release, transcribing) = (release.clone(), transcribing.clone());
+                async move {
+                    transcribing.notify_one();
+                    release.notified().await;
+                    axum::Json(json!({"text": "ciao"}))
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}/v1")
+}
+
+const IDLE_TTL: Duration = Duration::from_secs(2);
+
+async fn make_idle(e: &Engine, runtime: &str) {
+    // Keep the backdate short so `Instant::checked_sub` never underflows on freshly booted CI VMs.
+    if let Some(long_ago) = std::time::Instant::now().checked_sub(IDLE_TTL * 2) {
+        e.0.runtimes.set_sidecar_last_used_for_test(runtime, long_ago).await;
+    } else {
+        tokio::time::sleep(IDLE_TTL + Duration::from_millis(50)).await;
+    }
+}
+
+/// A platform system model that is not ready (see `register_system_runtime`).
+struct SystemModelNotReady;
+
+#[async_trait::async_trait]
+impl aiw_runtimes::ChatBackend for SystemModelNotReady {
+    async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+        Ok(vec![])
+    }
+    async fn chat(
+        &self,
+        _: aiw_runtimes::ChatRequest,
+        _: tokio_util::sync::CancellationToken,
+    ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+        Err(aiw_core::Error::Runtime("system model not ready".into()))
+    }
+}
+
+/// The runner takes its lease before the first request, when the system model is still the
+/// active backend: the local model that answers instead must be held all the same.
+#[tokio::test]
+async fn a_run_that_fell_back_to_a_local_model_keeps_that_sidecar() {
+    for cancel in [false, true] {
+        let (e, _d, _w) = engine(vec![]).await;
+        let url = fake_sidecar(Default::default(), Default::default()).await;
+        e.0.runtimes.register_running_sidecar_for_test("llama-server", &url, Some("m")).await;
+        std::fs::write(e.0.models_dir.join("m.gguf"), b"GGUF").unwrap();
+        assert_eq!(e.local_fallback_model().as_deref(), Some("m"));
+        for (id, runtime, model) in [("m", "llama-server", "m"), ("default", "apple-fm", "system")] {
+            e.save_profile(InferenceProfile {
+                id: id.into(),
+                name: id.into(),
+                description: None,
+                runtime_id: runtime.into(),
+                model: model.into(),
+                params: InferenceParams::default(),
+            })
+            .unwrap();
+        }
+        e.register_system_runtime("apple-fm", Arc::new(SystemModelNotReady));
+        let s = e.create_session("operator", None).unwrap();
+        let run = e.start_run(&s.id, "Crea una nota".into()).await.unwrap();
+        for _ in 0..200 {
+            if !e.approvals().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let approval = e.approvals().first().expect("approval was requested").id.clone();
+
+        make_idle(&e, "llama-server").await;
+        assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty(), "stopped under a run that waits for approval");
+        let err = e.0.runtimes.unload("llama-server").await.unwrap_err();
+        assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
+
+        if cancel {
+            e.cancel_run(&run).unwrap();
+        } else {
+            e.respond_approval(&approval, true, false).unwrap();
+        }
+        wait_finished(&e, &run).await;
+
+        // Nothing is left holding the fallback once the run is over: "Eject" works again.
+        let mut ejected = false;
+        for _ in 0..100 {
+            if e.0.runtimes.unload("llama-server").await.is_ok() {
+                ejected = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(ejected, "still held after the run (cancel={cancel})");
+    }
+}
+
+#[tokio::test]
+async fn a_run_waiting_for_approval_keeps_its_sidecar() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let url = fake_sidecar(Default::default(), Default::default()).await;
+    e.0.runtimes.register_running_sidecar_for_test("llama-server", &url, Some("m")).await;
+    e.save_profile(InferenceProfile {
+        id: "default".into(),
+        name: "Sidecar".into(),
+        description: None,
+        runtime_id: "llama-server".into(),
+        model: "m".into(),
+        params: InferenceParams::default(),
+    })
+    .unwrap();
+    let s = e.create_session("operator", None).unwrap();
+    let run = e.start_run(&s.id, "Crea una nota".into()).await.unwrap();
+    for _ in 0..200 {
+        if !e.approvals().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let approval = e.approvals().first().expect("approval was requested").id.clone();
+
+    make_idle(&e, "llama-server").await;
+    assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty(), "stopped under a run that waits for approval");
+    let err = e.0.runtimes.unload("llama-server").await.unwrap_err();
+    assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
+
+    e.respond_approval(&approval, true, false).unwrap();
+    wait_finished(&e, &run).await;
+    let sess = e.sessions().unwrap().into_iter().find(|x| x.id == s.id).unwrap();
+    assert_eq!(sess.last_status.as_deref(), Some("succeeded"));
+
+    // Nothing is left holding the runtime once the run is over.
+    let mut reaped = Vec::new();
+    for _ in 0..100 {
+        make_idle(&e, "llama-server").await;
+        reaped = e.0.runtimes.reap_idle(IDLE_TTL).await;
+        if !reaped.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(reaped, vec!["llama-server".to_string()]);
+}
+
+#[tokio::test]
+async fn a_transcription_in_progress_keeps_its_sidecar() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let transcribing = Arc::new(tokio::sync::Notify::new());
+    let url = fake_sidecar(release.clone(), transcribing.clone()).await;
+    e.0.runtimes.register_running_sidecar_for_test("localai", &url, None).await;
+    e.set_config("global", "voice.stt_runtime", json!("localai")).unwrap();
+    make_idle(&e, "localai").await;
+
+    let engine = e.clone();
+    let job = tokio::spawn(async move { engine.transcribe(b"audio", "audio/wav", None).await });
+    transcribing.notified().await;
+
+    make_idle(&e, "localai").await;
+    assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty(), "stopped during a transcription");
+    let err = e.0.runtimes.unload("localai").await.unwrap_err();
+    assert!(matches!(err, aiw_core::Error::Conflict(_)), "{err}");
+
+    release.notify_one();
+    assert_eq!(job.await.unwrap().unwrap().text, "ciao");
+    // The transcription counted as use: the idle clock starts again from its end.
+    assert!(e.0.runtimes.reap_idle(IDLE_TTL).await.is_empty());
+    make_idle(&e, "localai").await;
+    assert_eq!(e.0.runtimes.reap_idle(IDLE_TTL).await, vec!["localai".to_string()]);
+}
+
+#[tokio::test]
 async fn start_run_applies_agent_inference_overrides_with_expected_precedence() {
     use aiw_core::api::{InferenceOverrides, RunOverrides};
     let backend =
@@ -460,7 +748,8 @@ async fn start_run_applies_agent_inference_overrides_with_expected_precedence() 
     custom.id = "custom-preset".into();
     custom.name = "Custom Preset".into();
     custom.inference_profile = "default".into();
-    custom.inference_overrides = Some(InferenceOverrides { temperature: Some(0.3), top_p: None, max_tokens: Some(2048), context: None });
+    custom.inference_overrides =
+        Some(InferenceOverrides { temperature: Some(0.3), top_p: None, max_tokens: Some(2048), context: None, response_format: None });
     e.save_agent(custom).unwrap();
 
     let s = e.create_session("custom-preset", None).unwrap();
@@ -472,7 +761,7 @@ async fn start_run_applies_agent_inference_overrides_with_expected_precedence() 
     // 2) Session > AgentProfile > InferenceProfile
     e.set_session_inference_overrides(
         &s.id,
-        Some(InferenceOverrides { temperature: Some(0.5), top_p: None, max_tokens: None, context: None }),
+        Some(InferenceOverrides { temperature: Some(0.5), top_p: None, max_tokens: None, context: None, response_format: None }),
     )
     .unwrap();
     let run2 = e.start_run(&s.id, "secondo".into()).await.unwrap();
@@ -491,7 +780,13 @@ async fn start_run_applies_agent_inference_overrides_with_expected_precedence() 
             None,
             vec![],
             Some(RunOverrides {
-                inference_overrides: Some(InferenceOverrides { temperature: Some(0.1), top_p: Some(0.5), max_tokens: None, context: None }),
+                inference_overrides: Some(InferenceOverrides {
+                    temperature: Some(0.1),
+                    top_p: Some(0.5),
+                    max_tokens: None,
+                    context: None,
+                    response_format: None,
+                }),
                 system_prompt: None,
             }),
         )

@@ -1,22 +1,25 @@
 import { useMemo, useState } from "react";
-import type { RemoteModel } from "../../../shared/api/types";
+import type { LocalModel, RemoteModel } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { formatCompact, formatParams, relTime } from "../../../shared/lib/format";
 import { Button, Chip, Drawer, EmptyState, Icon, Pill, Segmented, SkeletonLines } from "../../../shared/ui";
-import { useDownloads, useModelProviders, useRemoteModel } from "../api";
+import { useDownloads, useModelProviders, useModels, useRemoteModel } from "../api";
 import { providerName, pullRevision } from "../model/providers";
-import { findJob, groupVariants, sharedRuntimes, visibleVariants } from "../model/variants";
+import { findInstalledVariant, findJob, groupVariants, sharedRuntimes, visibleVariants } from "../model/variants";
 import { CapabilityChips, ChipRow, RuntimeChips } from "./common";
 import { HubError } from "./HubError";
 import { useProviderAuthDialog } from "./ProviderAuthDialog";
+import { UseInProfileDialog } from "./UseInProfileDialog";
 import { VariantRow } from "./VariantRow";
 /** Side panel with every variant of a remote model: what it weighs, whether it fits, who can run it, and Scarica per row. */
 export function VariantsDrawer({ model, onClose }: { model: RemoteModel; onClose: () => void }) {
   const detail = useRemoteModel(model.provider, model.id);
   const downloads = useDownloads();
+  const models = useModels();
   const providers = useModelProviders();
   const auth = useProviderAuthDialog();
   const [fitOnly, setFitOnly] = useState(false);
+  const [use, setUse] = useState<LocalModel | null>(null);
 
   // The detail call knows more than the search hit (and is the only source for an exact name typed by hand).
   const info = detail.data?.model ?? model;
@@ -100,6 +103,16 @@ export function VariantsDrawer({ model, onClose }: { model: RemoteModel; onClose
                         modelName={info.name}
                         revision={revision}
                         job={findJob(downloads.data ?? [], { provider: model.provider, model: info.id, variant: v.id })}
+                        local={
+                          v.installed
+                            ? findInstalledVariant(models.data ?? [], {
+                                provider: model.provider,
+                                model: info.id,
+                                variant: v,
+                              })
+                            : undefined
+                        }
+                        onUse={setUse}
                         showRuntimes={!shared}
                         onSetToken={() => auth.open(model.provider)}
                       />
@@ -118,6 +131,7 @@ export function VariantsDrawer({ model, onClose }: { model: RemoteModel; onClose
           </section>
         )}
       </Drawer>
+      {use && <UseInProfileDialog model={use} onClose={() => setUse(null)} />}
       {auth.dialog}
     </>
   );

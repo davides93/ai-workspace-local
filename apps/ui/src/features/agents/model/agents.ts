@@ -3,6 +3,7 @@
 
 import type { AgentProfile, BudgetLimits, InferenceOverrides } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
+import { uniqueCopyName } from "../../../shared/lib/copyName";
 import { validateJsonSchema } from "../../../shared/lib/jsonSchema";
 import { slugify as slug, uniqueSlug } from "../../../shared/lib/slug";
 import { isAutoProfile } from "../../models/model/adviser";
@@ -51,10 +52,7 @@ export function blankAgent(inferenceProfile: string): AgentProfile {
 
 /** `Copia di Coder`, then `Copia di Coder (2)`… */
 export function copyName(name: string, existing: readonly string[]): string {
-  const base = t("agents.copy_of", { name });
-  const taken = new Set(existing.map((n) => n.toLowerCase()));
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let n = 2; ; n++) if (!taken.has(`${base} (${n})`.toLowerCase())) return `${base} (${n})`;
+  return uniqueCopyName(t("agents.copy_of", { name }), existing);
 }
 
 export function duplicateAgent(src: AgentProfile, existing: readonly AgentProfile[]): AgentProfile {
@@ -92,6 +90,7 @@ export function cleanInferenceOverrides(ov: InferenceOverrides | undefined): Inf
   if (typeof ov.top_p === "number" && Number.isFinite(ov.top_p)) out.top_p = ov.top_p;
   if (typeof ov.max_tokens === "number" && Number.isFinite(ov.max_tokens)) out.max_tokens = ov.max_tokens;
   if (typeof ov.context === "number" && Number.isFinite(ov.context)) out.context = ov.context;
+  if (ov.response_format) out.response_format = ov.response_format;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -241,7 +240,7 @@ export function validateAgent(a: AgentProfile, ctx: AgentContext): AgentIssue[] 
   return issues;
 }
 
-export const hasErrors = (issues: readonly AgentIssue[]): boolean => issues.some((i) => i.level === "error");
+export { hasErrors } from "../../../shared/lib/validation";
 
 /** Rough token count of a prompt (the backend's own estimate: three characters per token). */
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 3);

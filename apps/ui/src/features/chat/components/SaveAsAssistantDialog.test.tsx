@@ -16,7 +16,7 @@ const SESSION: Session = {
 
 const OWN = { mode: "own", harness_id: "hrn_demo" } as const;
 
-/** The seeded `operator` with a prompt of its own, bound to `hrn_demo` (active version 1). */
+/** The seeded `operator` with a prompt of its own, bound to `hrn_demo` (active version 0). */
 async function boundAgent(api: MockTransport, over: Partial<AgentProfile> = {}): Promise<AgentProfile> {
   const operator = (await api.agents()).find((a) => a.id === "operator")!;
   return api.saveAgent({ ...operator, system_prompt: "Profile prompt.", mode: "ask", harness: OWN, ...over });
@@ -44,6 +44,7 @@ describe("SaveAsAssistantDialog", () => {
   it("drops an own harness and saves the prompt of its active version", async () => {
     const api = new MockTransport();
     const agent = await boundAgent(api);
+    await api.activateHarness("hrn_demo", 1, 0);
     await save(api, agent, SESSION, "Versioned");
     const copy = await created(api, "versioned");
     expect(copy.harness).toBeUndefined();

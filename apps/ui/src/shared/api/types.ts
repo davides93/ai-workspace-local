@@ -12,8 +12,24 @@ export interface Accelerator {
   name: string;
   vendor?: string;
   memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
   driver?: string;
   details?: string;
+}
+
+export interface AcceleratorMemory {
+  kind: AcceleratorKind;
+  name: string;
+  memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
+}
+
+export interface SystemTelemetry {
+  memory_mb: number;
+  available_memory_mb: number;
+  accelerators: AcceleratorMemory[];
 }
 
 export type DeviceTier = "xs" | "s" | "m" | "l" | "xl";
@@ -221,6 +237,8 @@ export interface TtsStatus {
   engine: "system" | "piper" | "openai";
   /** A neural engine can speak. */
   neural: boolean;
+  /** True when the resolved active neural TTS backend targets a non-loopback (remote) host. */
+  remote: boolean;
   backend: string | null;
   /** Why a neural engine is not available, or what to do to enable it. */
   detail: string | null;
@@ -321,6 +339,8 @@ export interface RuntimeInfo {
   status_detail?: string;
   endpoint?: string;
   loaded_models: string[];
+  /** AIW holds the model itself (a process it started or an in-process engine): `unload` frees it. */
+  managed?: boolean;
   settings_schema: SettingsSchema;
   settings: Record<string, unknown>;
   install_hint?: string;
@@ -831,11 +851,22 @@ export interface SessionsQuery {
   include_archived?: boolean;
 }
 
+export interface JsonSchemaFormat {
+  name: string;
+  description?: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type ResponseFormat =
+  { type: "text" } | { type: "json_object" } | { type: "json_schema"; json_schema: JsonSchemaFormat };
+
 export interface InferenceOverrides {
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
   context?: number;
+  response_format?: ResponseFormat;
 }
 
 export interface RunOverrides {
@@ -1851,6 +1882,7 @@ export interface ConfigView {
   layers: ConfigLayer[];
   effective: Record<string, unknown>;
   schema: SettingsSchema;
+  ignored_workspace_keys?: string[];
 }
 
 export interface AuditEntry {
@@ -2487,6 +2519,15 @@ export interface HarnessSummary {
   domain: string | null;
   active: number | null;
   versions: number[];
+}
+
+/** Where a version comes from: the same closed list as `ORIGINS` in `crates/aiw-agent/src/harness_tree.rs`. */
+export const HARNESS_ORIGINS = ["import", "manuale", "sonda", "lezione", "fork"] as const;
+export type HarnessOrigin = (typeof HARNESS_ORIGINS)[number];
+
+export interface HarnessRefInfo {
+  harness_id: string;
+  version: number;
 }
 
 export interface HarnessVersionFiles {
