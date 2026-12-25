@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { type DragEvent, memo, useEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
@@ -126,11 +126,18 @@ export const SessionList = memo(function SessionList({
     }
   }, [agents, teams, localAgent, defaultAgent, selectedAgent, simple]);
 
-  const nameOf = useMemo(
-    () => (id: string) => agents.find((a) => a.id === id)?.name ?? teams.find((t) => teamAgentId(t.id) === id)?.name,
-    [agents, teams],
-  );
-  const agentName = nameOf;
+  const agentNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of teams) map.set(teamAgentId(t.id), t.name);
+    for (const a of agents) map.set(a.id, a.name);
+    return map;
+  }, [agents, teams]);
+  const reflectMutateRef = useRef(reflect.mutate);
+  reflectMutateRef.current = reflect.mutate;
+  const handleRename = useCallback((id: string) => setRenamingId(id), []);
+  const handleRenamed = useCallback(() => setRenamingId(null), []);
+  const handleReflect = useCallback((id: string) => reflectMutateRef.current(id), []);
+  const handleDelete = useCallback((s: Session) => setDeleting(s), []);
   const list = sessions.data;
   // Server-side FTS already filters `list` when `query` is set; keep all server hits intact.
   const shown = useMemo(() => list ?? [], [list]);
@@ -414,29 +421,26 @@ export const SessionList = memo(function SessionList({
                       {g.label}
                     </h3>
                     <ul className="ws-sessionlist">
-                      {g.entries.map(({ session: s, nested }) => {
-                        const hit = query.trim() ? searchHits?.get(s.id) : undefined;
-                        return (
-                          <SessionItem
-                            key={s.id}
-                            session={s}
-                            agentName={agentName(s.agent_id) ?? s.agent_id}
-                            active={s.id === activeId}
-                            nested={nested}
-                            searchHit={hit}
-                            renaming={renamingId === s.id}
-                            reflecting={reflect.isPending && reflect.variables === s.id}
-                            onSelect={() => onSelect(s.id, hit?.message_id || undefined)}
-                            onPin={() => onPin(s)}
-                            onArchive={() => onArchive(s)}
-                            onBranch={() => onBranch(s)}
-                            onRename={() => setRenamingId(s.id)}
-                            onRenamed={() => setRenamingId(null)}
-                            onReflect={() => reflect.mutate(s.id)}
-                            onDelete={() => setDeleting(s)}
-                          />
-                        );
-                      })}
+                      {g.entries.map(({ session: s, nested }) => (
+                        <SessionItem
+                          key={s.id}
+                          session={s}
+                          agentName={agentNameMap.get(s.agent_id) ?? s.agent_id}
+                          active={s.id === activeId}
+                          nested={nested}
+                          searchHit={query.trim() ? searchHits?.get(s.id) : undefined}
+                          renaming={renamingId === s.id}
+                          reflecting={reflect.isPending && reflect.variables === s.id}
+                          onSelect={onSelect}
+                          onPin={onPin}
+                          onArchive={onArchive}
+                          onBranch={onBranch}
+                          onRename={handleRename}
+                          onRenamed={handleRenamed}
+                          onReflect={handleReflect}
+                          onDelete={handleDelete}
+                        />
+                      ))}
                     </ul>
                   </section>
                 ))}

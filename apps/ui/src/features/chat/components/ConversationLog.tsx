@@ -1,4 +1,14 @@
-import { Fragment, type ReactNode, type Ref, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { ApprovalRequest, CompareGroup, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { isUnauthorized } from "../../../shared/lib/errors";
@@ -67,7 +77,7 @@ interface Props {
  * there; otherwise a "Nuovi messaggi" pill appears. Announces nothing token by token: the live
  * region of the view tells when a reply starts and ends.
  */
-export function ConversationLog({
+export const ConversationLog = memo(function ConversationLog({
   items,
   state,
   onRetry,
@@ -246,4 +256,4 @@ export function ConversationLog({
       )}
     </div>
   );
-}
+});

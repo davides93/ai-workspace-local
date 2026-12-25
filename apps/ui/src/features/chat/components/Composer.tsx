@@ -3,6 +3,7 @@ import {
   type CSSProperties,
   type DragEvent,
   memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -19,6 +20,7 @@ import { Button, Icon, IconButton, Pill, Select } from "../../../shared/ui";
 import { activeHashQuery, extractHashUrl, type HashMatch, stripHashToken } from "../model/knowledge";
 import type { PendingFile } from "../model/pending";
 import { detectSlashCommand, type SlashTrigger } from "../model/prompts";
+import { useDraft } from "../useLayout";
 import type { VoiceController } from "../useVoice";
 import { PendingAttachments } from "./Attachments";
 import { SlashCommandPopover, type SlashPromptItem } from "./SlashCommandPopover";
@@ -34,8 +36,9 @@ const finePointer = () => typeof window !== "undefined" && !!window.matchMedia?.
  * the focus back when a session opens or a run ends (on touch screens it never pops the keyboard).
  */
 export const Composer = memo(function Composer({
-  value,
-  onChange,
+  draftKey = null,
+  value: valueProp,
+  onChange: onChangeProp,
   onSend,
   onBranchSend,
   onStop,
@@ -62,11 +65,13 @@ export const Composer = memo(function Composer({
   onSelectSlashPrompt,
   simple,
 }: {
-  value: string;
-  onChange: (v: string) => void;
-  onSend: () => void;
+  /** Key into the external draft store (`drafts.ts`). Ignored when controlled via `value`. */
+  draftKey?: string | null;
+  value?: string;
+  onChange?: (v: string) => void;
+  onSend: (text: string) => void;
   /** Sends the current draft in a new linked child branch without stopping an active run. */
-  onBranchSend?: () => void;
+  onBranchSend?: (text: string) => void;
   onStop: () => void;
   running: boolean;
   /** Active run is paused on an open interactive prompt (`aiw.question` or `aiw.secret_request`): composer stays unlocked. */
@@ -130,6 +135,16 @@ export const Composer = memo(function Composer({
   /** Simple interface: dictation is a labelled button, not a bare icon. */
   simple?: boolean;
 }) {
+  const controlled = valueProp !== undefined;
+  const [draftValue, setDraftValue] = useDraft(controlled ? null : draftKey);
+  const value = controlled ? valueProp : draftValue;
+  const onChange = useCallback(
+    (v: string) => {
+      if (controlled) onChangeProp?.(v);
+      else setDraftValue(v);
+    },
+    [controlled, onChangeProp, setDraftValue],
+  );
   const ref = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const kbPopoverRef = useRef<HTMLDivElement>(null);
@@ -629,8 +644,8 @@ export const Composer = memo(function Composer({
               }
               if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
-                if (canSend) onSend();
-                else if (running && canBranchSend) onBranchSend?.();
+                if (canSend) onSend(value);
+                else if (running && canBranchSend) onBranchSend?.(value);
               } else if (e.key === "Escape" && running && !converse) {
                 e.preventDefault();
                 onStop();
@@ -692,7 +707,7 @@ export const Composer = memo(function Composer({
               variant="default"
               icon="branch"
               className="ws-branch-send"
-              onClick={onBranchSend}
+              onClick={() => onBranchSend(value)}
               disabled={!canBranchSend}
               title={t("chat.chiedi_in_nuovo_branch")}
             >
@@ -705,7 +720,7 @@ export const Composer = memo(function Composer({
             </Button>
           )}
           {(!running || waitingPrompt) && (
-            <Button variant="primary" icon="send" onClick={onSend} disabled={!canSend}>
+            <Button variant="primary" icon="send" onClick={() => onSend(value)} disabled={!canSend}>
               {t("chat.invia")}
             </Button>
           )}
