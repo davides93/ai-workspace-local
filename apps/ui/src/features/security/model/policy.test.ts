@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PolicyRule } from "../../../shared/api/types";
 import { globMatches, globProblem } from "./glob";
-import { checkRules, evaluate, moveItem, normalizeRules, ruleLabel, ruleMatches, runProbe } from "./policy";
+import { checkRules, evaluate, normalizeRules, ruleLabel, ruleMatches, runProbe } from "./policy";
 
 describe("glob (globset dialect)", () => {
   it("lets * and ? cross path separators", () => {
@@ -194,13 +194,6 @@ describe("rule tester", () => {
 });
 
 describe("rule list helpers", () => {
-  it("moves items within bounds", () => {
-    expect(moveItem([1, 2, 3], 0, 1)).toEqual([2, 1, 3]);
-    expect(moveItem([1, 2, 3], 2, -1)).toEqual([1, 3, 2]);
-    expect(moveItem([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
-    expect(moveItem([1, 2, 3], 2, 5)).toEqual([1, 2, 3]);
-  });
-
   it("blocks saving on what the backend refuses (no tool, unknown action, invalid glob) and only warns about duplicates", () => {
     const bad = (g: string) => (g === "[abc" ? "classe [ non chiusa" : null);
     const issues = checkRules(
