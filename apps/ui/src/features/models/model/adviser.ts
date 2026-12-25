@@ -39,6 +39,12 @@ export function autoTask(id: string | undefined): AutoTask | undefined {
 
 export const isAutoProfile = (id: string | undefined): boolean => autoTask(id) !== undefined;
 
+/** Localized label for an `auto:<task>` profile id, or undefined for any other id. */
+export function autoLabel(id: string | undefined): string | undefined {
+  const task = autoTask(id);
+  return task ? AUTO_LABEL[task] : undefined;
+}
+
 export interface ProfileChoice {
   value: string;
   label: string;

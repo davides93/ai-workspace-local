@@ -5,7 +5,7 @@ use crate::openai::OpenAiBackend;
 use crate::privacy::{
     is_loopback_endpoint, PrivacyConfig, PrivacyDefaults, PrivacyDefaultsProvider, PrivacyHooks, PrivacyMaskingBackend, SecretsProvider,
 };
-use crate::supervisor::{find_binary, LaunchSpec, Supervisor};
+use crate::supervisor::{find_binary, LaunchSpec, LoadOverrides, Supervisor};
 use crate::trainer::{self, TrainerManifest};
 use crate::types::ChatBackend;
 use aiw_core::api::{AdapterRef, RuntimeInfo};
@@ -326,7 +326,15 @@ impl RuntimeRegistry {
         ctx: Option<u32>,
         gpu_layers: Option<u32>,
     ) {
-        self.supervisor.insert_running_with_params_for_test(id, endpoint, model, ctx, gpu_layers).await;
+        // Like a real launch, whatever is not given comes from the runtime settings.
+        let mut load = match (self.manifest(id), self.settings(id)) {
+            (Ok(m), Ok(settings)) => SidecarLoad::from_settings(&m, &settings),
+            _ => SidecarLoad::default(),
+        };
+        load.model = model.map(String::from);
+        load.ctx = ctx;
+        load.gpu_layers = gpu_layers.or(load.gpu_layers);
+        self.supervisor.insert_running_for_test(id, endpoint, load).await;
         self.status.write().unwrap().insert(
             id.to_string(),
             Status {
@@ -354,6 +362,13 @@ impl RuntimeRegistry {
     #[cfg(any(test, feature = "testing"))]
     pub async fn set_sidecar_last_used_for_test(&self, id: &str, at: Instant) {
         self.supervisor.set_last_used_for_test(id, at).await;
+    }
+
+    /// Overrides the reported status of a runtime in tests (e.g. marking a bridged runtime
+    /// `"available"` so an already-`"running"` runtime outranks it on text-only turns).
+    #[cfg(feature = "testing")]
+    pub fn set_status_for_test(&self, id: &str, status: &str) {
+        self.status.write().unwrap().insert(id.to_string(), Status { status: status.into(), ..Default::default() });
     }
 
     pub fn manifests(&self) -> Vec<RuntimeManifest> {
@@ -682,29 +697,23 @@ impl RuntimeRegistry {
         if self.supervisor.is_running(id).await {
             if let Ok(m) = self.manifest(id) {
                 let (_, served) = self.supervisor.endpoint(id).await.unwrap_or_default();
-                let served_ctx = self.supervisor.served_ctx(id).await;
-                let served_gpu_layers = self.supervisor.served_gpu_layers(id).await;
-                let single = m.launch.as_ref().map(launch_uses_model).unwrap_or(false);
+                let served_load = SidecarLoad {
+                    model: served.clone(),
+                    ctx: self.supervisor.served_ctx(id).await,
+                    gpu_layers: self.supervisor.served_gpu_layers(id).await,
+                    flash_attn: self.supervisor.served_flash_attn(id).await,
+                    cache_type: self.supervisor.served_cache_type(id).await,
+                    threads: self.supervisor.served_threads(id).await,
+                };
+                let caps = RestartCaps::from_manifest(&m);
+                let want = SidecarLoad { model: model.clone(), ctx, ..Default::default() };
                 let adapters_changed = m.adapters.is_some() && self.supervisor.served_adapters(id).await != adapters;
-                if !adapters_changed
-                    && !needs_restart(
-                        single,
-                        m.ctx_setting().is_some(),
-                        m.gpu_layers_setting().is_some(),
-                        model.as_deref(),
-                        served.as_deref(),
-                        ctx,
-                        served_ctx,
-                        None,
-                        served_gpu_layers,
-                        RestartPolicy::Normal,
-                    )
-                {
+                if !adapters_changed && !needs_restart(caps, &want, &served_load, RestartPolicy::Normal) {
                     return self.refresh_one(id).await;
                 }
             }
         }
-        self.start_unlocked(id, model, ctx, adapters, None).await
+        self.start_unlocked(id, model, LoadOverrides::with_ctx(ctx), adapters).await
     }
 
     fn start_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -746,14 +755,7 @@ impl RuntimeRegistry {
     }
 
     /// The body of [`start_with`](Self::start_with); the caller holds the runtime's start lock.
-    async fn start_unlocked(
-        &self,
-        id: &str,
-        model: Option<String>,
-        ctx: Option<u32>,
-        adapters: &[AdapterRef],
-        gpu_layers: Option<i32>,
-    ) -> Result<RuntimeInfo> {
+    async fn start_unlocked(&self, id: &str, model: Option<String>, load: LoadOverrides, adapters: &[AdapterRef]) -> Result<RuntimeInfo> {
         let m = self.manifest(id)?;
         crate::adapters::validate(&m, adapters)?;
         if !self.supports(&m) {
@@ -812,8 +814,7 @@ impl RuntimeRegistry {
                             model_path,
                             mmproj_path,
                             models_dir: self.models_dir.clone(),
-                            ctx,
-                            gpu_layers,
+                            load,
                             adapters,
                         },
                         &self.http,
@@ -1121,7 +1122,7 @@ impl RuntimeRegistry {
     ///   [`needs_restart`]);
     /// - an in-process engine runs its generations with it ([`ChatBackend::with_context`]).
     pub async fn backend_with(&self, id: &str, model: Option<&str>, ctx: Option<u32>) -> Result<Arc<dyn ChatBackend>> {
-        self.backend_for(id, model, ctx, &[], None).await
+        self.backend_for(id, model, LoadOverrides::with_ctx(ctx), &[]).await
     }
 
     /// Caps a routed GPU layer count (`-1` = full offload) at the runtime's own `gpu_layers` setting.
@@ -1142,22 +1143,21 @@ impl RuntimeRegistry {
         }
     }
 
-    /// [`backend_with`](Self::backend_with) for a profile that names LoRA adapters and optional
-    /// routed `gpu_layers`: a sidecar started now loads them, one that runs with other adapters or
-    /// offload count is restarted (when idle for offload/context-only changes), and a runtime that
-    /// cannot load adapters refuses (see [`crate::adapters::validate`]).
+    /// [`backend_with`](Self::backend_with) for a profile / model with hardware [`LoadOverrides`]
+    /// and optional LoRA adapters: a sidecar started now loads them, one that runs with other
+    /// adapters or load settings is restarted (when idle for load-setting-only changes), and a
+    /// runtime that cannot load adapters refuses (see [`crate::adapters::validate`]).
     pub async fn backend_for(
         &self,
         id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
+        load: LoadOverrides,
         adapters: &[AdapterRef],
-        gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
         self.backend_for_with_privacy(
             id,
             model,
-            BackendOptions { ctx, adapters, gpu_layers, hooks: PrivacyHooks::default(), restart_policy: RestartPolicy::Normal },
+            BackendOptions { load, adapters, hooks: PrivacyHooks::default(), restart_policy: RestartPolicy::Normal },
         )
         .await
     }
@@ -1167,18 +1167,23 @@ impl RuntimeRegistry {
     /// applying `opts.restart_policy` when deciding whether a running sidecar must restart or fail
     /// instead of being reused unchanged.
     pub async fn backend_for_with_privacy(&self, id: &str, model: Option<&str>, opts: BackendOptions<'_>) -> Result<Arc<dyn ChatBackend>> {
-        let BackendOptions { ctx, adapters, gpu_layers, hooks, restart_policy: policy } = opts;
+        let BackendOptions { mut load, adapters, hooks, restart_policy: policy } = opts;
         // A routed offload never exceeds the runtime's own `gpu_layers` setting: someone who limits
         // the GPU by hand (to save memory) keeps that limit when the router picks the runtime.
-        let gpu_layers = gpu_layers.map(|g| self.cap_gpu_layers(id, g));
+        // Explicit per-model or per-profile overrides (`cap_gpu_layers == false`) override global
+        // runtime settings per the documented precedence order.
+        if load.cap_gpu_layers {
+            load.gpu_layers = load.gpu_layers.map(|g| self.cap_gpu_layers(id, g));
+        }
         // Enforce cloud egress policy even when a bridge is registered for a remote runtime id.
         if let Ok(m) = self.manifest(id) {
             self.check_egress(&m)?;
         }
         let bridge = self.bridges.read().unwrap().get(id).cloned();
         if let Some(b) = bridge {
-            let b = ctx.and_then(|c| b.with_context(c)).unwrap_or(b);
-            let b = gpu_layers.and_then(|g| b.with_gpu_layers(g)).unwrap_or(b);
+            let b = load.ctx_size.and_then(|c| b.with_context(c)).unwrap_or(b);
+            let b = load.gpu_layers.and_then(|g| b.with_gpu_layers(g)).unwrap_or(b);
+            let b = load.threads.and_then(|t| b.with_threads(t)).unwrap_or(b);
             let b: Arc<dyn ChatBackend> = Arc::new(Tracked {
                 inner: b,
                 inflight: self.inflight_counter(id),
@@ -1212,59 +1217,48 @@ impl RuntimeRegistry {
         let _guard = if m.kind == "sidecar" { Some(lock.lock().await) } else { None };
         if self.supervisor.is_running(id).await {
             let (ep, served) = self.supervisor.endpoint(id).await.unwrap_or_default();
-            let served_ctx = self.supervisor.served_ctx(id).await;
-            let served_gpu_layers = self.supervisor.served_gpu_layers(id).await;
-            let single_model = m.launch.as_ref().map(launch_uses_model).unwrap_or(false);
-            let supports_ctx = m.ctx_setting().is_some();
-            let supports_gpu_layers = m.gpu_layers_setting().is_some();
-            let want_gpu_layers = gpu_layers.and_then(|g| m.resolve_gpu_layers(g));
-            let mut restart = needs_restart(
-                single_model,
-                supports_ctx,
-                supports_gpu_layers,
-                model,
-                served.as_deref(),
-                ctx,
-                served_ctx,
-                want_gpu_layers,
-                served_gpu_layers,
-                policy,
-            );
+            let served_load = SidecarLoad {
+                model: served.clone(),
+                ctx: self.supervisor.served_ctx(id).await,
+                gpu_layers: self.supervisor.served_gpu_layers(id).await,
+                flash_attn: self.supervisor.served_flash_attn(id).await,
+                cache_type: self.supervisor.served_cache_type(id).await,
+                threads: self.supervisor.served_threads(id).await,
+            };
+            let caps = RestartCaps::from_manifest(&m);
+            let from_settings = SidecarLoad::from_settings(&m, &settings);
+            let want_load = SidecarLoad {
+                model: model.map(String::from),
+                ctx: load.ctx_size,
+                gpu_layers: load.gpu_layers.and_then(|g| m.resolve_gpu_layers(g)).or(from_settings.gpu_layers),
+                flash_attn: load.flash_attn.or(from_settings.flash_attn),
+                cache_type: load.cache_type.as_deref().and_then(|ct| m.resolve_cache_type(ct)).or(from_settings.cache_type),
+                threads: load.threads.and_then(|t| m.resolve_threads(t)).or(from_settings.threads),
+            };
+            let mut restart =
+                needs_restart(caps, &want_load, &served_load, policy) || keeps_dropped_override(caps, &want_load, &served_load);
             // A different set of adapters is a different model: restart whatever is in flight.
             let adapters_changed = m.adapters.is_some() && self.supervisor.served_adapters(id).await != adapters;
             restart |= adapters_changed;
             // OOM recovery asks for less memory: a sidecar that already runs with what was asked,
             // or less (a GPU limit set by hand, or a concurrent recovery), is the answer.
-            let other_model = single_model && matches!((model, served.as_deref()), (Some(w), Some(h)) if w != h);
+            let other_model = caps.single_model && matches!((model, served.as_deref()), (Some(w), Some(h)) if w != h);
             let already_lowered = policy == RestartPolicy::OomRecovery
                 && !other_model
                 && !adapters_changed
-                && ctx.is_none_or(|w| served_ctx.is_some_and(|h| h <= w))
-                && (gpu_layers.is_none() || matches!((want_gpu_layers, served_gpu_layers), (Some(w), Some(h)) if h <= w));
+                && load.ctx_size.is_none_or(|w| served_load.ctx.is_some_and(|h| h <= w))
+                && (load.gpu_layers.is_none() || matches!((want_load.gpu_layers, served_load.gpu_layers), (Some(w), Some(h)) if h <= w));
             restart &= !already_lowered;
-            if restart
-                && !adapters_changed
-                && !needs_restart(
-                    single_model,
-                    supports_ctx,
-                    supports_gpu_layers,
-                    model,
-                    served.as_deref(),
-                    None,
-                    served_ctx,
-                    None,
-                    served_gpu_layers,
-                    RestartPolicy::Normal,
-                )
-            {
-                // Only context or gpu_layers changed. Restarting would cut the streams of
-                // the requests that are running right now: refuse in OOM recovery mode, or
-                // serve with the current settings for normal requests.
+            let model_only = SidecarLoad { model: model.map(String::from), ..Default::default() };
+            if restart && !adapters_changed && !needs_restart(caps, &model_only, &served_load, RestartPolicy::Normal) {
+                // Only load settings (context, gpu_layers, flash_attn, cache_type, threads) changed.
+                // Restarting would cut the streams of requests running right now: refuse in OOM
+                // recovery mode, or serve with the current settings for normal requests.
                 let busy = self.inflight_counter(id).load(Ordering::SeqCst);
                 if busy > 0 {
                     if policy == RestartPolicy::OomRecovery {
                         tracing::warn!(
-                            runtime = %id, busy, ?served_ctx, wanted_ctx = ?ctx, ?served_gpu_layers, wanted_gpu_layers = ?want_gpu_layers,
+                            runtime = %id, busy, ?served_load, ?want_load,
                             "refusing OOM recovery restart for busy sidecar ({busy} request(s) in flight)"
                         );
                         return Err(Error::Conflict(format!(
@@ -1273,8 +1267,8 @@ impl RuntimeRegistry {
                         )));
                     }
                     tracing::warn!(
-                        runtime = %id, busy, ?served_ctx, wanted_ctx = ?ctx, ?served_gpu_layers, wanted_gpu_layers = ?want_gpu_layers,
-                        "context or gpu_layers changed for the running sidecar, but {busy} request(s) are in flight: not restarting"
+                        runtime = %id, busy, ?served_load, ?want_load,
+                        "load settings changed for the running sidecar, but {busy} request(s) are in flight: not restarting"
                     );
                     restart = false;
                 }
@@ -1285,7 +1279,7 @@ impl RuntimeRegistry {
                 }
                 return Ok(self.sidecar_backend(id, &m, ep, api_key, timeout).await);
             }
-            // Different model, changed context, or different gpu_layers: stop it and take the start path below.
+            // Different model, adapters, or load settings: stop it and take the start path below.
             model_to_start = model_to_start.or(served);
             self.supervisor.stop(id).await?;
         }
@@ -1318,7 +1312,7 @@ impl RuntimeRegistry {
                         return Ok(self.wrap_remote_backend(&m, &ep, &settings, inner, hooks));
                     }
                 }
-                self.start_unlocked(id, model_to_start, ctx, adapters, gpu_layers).await?;
+                self.start_unlocked(id, model_to_start, load, adapters).await?;
                 let (ep, _) = self.supervisor.endpoint(id).await.ok_or_else(|| Error::Runtime(format!("{} non è partito", m.name)))?;
                 Ok(self.sidecar_backend(id, &m, ep, api_key, timeout).await)
             }
@@ -1515,9 +1509,8 @@ fn launch_uses_model(l: &Launch) -> bool {
 /// Per-call overrides for [`RuntimeRegistry::backend_for_with_privacy`].
 #[derive(Clone, Default)]
 pub struct BackendOptions<'a> {
-    pub ctx: Option<u32>,
+    pub load: LoadOverrides,
     pub adapters: &'a [AdapterRef],
-    pub gpu_layers: Option<i32>,
     pub hooks: PrivacyHooks,
     pub restart_policy: RestartPolicy,
 }
@@ -1537,37 +1530,89 @@ pub enum RestartPolicy {
     OomRecovery,
 }
 
-/// Whether a sidecar that AIW started earlier must be restarted for a new request.
+/// Capabilities of a sidecar manifest relevant to restart decisions.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RestartCaps {
+    pub single_model: bool,
+    pub ctx: bool,
+    pub gpu_layers: bool,
+    pub flash_attn: bool,
+    pub cache_type: bool,
+    pub threads: bool,
+}
+
+impl RestartCaps {
+    pub fn from_manifest(m: &RuntimeManifest) -> Self {
+        Self {
+            single_model: m.launch.as_ref().map(launch_uses_model).unwrap_or(false),
+            ctx: m.ctx_setting().is_some(),
+            gpu_layers: m.gpu_layers_setting().is_some(),
+            flash_attn: m.flash_attn_setting().is_some(),
+            cache_type: m.cache_type_setting().is_some(),
+            threads: m.threads_setting().is_some(),
+        }
+    }
+}
+
+/// Effective load settings of a running or requested sidecar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SidecarLoad {
+    pub model: Option<String>,
+    pub ctx: Option<u32>,
+    pub gpu_layers: Option<u32>,
+    pub flash_attn: Option<bool>,
+    pub cache_type: Option<String>,
+    pub threads: Option<u32>,
+}
+
+impl SidecarLoad {
+    /// What the runtime settings alone ask for. The context window is left out: a request without
+    /// one accepts whatever the process serves.
+    fn from_settings(m: &RuntimeManifest, settings: &Map<String, Value>) -> Self {
+        let get = |key: Option<String>| key.and_then(|k| settings.get(&k));
+        Self {
+            model: None,
+            ctx: None,
+            gpu_layers: get(m.gpu_layers_setting()).and_then(|v| v.as_u64()).map(|g| g as u32),
+            flash_attn: get(m.flash_attn_setting()).and_then(|v| v.as_bool()),
+            cache_type: get(m.cache_type_setting()).and_then(|v| v.as_str()).map(String::from),
+            threads: get(m.threads_setting()).and_then(|v| v.as_u64()).map(|t| t as u32),
+        }
+    }
+}
+
+/// Whether the running process carries a load setting that this request neither asks for nor gets
+/// from the runtime settings (e.g. the CPU threads of an earlier request): a process started now
+/// would not have it. The context window is left out, see [`needs_restart`].
+fn keeps_dropped_override(caps: RestartCaps, want: &SidecarLoad, served: &SidecarLoad) -> bool {
+    (caps.gpu_layers && want.gpu_layers.is_none() && served.gpu_layers.is_some())
+        || (caps.flash_attn && want.flash_attn.is_none() && served.flash_attn.is_some())
+        || (caps.cache_type && want.cache_type.is_none() && served.cache_type.is_some())
+        || (caps.threads && want.threads.is_none() && served.threads.is_some())
+}
+
+/// Whether a sidecar that AIW started earlier must be restarted for a new request:
 /// - a single-model server serving another model;
-/// - a context window larger than the one the process was launched with (`served_ctx`, `None`
+/// - a context window larger than the one the process was launched with (`served.ctx`, `None`
 ///   = the server's own default). Under [`RestartPolicy::Normal`], a smaller request does not
 ///   restart anything: a server with more context serves it correctly, since the profile context
 ///   only drives compaction, and alternating profiles would otherwise bounce the process (and cut
 ///   other runs' streams). Under [`RestartPolicy::OomRecovery`], a smaller context also triggers a
 ///   restart so an idle sidecar can recover from a request-time OOM with a halved KV cache;
-/// - a routed `gpu_layers` count different from the one the process was launched with
-///   (`served_gpu_layers`), when the runtime supports `gpu_layers`.
-#[allow(clippy::too_many_arguments)]
-pub fn needs_restart(
-    single_model: bool,
-    supports_ctx: bool,
-    supports_gpu_layers: bool,
-    want_model: Option<&str>,
-    served_model: Option<&str>,
-    want_ctx: Option<u32>,
-    served_ctx: Option<u32>,
-    want_gpu_layers: Option<u32>,
-    served_gpu_layers: Option<u32>,
-    policy: RestartPolicy,
-) -> bool {
-    let model_changed = single_model && matches!((want_model, served_model), (Some(w), Some(h)) if w != h);
-    let ctx_changed = supports_ctx
-        && want_ctx.is_some_and(|w| match policy {
-            RestartPolicy::Normal => served_ctx.is_none_or(|h| w > h),
-            RestartPolicy::OomRecovery => served_ctx.is_none_or(|h| w != h),
+/// - a `gpu_layers`, `flash_attn`, `cache_type`, or `threads` setting different from the one the
+///   process was launched with, when the runtime declares that setting in `launch.settings_args`.
+pub fn needs_restart(caps: RestartCaps, want: &SidecarLoad, served: &SidecarLoad, policy: RestartPolicy) -> bool {
+    let model_changed = caps.single_model && matches!((want.model.as_deref(), served.model.as_deref()), (Some(w), Some(h)) if w != h);
+    let ctx_changed = caps.ctx
+        && want.ctx.is_some_and(|w| match policy {
+            RestartPolicy::Normal => served.ctx.is_none_or(|h| w > h),
+            RestartPolicy::OomRecovery => served.ctx.is_none_or(|h| w != h),
         });
-    let gpu_changed = supports_gpu_layers && want_gpu_layers.is_some_and(|w| served_gpu_layers != Some(w));
-    model_changed || ctx_changed || gpu_changed
+    let gpu_changed = caps.gpu_layers && want.gpu_layers.is_some_and(|w| served.gpu_layers != Some(w));
+    let flash_changed = caps.flash_attn && want.flash_attn.is_some_and(|w| served.flash_attn != Some(w));
+    let cache_changed = caps.cache_type && want.cache_type.is_some() && served.cache_type != want.cache_type;
+    let threads_changed = caps.threads && want.threads.is_some_and(|w| served.threads != Some(w));
+    model_changed || ctx_changed || gpu_changed || flash_changed || cache_changed || threads_changed
 }
 
 fn redact(m: &RuntimeManifest, mut s: Map<String, Value>) -> Map<String, Value> {
@@ -1820,83 +1865,130 @@ mod tests {
         assert_eq!(plain.list_models().await.unwrap(), vec!["ctx=8192,gpu=None"]);
         let with = reg.backend_with("llama-embedded", Some("m"), Some(16384)).await.unwrap();
         assert_eq!(with.list_models().await.unwrap(), vec!["ctx=16384,gpu=None"]);
-        let routed = reg.backend_for("llama-embedded", Some("m"), Some(4096), &[], Some(16)).await.unwrap();
+        let routed =
+            reg.backend_for("llama-embedded", Some("m"), LoadOverrides::with_ctx_and_gpu(Some(4096), Some(16)), &[]).await.unwrap();
         assert_eq!(routed.list_models().await.unwrap(), vec!["ctx=4096,gpu=Some(16)"]);
     }
 
     #[test]
     fn restart_rules_for_running_sidecars() {
-        // (single_model, supports_ctx, supports_gpu_layers, want_model, served_model, want_ctx, served_ctx, want_gpu, served_gpu, policy)
+        let all = RestartCaps { single_model: true, ctx: true, gpu_layers: true, flash_attn: true, cache_type: true, threads: true };
+        let load = |model: Option<&str>, ctx, gpu_layers, flash_attn, cache_type: Option<&str>, threads| SidecarLoad {
+            model: model.map(String::from),
+            ctx,
+            gpu_layers,
+            flash_attn,
+            cache_type: cache_type.map(String::from),
+            threads,
+        };
+        let base_served = load(Some("a"), Some(8192), Some(999), Some(true), Some("f16"), None);
         assert!(!needs_restart(
-            true,
-            true,
-            true,
-            Some("a"),
-            Some("a"),
-            Some(8192),
-            Some(8192),
-            Some(999),
-            Some(999),
+            all,
+            &load(Some("a"), Some(8192), Some(999), Some(true), Some("f16"), None),
+            &base_served,
             RestartPolicy::Normal
         ));
         // Another model on a single-model server.
-        assert!(needs_restart(true, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999), RestartPolicy::Normal));
-        assert!(!needs_restart(false, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999), RestartPolicy::Normal));
+        assert!(needs_restart(all, &load(Some("b"), Some(8192), None, None, None, None), &base_served, RestartPolicy::Normal));
+        assert!(!needs_restart(
+            RestartCaps { single_model: false, ..all },
+            &load(Some("b"), Some(8192), None, None, None, None),
+            &base_served,
+            RestartPolicy::Normal
+        ));
         // Normal mode: a larger context restarts; an equal or smaller one does not.
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(16384), Some(8192), None, Some(999), RestartPolicy::Normal));
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(4096), Some(8192), None, Some(999), RestartPolicy::Normal));
+        assert!(needs_restart(all, &load(Some("a"), Some(16384), None, None, None, None), &base_served, RestartPolicy::Normal));
+        assert!(!needs_restart(all, &load(Some("a"), Some(4096), None, None, None, None), &base_served, RestartPolicy::Normal));
         // OOM recovery mode: a smaller context also restarts when the runtime supports ctx_setting.
+        let smaller = load(Some("a"), Some(4096), Some(999), None, None, None);
+        assert!(needs_restart(all, &smaller, &base_served, RestartPolicy::OomRecovery));
+        assert!(!needs_restart(all, &load(Some("a"), Some(8192), Some(999), None, None, None), &base_served, RestartPolicy::OomRecovery));
+        assert!(!needs_restart(RestartCaps { ctx: false, ..all }, &smaller, &base_served, RestartPolicy::OomRecovery));
         assert!(needs_restart(
-            true,
-            true,
-            true,
-            Some("a"),
-            Some("a"),
-            Some(4096),
-            Some(8192),
-            Some(0),
-            Some(0),
+            RestartCaps { single_model: false, ctx: true, ..Default::default() },
+            &load(None, Some(4096), None, None, None, None),
+            &SidecarLoad::default(),
             RestartPolicy::OomRecovery
         ));
-        assert!(!needs_restart(
-            true,
-            true,
-            true,
-            Some("a"),
-            Some("a"),
-            Some(8192),
-            Some(8192),
-            Some(0),
-            Some(0),
-            RestartPolicy::OomRecovery
-        ));
-        assert!(!needs_restart(
-            true,
-            false,
-            true,
-            Some("a"),
-            Some("a"),
-            Some(4096),
-            Some(8192),
-            Some(0),
-            Some(0),
-            RestartPolicy::OomRecovery
-        ));
-        // No context or gpu_layers requested: nothing to restart for.
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), None, Some(8192), None, Some(999), RestartPolicy::Normal));
+        // No overrides requested: nothing to restart for.
+        assert!(!needs_restart(all, &load(Some("a"), None, None, None, None, None), &base_served, RestartPolicy::Normal));
         // A server launched with its own default context (Ollama) cannot be assumed large enough.
-        assert!(needs_restart(false, true, false, None, None, Some(16384), None, None, None, RestartPolicy::Normal));
-        assert!(needs_restart(false, true, false, None, None, Some(4096), None, None, None, RestartPolicy::OomRecovery));
+        assert!(needs_restart(
+            RestartCaps { single_model: false, ctx: true, ..Default::default() },
+            &load(None, Some(16384), None, None, None, None),
+            &SidecarLoad::default(),
+            RestartPolicy::Normal
+        ));
         // Runtimes without a context setting are never restarted for it.
-        assert!(!needs_restart(true, false, false, Some("a"), Some("a"), Some(65536), None, None, None, RestartPolicy::Normal));
-        // A different routed gpu_layers count restarts when supported; matching or None does not.
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(999), RestartPolicy::Normal));
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(0), Some(16), RestartPolicy::Normal));
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None, RestartPolicy::Normal));
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(16), RestartPolicy::Normal));
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), None, Some(16), RestartPolicy::Normal));
-        // Runtimes without a gpu_layers setting are never restarted for it.
-        assert!(!needs_restart(true, true, false, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None, RestartPolicy::Normal));
+        assert!(!needs_restart(
+            RestartCaps { single_model: true, ..Default::default() },
+            &load(Some("a"), Some(65536), None, None, None, None),
+            &load(Some("a"), None, None, None, None, None),
+            RestartPolicy::Normal
+        ));
+        // A different gpu_layers count restarts when supported; matching or None does not.
+        assert!(needs_restart(all, &load(Some("a"), Some(8192), Some(16), None, None, None), &base_served, RestartPolicy::Normal));
+        assert!(needs_restart(
+            all,
+            &load(Some("a"), Some(8192), Some(0), None, None, None),
+            &load(Some("a"), Some(8192), Some(16), Some(true), Some("f16"), None),
+            RestartPolicy::Normal
+        ));
+        assert!(needs_restart(
+            all,
+            &load(Some("a"), Some(8192), Some(16), None, None, None),
+            &load(Some("a"), Some(8192), None, Some(true), Some("f16"), None),
+            RestartPolicy::Normal
+        ));
+        assert!(!needs_restart(
+            all,
+            &load(Some("a"), Some(8192), Some(16), None, None, None),
+            &load(Some("a"), Some(8192), Some(16), Some(true), Some("f16"), None),
+            RestartPolicy::Normal
+        ));
+        assert!(!needs_restart(
+            RestartCaps { gpu_layers: false, ..all },
+            &load(Some("a"), Some(8192), Some(16), None, None, None),
+            &load(Some("a"), Some(8192), None, Some(true), Some("f16"), None),
+            RestartPolicy::Normal
+        ));
+        // Flash Attention, KV cache quantization, and CPU threads changes trigger restart when supported.
+        assert!(needs_restart(
+            all,
+            &load(Some("a"), Some(8192), Some(999), Some(false), Some("f16"), None),
+            &base_served,
+            RestartPolicy::Normal
+        ));
+        assert!(!needs_restart(
+            RestartCaps { flash_attn: false, ..all },
+            &load(Some("a"), Some(8192), Some(999), Some(false), Some("f16"), None),
+            &base_served,
+            RestartPolicy::Normal
+        ));
+        assert!(needs_restart(
+            all,
+            &load(Some("a"), Some(8192), Some(999), Some(true), Some("q8_0"), None),
+            &base_served,
+            RestartPolicy::Normal
+        ));
+        assert!(!needs_restart(
+            RestartCaps { cache_type: false, ..all },
+            &load(Some("a"), Some(8192), Some(999), Some(true), Some("q8_0"), None),
+            &base_served,
+            RestartPolicy::Normal
+        ));
+        assert!(needs_restart(
+            all,
+            &load(Some("a"), Some(8192), Some(999), Some(true), Some("f16"), Some(8)),
+            &base_served,
+            RestartPolicy::Normal
+        ));
+        assert!(!needs_restart(
+            RestartCaps { threads: false, ..all },
+            &load(Some("a"), Some(8192), Some(999), Some(true), Some("f16"), Some(8)),
+            &base_served,
+            RestartPolicy::Normal
+        ));
     }
 
     #[test]
@@ -1976,7 +2068,7 @@ mod tests {
         //    and images (strict wins over the looser workspace image policy).
         reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Strip }));
         reg.update_settings("remote-openai", json!({"base_url": "https://api.example.invalid/v1"}).as_object().unwrap().clone()).unwrap();
-        let strict_strip = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        let strict_strip = reg.backend_for("remote-openai", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(strict_strip.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
         assert!(matches!(strict_strip.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
@@ -1989,7 +2081,7 @@ mod tests {
                 .clone(),
         )
         .unwrap();
-        let strict_block = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        let strict_block = reg.backend_for("remote-openai", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(strict_block.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
         assert!(matches!(strict_block.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
@@ -2000,7 +2092,7 @@ mod tests {
             json!({"base_url": "https://api.example.invalid/v1", "privacy_mode": null, "image_policy": null}).as_object().unwrap().clone(),
         )
         .unwrap();
-        let off_block = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        let off_block = reg.backend_for("remote-openai", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(off_block.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
         // 4. Non-loopback remote-openai with mode = off + image_policy = allow + embed_policy = block rejects embeddings.
@@ -2010,7 +2102,7 @@ mod tests {
             json!({"base_url": "https://api.example.invalid/v1", "embed_policy": "block"}).as_object().unwrap().clone(),
         )
         .unwrap();
-        let off_embed_block = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        let off_embed_block = reg.backend_for("remote-openai", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(off_embed_block.embed("emb", &["hi".into()]).await, Err(Error::Denied(_))));
 
         // 5. Non-loopback remote-openai with full passthrough (off + allow + no embed override) is NOT wrapped.
@@ -2019,7 +2111,7 @@ mod tests {
             json!({"base_url": "https://api.example.invalid/v1", "embed_policy": null}).as_object().unwrap().clone(),
         )
         .unwrap();
-        let passthrough = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        let passthrough = reg.backend_for("remote-openai", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(passthrough.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
 
         // 6. Loopback remote-openai is NOT wrapped even when privacy_mode = "strict" and image_policy = "block".
@@ -2028,14 +2120,14 @@ mod tests {
             json!({"base_url": "http://127.0.0.1:1/v1", "privacy_mode": "strict", "image_policy": "block"}).as_object().unwrap().clone(),
         )
         .unwrap();
-        let loopback = reg.backend_for("remote-openai", Some("m"), None, &[], None).await.unwrap();
+        let loopback = reg.backend_for("remote-openai", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(loopback.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
 
         // 7. Paired LAN peer (`aiw-peer`) defaults to passthrough even under strict/block workspace defaults,
         //    but honors explicit per-runtime image_policy or embed_policy overrides.
         reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Strict, image_policy: ImagePolicy::Block }));
         reg.update_settings("aiw-peer", json!({"base_url": "http://192.0.2.10:7777/v1"}).as_object().unwrap().clone()).unwrap();
-        let peer_default = reg.backend_for("aiw-peer", Some("m"), None, &[], None).await.unwrap();
+        let peer_default = reg.backend_for("aiw-peer", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(peer_default.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
 
         reg.update_settings(
@@ -2043,7 +2135,7 @@ mod tests {
             json!({"base_url": "http://192.0.2.10:7777/v1", "image_policy": "block"}).as_object().unwrap().clone(),
         )
         .unwrap();
-        let peer_img_block = reg.backend_for("aiw-peer", Some("m"), None, &[], None).await.unwrap();
+        let peer_img_block = reg.backend_for("aiw-peer", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
         assert!(matches!(peer_img_block.chat(img_req, cancelled).await, Err(Error::Denied(_))));
     }
 
@@ -2068,7 +2160,7 @@ mod tests {
         assert!(reg.backend("llama-embedded", Some("m")).await.is_ok());
         // Remote runtimes are rejected with Error::Denied.
         assert!(matches!(reg.backend("remote-openai", Some("gpt-4o")).await, Err(Error::Denied(_))));
-        assert!(matches!(reg.backend_for("aiw-peer", Some("qwen"), None, &[], None).await, Err(Error::Denied(_))));
+        assert!(matches!(reg.backend_for("aiw-peer", Some("qwen"), LoadOverrides::default(), &[]).await, Err(Error::Denied(_))));
         assert!(reg.embedding_backend("remote-openai", "text-embedding-3-small").await.is_none());
         assert!(matches!(reg.stt_target("remote-openai", None).await, Err(Error::Denied(_))));
         assert!(matches!(reg.stt_target("aiw-peer", None).await, Err(Error::Denied(_))));
@@ -2238,7 +2330,7 @@ mod tests {
             .backend_for_with_privacy(
                 "llama-server",
                 Some("m"),
-                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), ..Default::default() },
+                BackendOptions { load: LoadOverrides::with_ctx_and_gpu(Some(4096), Some(0)), ..Default::default() },
             )
             .await
             .unwrap();
@@ -2250,7 +2342,11 @@ mod tests {
             .backend_for_with_privacy(
                 "llama-server",
                 Some("m"),
-                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+                BackendOptions {
+                    load: LoadOverrides::with_ctx_and_gpu(Some(4096), Some(0)),
+                    restart_policy: RestartPolicy::OomRecovery,
+                    ..Default::default()
+                },
             )
             .await
             .unwrap();
@@ -2274,7 +2370,7 @@ mod tests {
             .backend_for_with_privacy(
                 "llama-server",
                 Some("m"),
-                BackendOptions { ctx: Some(16384), gpu_layers: Some(0), ..Default::default() },
+                BackendOptions { load: LoadOverrides::with_ctx_and_gpu(Some(16384), Some(0)), ..Default::default() },
             )
             .await
             .unwrap();
@@ -2285,7 +2381,11 @@ mod tests {
             .backend_for_with_privacy(
                 "llama-server",
                 Some("m"),
-                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+                BackendOptions {
+                    load: LoadOverrides::with_ctx_and_gpu(Some(4096), Some(0)),
+                    restart_policy: RestartPolicy::OomRecovery,
+                    ..Default::default()
+                },
             )
             .await
         {
@@ -2311,7 +2411,11 @@ mod tests {
             .backend_for_with_privacy(
                 "lmstudio",
                 Some("m"),
-                BackendOptions { ctx: Some(4096), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+                BackendOptions {
+                    load: LoadOverrides::with_ctx(Some(4096)),
+                    restart_policy: RestartPolicy::OomRecovery,
+                    ..Default::default()
+                },
             )
             .await
         {
@@ -2327,7 +2431,7 @@ mod tests {
             .backend_for_with_privacy(
                 "llama-server",
                 Some("m"),
-                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), ..Default::default() },
+                BackendOptions { load: LoadOverrides::with_ctx_and_gpu(Some(4096), Some(0)), ..Default::default() },
             )
             .await
             .is_ok());
@@ -2335,7 +2439,11 @@ mod tests {
             .backend_for_with_privacy(
                 "llama-server",
                 Some("m"),
-                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+                BackendOptions {
+                    load: LoadOverrides::with_ctx_and_gpu(Some(4096), Some(0)),
+                    restart_policy: RestartPolicy::OomRecovery,
+                    ..Default::default()
+                },
             )
             .await
         {
@@ -2360,7 +2468,11 @@ mod tests {
             .backend_for_with_privacy(
                 "llama-server",
                 Some("m"),
-                BackendOptions { ctx: Some(8192), gpu_layers: Some(32), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+                BackendOptions {
+                    load: LoadOverrides::with_ctx_and_gpu(Some(8192), Some(32)),
+                    restart_policy: RestartPolicy::OomRecovery,
+                    ..Default::default()
+                },
             )
             .await
             .unwrap();
@@ -2390,8 +2502,11 @@ mod tests {
             Ok(ep_restarted.clone())
         }));
         reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
-        let recovery =
-            || BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() };
+        let recovery = || BackendOptions {
+            load: LoadOverrides::with_ctx_and_gpu(Some(4096), Some(0)),
+            restart_policy: RestartPolicy::OomRecovery,
+            ..Default::default()
+        };
 
         reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
         let second = reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
@@ -2402,8 +2517,11 @@ mod tests {
         let third = reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
         assert_eq!(third.served_context(), Some(4096));
         // A sidecar already lowered further than this step is not restarted to raise it again.
-        let larger =
-            BackendOptions { ctx: Some(6144), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() };
+        let larger = BackendOptions {
+            load: LoadOverrides::with_ctx_and_gpu(Some(6144), Some(0)),
+            restart_policy: RestartPolicy::OomRecovery,
+            ..Default::default()
+        };
         let lower = reg.backend_for_with_privacy("llama-server", Some("m"), larger).await.unwrap();
         assert_eq!(lower.served_context(), Some(4096));
         inflight.fetch_sub(1, Ordering::SeqCst);
@@ -2485,7 +2603,7 @@ mod tests {
         for before_the_switch in [true, false] {
             let (reg, _dir) = registry("macos");
             reg.register_running_sidecar_for_test("llama-server", &url, Some("m")).await;
-            let local = reg.backend_for("llama-server", Some("m"), None, &[], None).await.unwrap();
+            let local = reg.backend_for("llama-server", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
             let resolver: crate::FallbackResolver = Arc::new(move |_| {
                 let backend = local.clone();
                 Box::pin(
@@ -2493,7 +2611,7 @@ mod tests {
                 )
             });
             reg.register_bridge("apple-fm", Arc::new(crate::FallbackBackend::new(Arc::new(NotReady), resolver)));
-            let system = reg.backend_for("apple-fm", Some("system"), None, &[], None).await.unwrap();
+            let system = reg.backend_for("apple-fm", Some("system"), LoadOverrides::default(), &[]).await.unwrap();
 
             let early = before_the_switch.then(|| system.lease());
             let request = ChatRequest { model: "system".into(), messages: vec![], ..Default::default() };

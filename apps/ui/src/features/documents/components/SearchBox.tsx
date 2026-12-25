@@ -5,7 +5,7 @@ import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { Button, Field, Input, LiveStatus } from "../../../shared/ui";
 import { useKbSearch } from "../api";
 /** Tries the search the assistant uses: shows the passages found, with the document they come from. */
-export function SearchBox({ collectionName }: { collectionName?: string }) {
+export function SearchBox({ collectionName, topK }: { collectionName?: string; topK?: number }) {
   const search = useKbSearch();
   const [q, setQ] = useState("");
   const live = useLiveAnnouncement();
@@ -31,7 +31,7 @@ export function SearchBox({ collectionName }: { collectionName?: string }) {
           if (!trimmed) return;
           const targetCollection = collectionName;
           search.mutate(
-            { query: trimmed, collection: targetCollection, max_results: 5 },
+            { query: trimmed, collection: targetCollection, max_results: topK ?? 5 },
             {
               onSuccess: (data) => {
                 if (
