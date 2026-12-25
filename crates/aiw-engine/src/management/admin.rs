@@ -395,6 +395,7 @@ const ORDINARY: &[&str] = &[
     "app.close_to_tray",
     "app.start_at_login",
     "app.notifications",
+    "runtimes.idle_ttl_minutes",
     "agent.default",
     "context.compact_at",
     "agents.max_parallel_subagents",
@@ -1272,6 +1273,7 @@ fn blank_agent(id: String) -> AgentProfile {
         delegate_tools: vec![],
         isolation: None,
         harness: None,
+        inference_overrides: None,
     }
 }
 

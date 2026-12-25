@@ -55,4 +55,19 @@ describe("useSetProactiveLevel", () => {
     await user2.click(screen.getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(setConfigSpy).toHaveBeenCalledWith("global", "proactive.level", "act_readonly"));
   });
+
+  it("writes to the device layer when device defines proactive.level", async () => {
+    const api = new MockTransport();
+    await api.setConfig("device", "proactive.level", "off");
+    const setConfigSpy = vi.spyOn(api, "setConfig");
+
+    const { user } = renderIn(<Harness level="propose" />, api);
+    await waitFor(async () => {
+      expect((await api.config()).effective["proactive.level"]).toBe("off");
+    });
+    await user.click(screen.getByRole("button", { name: "Resume" }));
+
+    await waitFor(() => expect(setConfigSpy).toHaveBeenCalledWith("device", "proactive.level", "propose"));
+    expect((await api.config()).effective["proactive.level"]).toBe("propose");
+  });
 });

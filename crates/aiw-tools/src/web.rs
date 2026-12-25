@@ -18,7 +18,7 @@ pub use aiw_core::net::{is_blocked_ip, VettedUrl as Vetted};
 pub struct WebFetchTool;
 
 /// Time budget of one fetch, redirects included.
-const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
+pub const FETCH_TIMEOUT: Duration = Duration::from_secs(25);
 const FETCH_USER_AGENT: &str = "Mozilla/5.0 (compatible; AIWorkspaceLocal/0.1; +https://github.com/davides93/ai-workspace-local)";
 
 fn fetch_options_with_timeout(timeout: Duration) -> RedirectOptions<'static> {
@@ -95,9 +95,16 @@ where
     vet_url_policy_with(url, ctx.allow_private_network, &ctx.allow_domains, resolve, via_proxy).await
 }
 
+/// [`vet_url_policy_with`] for a public fetch honoring `network.allow_domains` and environment
+/// proxy settings, resolving names with the system resolver.
+pub async fn vet_url_with_domains(url: &str, allow_domains: &[String]) -> Result<Vetted> {
+    let via_proxy = reqwest::Url::parse(url).is_ok_and(|u| proxy_applies(&u));
+    vet_url_policy_with(url, false, allow_domains, system_resolve, via_proxy).await
+}
+
 /// Core URL vetting against scheme, domain allowlist, literal/resolved IP blocking, localhost
 /// names, and proxy-resolution rules.
-pub(crate) async fn vet_url_policy_with<R, F>(
+pub async fn vet_url_policy_with<R, F>(
     url: &str,
     allow_private_network: bool,
     allow_domains: &[String],
@@ -127,7 +134,7 @@ where
 
 /// [`fetch_following`] with a caller-specified total timeout across all redirect hops and a
 /// per-hop header hook (`extra`).
-pub(crate) async fn fetch_following_with_timeout<V, F, H>(
+pub async fn fetch_following_with_timeout<V, F, H>(
     start: &str,
     timeout: Duration,
     vet: V,
@@ -362,8 +369,8 @@ impl Tool for WebFetchAuthTool {
 /// innocent URL) must not exhaust the memory of the app.
 const MAX_BODY_BYTES: usize = 5 << 20;
 
-/// Reads at most `cap` bytes of the body; the flag says whether the rest was dropped.
-pub(crate) async fn read_capped(mut res: reqwest::Response, cap: usize) -> Result<(String, bool)> {
+/// Reads at most `cap` bytes of the body as raw bytes; the flag says whether the rest was dropped.
+pub async fn read_capped_bytes(mut res: reqwest::Response, cap: usize) -> Result<(Vec<u8>, bool)> {
     let mut buf: Vec<u8> = Vec::new();
     let mut cut = false;
     while let Some(chunk) = res.chunk().await.map_err(|e| Error::Runtime(e.to_string()))? {
@@ -375,6 +382,12 @@ pub(crate) async fn read_capped(mut res: reqwest::Response, cap: usize) -> Resul
         }
         buf.extend_from_slice(&chunk);
     }
+    Ok((buf, cut))
+}
+
+/// Reads at most `cap` bytes of the body; the flag says whether the rest was dropped.
+pub(crate) async fn read_capped(res: reqwest::Response, cap: usize) -> Result<(String, bool)> {
+    let (buf, cut) = read_capped_bytes(res, cap).await?;
     Ok((String::from_utf8_lossy(&buf).into_owned(), cut))
 }
 

@@ -1,8 +1,8 @@
 import { t } from "../../../shared/i18n";
 import { Icon, Pill, Toggle } from "../../../shared/ui";
 import { useRuntimes } from "../../runtimes/api";
-import { useConfig, useSetConfig } from "../api";
-import { LAYER_LABEL, overriddenBy, WRITABLE, type WritableLayer, writeLayerFor } from "../model/config";
+import { useConfig, useSetConfigBatch } from "../api";
+import { activeUserLayer, LAYER_LABEL, overriddenBy, WRITABLE, type WritableLayer } from "../model/config";
 import { isLocalOnly, LOCAL_ONLY_ON, localOnlyWrites, privacyLines } from "../model/privacy";
 import { CloudPrivacyControls } from "./CloudPrivacyControls";
 
@@ -22,16 +22,21 @@ export function PrivacyPanel({
 } = {}) {
   const cfg = useConfig();
   const runtimes = useRuntimes();
-  const setConfig = useSetConfig();
+  const setConfigBatch = useSetConfigBatch();
   const eff = cfg.data?.effective;
   if (!eff) return null;
   const on = isLocalOnly(eff);
   const lines = privacyLines(eff, runtimes.data);
   const apply = (next: boolean) => {
-    for (const [key, value] of localOnlyWrites(next, eff)) {
-      const targetLayer = simple ? writeLayerFor(cfg.data, key) : layer;
-      setConfig.mutate({ layer: targetLayer, key, value, title: key, simple });
-    }
+    setConfigBatch.mutate({
+      entries: localOnlyWrites(next, eff).map(([key, value]) => ({
+        layer: simple ? activeUserLayer(cfg.data, key) : layer,
+        key,
+        value,
+      })),
+      title: t("settings.privacy_solo_locale"),
+      simple,
+    });
   };
   const offlineOverriddenBy =
     !simple && cfg.data
@@ -59,7 +64,7 @@ export function PrivacyPanel({
           checked={on}
           onChange={apply}
           label={t("settings.privacy_solo_locale")}
-          disabled={setConfig.isPending}
+          disabled={setConfigBatch.isPending}
         />
       </div>
       {offlineOverriddenBy && (
@@ -74,11 +79,11 @@ export function PrivacyPanel({
         </Pill>
       </p>
       <CloudPrivacyControls
+        config={cfg.data}
         effective={eff}
-        view={cfg.data}
         layer={layer}
         simple={simple}
-        disabled={setConfig.isPending}
+        disabled={setConfigBatch.isPending}
       />
       <ul className="set-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
         {lines.map((l) => (

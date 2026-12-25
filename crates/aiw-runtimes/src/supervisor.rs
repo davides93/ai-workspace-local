@@ -19,15 +19,25 @@ pub struct SidecarHandle {
     pub endpoint: String,
     pub port: u16,
     pub model: Option<String>,
-    /// Context window the process was launched with (profile context or the runtime setting),
+    /// Context window the process was launched with (profile/model override or runtime setting),
     /// `None` when the runtime has no context setting.
     pub ctx: Option<u32>,
-    /// GPU layer count the process was launched with (routed override or the runtime setting),
+    /// GPU layer count the process was launched with (override or runtime setting),
     /// `None` when the runtime has no `gpu_layers` launch setting.
     pub gpu_layers: Option<u32>,
+    /// Flash Attention flag the process was launched with, `None` when the runtime has no
+    /// `flash_attn` launch setting.
+    pub flash_attn: Option<bool>,
+    /// KV cache quantization the process was launched with, `None` when the runtime has no
+    /// `cache_type` launch setting.
+    pub cache_type: Option<String>,
+    /// CPU thread count the process was launched with, `None` when unset or unsupported.
+    pub threads: Option<u32>,
     /// LoRA adapters the process was launched with.
     pub adapters: Vec<AdapterRef>,
     pub started_at: Instant,
+    /// Last time this sidecar served or finished a request (shared with `InflightGuard`).
+    pub last_used: Arc<Mutex<Instant>>,
     pub logs: Arc<Mutex<VecDeque<String>>>,
     /// Local path the process was launched with (`{model}` / `{model_path}`), when the model
     /// was resolved to one: single-model servers may serve the model under that name.
@@ -82,10 +92,75 @@ pub(crate) fn kill_group(pid: u32, force: bool) {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
+pub type StartHook = Arc<dyn Fn(&str, Option<&str>, Option<u32>, Option<u32>) -> Result<String> + Send + Sync>;
+
 #[derive(Default)]
 pub struct Supervisor {
     last_logs: Mutex<HashMap<String, Arc<Mutex<VecDeque<String>>>>>,
     running: tokio::sync::Mutex<HashMap<String, SidecarHandle>>,
+    #[cfg(any(test, feature = "testing"))]
+    start_hook: Mutex<Option<StartHook>>,
+}
+
+/// Per-launch hardware load overrides applied on top of global runtime settings.
+///
+/// Precedence (highest to lowest): inference profile / routed override -> saved per-model default
+/// -> global runtime setting -> manifest default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LoadOverrides {
+    pub ctx_size: Option<u32>,
+    pub gpu_layers: Option<i32>,
+    pub flash_attn: Option<bool>,
+    pub cache_type: Option<String>,
+    pub threads: Option<u32>,
+    /// When `true` (router-computed offload), `gpu_layers` is capped at the runtime's own
+    /// `gpu_layers` setting so a manual runtime VRAM cap is preserved.
+    pub cap_gpu_layers: bool,
+}
+
+impl LoadOverrides {
+    pub fn from_model_config(cfg: &aiw_core::api::ModelLoadConfig) -> Self {
+        Self {
+            ctx_size: cfg.ctx_size,
+            gpu_layers: cfg.gpu_layers,
+            flash_attn: cfg.flash_attn,
+            cache_type: cfg.cache_type.clone(),
+            threads: cfg.threads,
+            cap_gpu_layers: false,
+        }
+    }
+
+    pub fn from_inference_params(params: &aiw_core::api::InferenceParams) -> Self {
+        Self {
+            ctx_size: params.context,
+            gpu_layers: params.gpu_layers,
+            flash_attn: params.flash_attn,
+            cache_type: params.cache_type.clone(),
+            threads: params.threads,
+            cap_gpu_layers: false,
+        }
+    }
+
+    pub fn with_ctx(ctx_size: Option<u32>) -> Self {
+        Self { ctx_size, ..Default::default() }
+    }
+
+    pub fn with_ctx_and_gpu(ctx_size: Option<u32>, gpu_layers: Option<i32>) -> Self {
+        Self { ctx_size, gpu_layers, cap_gpu_layers: gpu_layers.is_some(), ..Default::default() }
+    }
+
+    /// Merges `higher` on top of `self`: every `Some` field in `higher` wins over `self`.
+    pub fn overlay(&self, higher: &Self) -> Self {
+        Self {
+            ctx_size: higher.ctx_size.or(self.ctx_size),
+            gpu_layers: higher.gpu_layers.or(self.gpu_layers),
+            flash_attn: higher.flash_attn.or(self.flash_attn),
+            cache_type: higher.cache_type.clone().or_else(|| self.cache_type.clone()),
+            threads: higher.threads.or(self.threads),
+            cap_gpu_layers: if higher.gpu_layers.is_some() { higher.cap_gpu_layers } else { self.cap_gpu_layers },
+        }
+    }
 }
 
 pub struct LaunchSpec<'a> {
@@ -96,13 +171,9 @@ pub struct LaunchSpec<'a> {
     pub model_path: Option<PathBuf>,
     pub mmproj_path: Option<PathBuf>,
     pub models_dir: PathBuf,
-    /// Context window of the inference profile the sidecar is started for. It overrides the
-    /// runtime's own context setting (`-c`, `--max-model-len`, `--contextsize`,
-    /// `OLLAMA_CONTEXT_LENGTH`…), see [`RuntimeManifest::apply_ctx`].
-    pub ctx: Option<u32>,
-    /// Routed GPU layer count override (`-1` = full offload, `0` = CPU only). `None` keeps the
-    /// runtime's own `gpu_layers` setting (manual profiles).
-    pub gpu_layers: Option<i32>,
+    /// Hardware load overrides (context, GPU layers, Flash Attention, KV cache, CPU threads)
+    /// applied on top of `settings` without mutating base runtime settings.
+    pub load: LoadOverrides,
     /// LoRA adapters of the inference profile, loaded at launch for runtimes that declare
     /// `adapters` in their manifest (see [`crate::adapters`]).
     pub adapters: &'a [AdapterRef],
@@ -118,6 +189,12 @@ pub struct LaunchPlan {
     pub ctx: Option<u32>,
     /// GPU layer count actually passed to the process (after mapping `-1` and clamping).
     pub gpu_layers: Option<u32>,
+    /// Flash Attention flag actually passed to the process, when declared by the manifest.
+    pub flash_attn: Option<bool>,
+    /// KV cache quantization actually passed to the process, when declared by the manifest.
+    pub cache_type: Option<String>,
+    /// CPU thread count actually passed to the process (after clamping), when set and declared.
+    pub threads: Option<u32>,
 }
 
 /// Expands a launch recipe for `spec` on `port`.
@@ -139,13 +216,25 @@ pub fn plan_launch(spec: &LaunchSpec<'_>, launch: &Launch, port: u16) -> LaunchP
             }
         }
     }
-    let ctx = match spec.ctx {
+    let ctx = match spec.load.ctx_size {
         Some(c) => spec.manifest.apply_ctx(&mut settings, c),
         None => spec.manifest.ctx_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_u64())).map(|c| c as u32),
     };
-    let gpu_layers = match spec.gpu_layers {
+    let gpu_layers = match spec.load.gpu_layers {
         Some(g) => spec.manifest.apply_gpu_layers(&mut settings, g),
         None => spec.manifest.gpu_layers_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_u64())).map(|g| g as u32),
+    };
+    let flash_attn = match spec.load.flash_attn {
+        Some(f) => spec.manifest.apply_flash_attn(&mut settings, f),
+        None => spec.manifest.flash_attn_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_bool())),
+    };
+    let cache_type = match spec.load.cache_type.as_deref() {
+        Some(ct) => spec.manifest.apply_cache_type(&mut settings, ct),
+        None => spec.manifest.cache_type_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_str()).map(String::from)),
+    };
+    let threads = match spec.load.threads {
+        Some(t) => spec.manifest.apply_threads(&mut settings, t),
+        None => spec.manifest.threads_setting().and_then(|k| settings.get(&k).and_then(|v| v.as_u64())).map(|t| t as u32),
     };
     let mut vars: BTreeMap<String, String> = BTreeMap::new();
     for (k, v) in &settings {
@@ -165,7 +254,7 @@ pub fn plan_launch(spec: &LaunchSpec<'_>, launch: &Launch, port: u16) -> LaunchP
     vars.insert("model_path".into(), model_path.unwrap_or_default());
     let mut args = expand_args(launch, &settings, &vars);
     args.extend(crate::adapters::launch_args(spec.manifest.adapters.as_ref(), spec.adapters));
-    LaunchPlan { args, env: expand_env(launch, &vars), ctx, gpu_layers }
+    LaunchPlan { args, env: expand_env(launch, &vars), ctx, gpu_layers, flash_attn, cache_type, threads }
 }
 
 /// How long a port handed out by `free_port` is not handed out again in the same process.
@@ -276,6 +365,21 @@ impl Supervisor {
         self.running.lock().await.get(id).and_then(|h| h.gpu_layers)
     }
 
+    /// Flash Attention flag the running sidecar was launched with (`None`: not running or unsupported).
+    pub async fn served_flash_attn(&self, id: &str) -> Option<bool> {
+        self.running.lock().await.get(id).and_then(|h| h.flash_attn)
+    }
+
+    /// KV cache quantization the running sidecar was launched with (`None`: not running or unsupported).
+    pub async fn served_cache_type(&self, id: &str) -> Option<String> {
+        self.running.lock().await.get(id).and_then(|h| h.cache_type.clone())
+    }
+
+    /// CPU thread count the running sidecar was launched with (`None`: not running, auto, or unsupported).
+    pub async fn served_threads(&self, id: &str) -> Option<u32> {
+        self.running.lock().await.get(id).and_then(|h| h.threads)
+    }
+
     /// LoRA adapters the running sidecar was launched with (empty: none, or not running).
     pub async fn served_adapters(&self, id: &str) -> Vec<AdapterRef> {
         self.running.lock().await.get(id).map(|h| h.adapters.clone()).unwrap_or_default()
@@ -285,23 +389,58 @@ impl Supervisor {
         self.last_logs.lock().unwrap().get(id).map(|logs| logs.lock().unwrap().iter().cloned().collect()).unwrap_or_default()
     }
 
-    #[cfg(feature = "testing")]
-    pub async fn insert_running_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
+    /// Refreshes the last-used timestamp of a running sidecar.
+    pub async fn touch(&self, id: &str) {
+        if let Some(h) = self.running.lock().await.get(id) {
+            *h.last_used.lock().unwrap() = Instant::now();
+        }
+    }
+
+    /// How long the running sidecar has been idle since its last request (`None` if not running).
+    pub async fn idle_duration(&self, id: &str) -> Option<Duration> {
+        self.running.lock().await.get(id).map(|h| h.last_used.lock().unwrap().elapsed())
+    }
+
+    /// Shared handle to the running sidecar's `last_used` clock so `InflightGuard` can refresh it
+    /// synchronously when a request starts or drops.
+    pub async fn last_used_handle(&self, id: &str) -> Option<Arc<Mutex<Instant>>> {
+        self.running.lock().await.get(id).map(|h| h.last_used.clone())
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn set_last_used_for_test(&self, id: &str, at: Instant) {
+        if let Some(h) = self.running.lock().await.get(id) {
+            *h.last_used.lock().unwrap() = at;
+        }
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn insert_running_for_test(&self, id: &str, endpoint: &str, load: crate::registry::SidecarLoad) {
+        let now = Instant::now();
         let handle = SidecarHandle {
             runtime_id: id.to_string(),
             endpoint: endpoint.to_string(),
             port: 0,
-            model: model.map(str::to_string),
-            ctx: None,
-            gpu_layers: None,
+            model: load.model,
+            ctx: load.ctx,
+            gpu_layers: load.gpu_layers,
+            flash_attn: load.flash_attn,
+            cache_type: load.cache_type,
+            threads: load.threads,
             adapters: vec![],
-            started_at: Instant::now(),
+            started_at: now,
+            last_used: Arc::new(Mutex::new(now)),
             logs: Arc::new(Mutex::new(VecDeque::new())),
             model_path: None,
             pid: None,
             child: None,
         };
         self.running.lock().await.insert(id.to_string(), handle);
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_start_hook_for_test(&self, hook: StartHook) {
+        *self.start_hook.lock().unwrap() = Some(hook);
     }
 
     pub async fn running_ids(&self) -> Vec<String> {
@@ -343,6 +482,33 @@ impl Supervisor {
             None
         };
         let plan = plan_launch(&spec, launch, port);
+        #[cfg(any(test, feature = "testing"))]
+        {
+            let hook = self.start_hook.lock().unwrap().clone();
+            if let Some(hook) = hook {
+                let endpoint = hook(&id, spec.model.as_deref(), plan.ctx, plan.gpu_layers)?;
+                let handle = SidecarHandle {
+                    runtime_id: id.clone(),
+                    endpoint: endpoint.clone(),
+                    port,
+                    model: spec.model,
+                    ctx: plan.ctx,
+                    gpu_layers: plan.gpu_layers,
+                    flash_attn: plan.flash_attn,
+                    cache_type: plan.cache_type,
+                    threads: plan.threads,
+                    adapters: spec.adapters.to_vec(),
+                    started_at: Instant::now(),
+                    last_used: Arc::new(Mutex::new(Instant::now())),
+                    logs: Arc::new(Mutex::new(VecDeque::new())),
+                    model_path: spec.model_path,
+                    pid: None,
+                    child: None,
+                };
+                self.running.lock().await.insert(id, handle);
+                return Ok(endpoint);
+            }
+        }
         let args = plan.args;
         let mut cmd = tokio::process::Command::new(&spec.binary);
         if let Some(workdir) = workdir {
@@ -433,6 +599,7 @@ impl Supervisor {
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
         tracing::info!(runtime = %id, %endpoint, "sidecar ready");
+        let now = Instant::now();
         let handle = SidecarHandle {
             runtime_id: id.clone(),
             endpoint: endpoint.clone(),
@@ -440,8 +607,12 @@ impl Supervisor {
             model: spec.model.clone(),
             ctx: plan.ctx,
             gpu_layers: plan.gpu_layers,
+            flash_attn: plan.flash_attn,
+            cache_type: plan.cache_type,
+            threads: plan.threads,
             adapters: spec.adapters.to_vec(),
-            started_at: Instant::now(),
+            started_at: now,
+            last_used: Arc::new(Mutex::new(now)),
             logs,
             model_path: spec.model_path.clone(),
             pid,
@@ -536,13 +707,12 @@ mod tests {
         builtin().into_iter().find(|m| m.id == id).unwrap_or_else(|| panic!("no manifest {id}"))
     }
 
-    fn plan_with_gpu(
+    fn plan_with_load(
         id: &str,
         overrides: Value,
         model: Option<&str>,
         model_path: Option<&str>,
-        ctx: Option<u32>,
-        gpu_layers: Option<i32>,
+        load: LoadOverrides,
     ) -> (LaunchPlan, String) {
         let m = manifest(id);
         let settings = m.settings.resolve(overrides.as_object().unwrap()).unwrap();
@@ -554,13 +724,23 @@ mod tests {
             model_path: model_path.map(PathBuf::from),
             mmproj_path: None,
             models_dir: PathBuf::from("/data/models"),
-            ctx,
-            gpu_layers,
+            load,
             adapters: &[],
         };
         let p = plan_launch(&spec, m.launch.as_ref().unwrap(), 9100);
         let joined = p.args.join(" ");
         (p, joined)
+    }
+
+    fn plan_with_gpu(
+        id: &str,
+        overrides: Value,
+        model: Option<&str>,
+        model_path: Option<&str>,
+        ctx: Option<u32>,
+        gpu_layers: Option<i32>,
+    ) -> (LaunchPlan, String) {
+        plan_with_load(id, overrides, model, model_path, LoadOverrides::with_ctx_and_gpu(ctx, gpu_layers))
     }
 
     fn plan(id: &str, overrides: Value, model: Option<&str>, model_path: Option<&str>, ctx: Option<u32>) -> (LaunchPlan, String) {
@@ -583,8 +763,7 @@ mod tests {
             model_path: Some(PathBuf::from(model_path)),
             mmproj_path: None,
             models_dir: PathBuf::from("/data/models"),
-            ctx: None,
-            gpu_layers: None,
+            load: LoadOverrides::default(),
             adapters,
         };
         plan_launch(&spec, m.launch.as_ref().unwrap(), 9100).args.join(" ")
@@ -808,8 +987,7 @@ mod tests {
             model_path: Some(PathBuf::from("/m/qwen-vl.gguf")),
             mmproj_path: Some(PathBuf::from("/m/mmproj-F16.gguf")),
             models_dir: PathBuf::from("/data/models"),
-            ctx: None,
-            gpu_layers: None,
+            load: LoadOverrides::default(),
             adapters: &[],
         };
         let args = plan_launch(&spec, launch, 9100).args.join(" ");
@@ -838,11 +1016,98 @@ mod tests {
             model_path: Some(PathBuf::from("/m/qwen-vl")),
             mmproj_path: Some(PathBuf::from("/m/mmproj-F16.gguf")),
             models_dir: PathBuf::from("/data/models"),
-            ctx: None,
-            gpu_layers: None,
+            load: LoadOverrides::default(),
             adapters: &[],
         };
         let args = plan_launch(&spec_vllm, vllm.launch.as_ref().unwrap(), 9100).args.join(" ");
         assert!(!args.contains("--mmproj") && !args.contains("mmproj-F16.gguf"), "{args}");
+    }
+
+    #[test]
+    fn load_overrides_apply_flash_attn_cache_type_threads_without_mutating_base_settings() {
+        let m = manifest("llama-server");
+        let base_settings = m
+            .settings
+            .resolve(json!({"ctx_size": 8192, "gpu_layers": 999, "flash_attn": true, "cache_type": "f16"}).as_object().unwrap())
+            .unwrap();
+        let base_snapshot = base_settings.clone();
+
+        let spec = LaunchSpec {
+            manifest: &m,
+            settings: &base_settings,
+            binary: PathBuf::from("/usr/bin/llama-server"),
+            model: Some("qwen3-32b".into()),
+            model_path: Some(PathBuf::from("/m/qwen3-32b.gguf")),
+            mmproj_path: None,
+            models_dir: PathBuf::from("/data/models"),
+            load: LoadOverrides {
+                ctx_size: Some(16384),
+                gpu_layers: Some(42),
+                flash_attn: Some(false),
+                cache_type: Some("q8_0".into()),
+                threads: Some(8),
+                cap_gpu_layers: false,
+            },
+            adapters: &[],
+        };
+        let plan = plan_launch(&spec, m.launch.as_ref().unwrap(), 9100);
+        let args = plan.args.join(" ");
+        assert!(args.contains("-c 16384"), "{args}");
+        assert!(args.contains("-ngl 42"), "{args}");
+        assert!(!args.contains("--flash-attn"), "{args}");
+        assert!(args.contains("-ctk q8_0 -ctv q8_0"), "{args}");
+        assert!(args.contains("-t 8"), "{args}");
+        assert_eq!(plan.ctx, Some(16384));
+        assert_eq!(plan.gpu_layers, Some(42));
+        assert_eq!(plan.flash_attn, Some(false));
+        assert_eq!(plan.cache_type.as_deref(), Some("q8_0"));
+        assert_eq!(plan.threads, Some(8));
+        // Base runtime settings must remain untouched.
+        assert_eq!(base_settings, base_snapshot);
+
+        // Numeric clamping and enum filtering: threads > 256 clamps to 256, invalid cache_type is ignored.
+        let (clamped, clamped_args) = plan_with_load(
+            "llama-server",
+            json!({}),
+            Some("q"),
+            Some("/m/q.gguf"),
+            LoadOverrides {
+                ctx_size: Some(128),
+                gpu_layers: Some(1200),
+                flash_attn: Some(true),
+                cache_type: Some("invalid".into()),
+                threads: Some(500),
+                cap_gpu_layers: false,
+            },
+        );
+        assert_eq!(clamped.ctx, Some(512));
+        assert_eq!(clamped.gpu_layers, Some(999));
+        assert_eq!(clamped.flash_attn, Some(true));
+        assert_eq!(clamped.cache_type, None);
+        assert_eq!(clamped.threads, Some(256));
+        assert!(clamped_args.contains("--flash-attn on"), "{clamped_args}");
+        assert!(clamped_args.contains("-t 256"), "{clamped_args}");
+
+        // Runtimes without flash_attn/cache_type/gpu_layers in settings_args ignore those overrides.
+        let (vllm_plan, vllm_args) = plan_with_load(
+            "vllm",
+            json!({}),
+            Some("q"),
+            Some("/m/q"),
+            LoadOverrides {
+                ctx_size: Some(16384),
+                gpu_layers: Some(20),
+                flash_attn: Some(false),
+                cache_type: Some("q8_0".into()),
+                threads: Some(8),
+                cap_gpu_layers: false,
+            },
+        );
+        assert_eq!(vllm_plan.ctx, Some(16384));
+        assert_eq!(vllm_plan.gpu_layers, None);
+        assert_eq!(vllm_plan.flash_attn, None);
+        assert_eq!(vllm_plan.cache_type, None);
+        assert_eq!(vllm_plan.threads, None);
+        assert!(!vllm_args.contains("-ngl") && !vllm_args.contains("-ctk"), "{vllm_args}");
     }
 }

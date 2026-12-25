@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../../shared/api/mock";
-import type { AgentProfile, InferenceProfile, Session } from "../../../shared/api/types";
+import type { AgentProfile, ChatExportFile, InferenceProfile, Session } from "../../../shared/api/types";
 import { setLanguageSetting, t } from "../../../shared/i18n";
 import { renderIn, screen, waitFor } from "../../../test-utils/render";
 import { ConversationOptions } from "./ConversationOptions";
@@ -229,5 +229,332 @@ describe("ConversationOptions", () => {
     const link = screen.getByRole("button", { name: t("chat.opz_ricerca_web_privacy_link") });
     await user.click(link);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports full keyboard navigation in ExportChatMenu inside Sheet without closing Sheet on first Escape", async () => {
+    setLanguageSetting("en");
+    const onClose = vi.fn();
+    const { user } = renderIn(
+      <ConversationOptions session={SESSION} profile={PROFILE} agent={AGENT} onClose={onClose} />,
+      new MockTransport(),
+    );
+
+    const exportBtn = screen.getByRole("button", { name: t("chat.esporta_chat") });
+    expect(exportBtn).toHaveAttribute("aria-expanded", "false");
+    expect(exportBtn).not.toHaveAttribute("aria-controls");
+
+    // Enter opens the menu and focuses the first menuitem.
+    exportBtn.focus();
+    await user.keyboard("{Enter}");
+    const menu = screen.getByRole("menu", { name: t("chat.esporta_la_sessione") });
+    expect(exportBtn).toHaveAttribute("aria-expanded", "true");
+    expect(exportBtn).toHaveAttribute("aria-controls", menu.id);
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(4);
+    for (const item of items) expect(item).toHaveAttribute("tabindex", "-1");
+    expect(items[0]).toHaveFocus();
+
+    // ArrowDown, ArrowUp, Home, End navigate with wrapping.
+    await user.keyboard("{ArrowDown}");
+    expect(items[1]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(items[3]).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(items[0]).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(items[3]).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(items[0]).toHaveFocus();
+
+    // Tab closes the menu and restores focus to the trigger without closing the Sheet.
+    await user.keyboard("{Tab}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(exportBtn).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Space opens and focuses the first item; ArrowUp on trigger opens and focuses the last item.
+    await user.keyboard(" ");
+    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(exportBtn).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getAllByRole("menuitem")[3]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(exportBtn).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(exportBtn).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Second Escape closes the Sheet.
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes ExportChatMenu on external Sheet click without stealing focus and keeps trigger focusable during busy export", async () => {
+    setLanguageSetting("en");
+    let resolveExport!: (file: ChatExportFile) => void;
+    const api = new MockTransport();
+    api.exportSession = vi.fn(
+      () =>
+        new Promise<ChatExportFile>((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+
+    const { user } = renderIn(
+      <ConversationOptions session={SESSION} profile={PROFILE} agent={AGENT} onClose={vi.fn()} />,
+      api,
+    );
+
+    const exportBtn = screen.getByRole("button", { name: t("chat.esporta_chat") });
+    const renameBtn = screen.getByRole("button", { name: t("chat.rinomina") });
+
+    // Clicking an external focusable control in the Sheet closes the menu without pulling focus back.
+    await user.click(exportBtn);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await user.click(renameBtn);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: t("chat.nuovo_titolo_della_sessione") })).toHaveFocus();
+    await user.keyboard("{Escape}");
+
+    // Starting an export keeps focus on the trigger with aria-disabled and aria-busy while blocking re-open.
+    const exportBtnAfterRename = screen.getByRole("button", { name: t("chat.esporta_chat") });
+    exportBtnAfterRename.focus();
+    await user.keyboard("{Enter}");
+    const jsonItem = screen.getByRole("menuitem", { name: t("chat.esporta_json") });
+    expect(jsonItem).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await waitFor(() => expect(exportBtnAfterRename).toHaveAttribute("aria-busy", "true"));
+    expect(exportBtnAfterRename).toHaveAttribute("aria-disabled", "true");
+    expect(exportBtnAfterRename).not.toBeDisabled();
+    expect(exportBtnAfterRename).toHaveFocus();
+
+    // Trigger guards prevent opening while busy.
+    await user.keyboard("{ArrowDown}");
+    await user.click(exportBtnAfterRename);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    resolveExport({
+      format: "json",
+      session_count: 1,
+      file_name: "chat.json",
+      content: "{}",
+      mime_type: "application/json",
+    });
+    await waitFor(() => expect(exportBtnAfterRename).not.toHaveAttribute("aria-busy"));
+    expect(exportBtnAfterRename).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("saves customized session parameters as a new custom assistant", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const customizedSession: Session = {
+      ...SESSION,
+      system_prompt: "Always respond with bullet points.",
+      inference_overrides: { temperature: 0.25 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={{ ...AGENT, inference_profile: "balanced" }}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    const saveBtn = await screen.findByRole("button", { name: t("chat.salva_come_assistente") });
+    await user.click(saveBtn);
+
+    const nameInput = await screen.findByLabelText(t("chat.salva_come_assistente_nome"));
+    await user.type(nameInput, "Bullet Writer");
+    await user.click(screen.getByRole("button", { name: t("chat.salva_come_assistente_conferma") }));
+
+    await waitFor(async () => {
+      const all = await api.agents();
+      const created = all.find((a) => a.id === "bullet-writer");
+      expect(created).toBeDefined();
+      expect(created?.name).toBe("Bullet Writer");
+      expect(created?.system_prompt).toBe("Always respond with bullet points.");
+      expect(created?.inference_overrides).toEqual({ temperature: 0.25 });
+    });
+  });
+
+  it("hides Save as assistant for paired DEVICE-only daemon clients", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const baseSystem = await api.system();
+    api.system = vi.fn(async () => ({ ...baseSystem, mode: "daemon" as const, pairing_code: undefined }));
+    const customizedSession: Session = {
+      ...SESSION,
+      inference_overrides: { temperature: 0.3 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={AGENT}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    await waitFor(() => expect(api.system).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("chat.salva_come_assistente") })).toBeNull());
+    expect(screen.getByRole("button", { name: t("chat.ripristina_predefiniti") })).toBeInTheDocument();
+  });
+
+  it("shows accurate privacy notices for local_only and strict_privacy web search locks", () => {
+    setLanguageSetting("en");
+    const { rerender } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "local_only" }}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Local only mode");
+
+    rerender(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "strict_privacy" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Strict privacy mode");
+  });
+
+  it("renders the Model section with unresolved status when profile is null", () => {
+    setLanguageSetting("en");
+    const autoAgent: AgentProfile = { ...AGENT, inference_profile: "auto:agent" };
+    const statusText = "No suitable model is installed: download Qwen3 8B from Models.";
+    const { unmount } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={null}
+        profileId="auto:agent"
+        modelStatus={statusText}
+        agent={autoAgent}
+        models={[]}
+        onChooseProfile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const modelSection = screen.getByTestId("conv-model-section");
+    expect(modelSection).toHaveTextContent(t("chat.opz_nessun_modello_attivo"));
+    expect(modelSection).toHaveTextContent(t("models.automatico_consigliato"));
+    expect(screen.getByTestId("conv-model-unresolved")).toHaveTextContent(statusText);
+    expect(document.getElementById("ws-opt-model")).toBeNull();
+
+    unmount();
+
+    // Falls back to the localized note when modelStatus is omitted.
+    renderIn(
+      <ConversationOptions session={SESSION} profile={null} agent={autoAgent} onClose={vi.fn()} />,
+      new MockTransport(),
+    );
+    expect(screen.getByTestId("conv-model-unresolved")).toHaveTextContent(t("chat.opz_nessun_modello_nota"));
+  });
+
+  it("renders #ws-opt-model with auto:agent and one stored profile and allows switching and reverting to default", async () => {
+    setLanguageSetting("en");
+    const autoAgent: AgentProfile = { ...AGENT, inference_profile: "auto:agent" };
+    const cloudProfile: InferenceProfile = {
+      id: "cloud",
+      name: "Cloud GPT",
+      runtime_id: "openai",
+      model: "gpt-4o",
+      params: {},
+    };
+    const onChooseProfile = vi.fn();
+    const api = new MockTransport();
+
+    const { user, rerender } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={null}
+        profileId="auto:agent"
+        agent={autoAgent}
+        models={[cloudProfile]}
+        onChooseProfile={onChooseProfile}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const select = screen.getByLabelText(t("chat.opz_modello_cambia"));
+    expect(select).toHaveAttribute("id", "ws-opt-model");
+    expect(select).toHaveValue("");
+
+    await user.selectOptions(select, "cloud");
+    expect(onChooseProfile).toHaveBeenCalledWith("cloud");
+
+    // Once the single stored profile is chosen, keep the selector visible so the user can revert to auto:agent.
+    rerender(
+      <ConversationOptions
+        session={SESSION}
+        profile={cloudProfile}
+        profileId="cloud"
+        agent={autoAgent}
+        models={[cloudProfile]}
+        chosenProfile="cloud"
+        onChooseProfile={onChooseProfile}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const selectAfter = screen.getByLabelText(t("chat.opz_modello_cambia"));
+    expect(selectAfter).toHaveValue("cloud");
+    await user.selectOptions(selectAfter, "");
+    expect(onChooseProfile).toHaveBeenCalledWith(null);
+  });
+
+  it("hides #ws-opt-model when the single stored profile is already the agent default and chosenProfile is unset", () => {
+    setLanguageSetting("en");
+    renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        profileId={PROFILE.id}
+        agent={AGENT}
+        models={[PROFILE]}
+        onChooseProfile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    expect(screen.getByTestId("conv-model-section")).toBeInTheDocument();
+    expect(document.getElementById("ws-opt-model")).toBeNull();
   });
 });

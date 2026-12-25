@@ -517,3 +517,91 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   }
 }
+
+/* ---------- Per-model load settings badge and drawer ---------- */
+.mh-custom-load-badge {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--accent-soft, color-mix(in srgb, var(--accent) 12%, transparent));
+  color: var(--accent);
+  font-weight: 600;
+}
+.mh-load-info {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.mh-load-info > svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--info);
+}
+.mh-load-info p {
+  margin: 0;
+}
+.mh-load-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+.mh-preset-chip {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease,
+    color 120ms ease;
+}
+.mh-preset-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+.mh-preset-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft, color-mix(in srgb, var(--accent) 14%, transparent));
+  color: var(--accent);
+}
+.mh-load-slider-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.mh-load-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.mh-load-num {
+  width: 6.5rem;
+  flex: none;
+}
+.mh-load-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.mh-load-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  flex-wrap: wrap;
+}

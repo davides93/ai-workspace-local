@@ -152,7 +152,7 @@ describe("Settings view", () => {
     const stored = (await api.config()).effective["agents.budget.max_seconds"];
     await user.clear(field);
     await user.type(field, "99{Enter}");
-    expect(await screen.findByText(/configurazione bloccata/)).toBeInTheDocument();
+    expect(await screen.findByText(/configurazione bloccata/, { selector: ".toast-text" })).toBeInTheDocument();
     expect((await api.config()).effective["agents.budget.max_seconds"]).toBe(stored);
     expect(screen.getByLabelText(/^Tempo massimo per run/)).toHaveValue("99");
   });

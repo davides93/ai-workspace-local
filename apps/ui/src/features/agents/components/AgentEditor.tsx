@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link } from "../../../app/router";
 import { useUiMode } from "../../../app/useUiMode";
 import type { AgentProfile } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
-import { useDraft } from "../../../shared/lib/useDraft";
+import { setSelectedAgent } from "../../../shared/lib/selectedAgent";
+import { useEntityEditor } from "../../../shared/lib/useEntityEditor";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
-import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   BackLink,
   Button,
@@ -21,11 +21,11 @@ import {
   Skeleton,
   UnsavedChangesDialog,
 } from "../../../shared/ui";
+import { useCreateSession } from "../../chat/api";
 import { useAgents, useAgentTools, useDeleteAgent, useProfiles, useRuntimeList, useSaveAgent } from "../api";
 import {
   blankAgent,
   duplicateAgent,
-  hasErrors,
   idForNew,
   isBuiltinAgent,
   NEW_AGENT,
@@ -49,73 +49,65 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
   const tools = useAgentTools();
   const runtimes = useRuntimeList();
   const save = useSaveAgent();
+  const createSession = useCreateSession();
   const [uiMode] = useUiMode();
   const del = useDeleteAgent();
   const isPhone = useMediaQuery("(max-width: 700px)");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const isNew = agentId === NEW_AGENT;
-  const list = useMemo(() => agents.data ?? [], [agents.data]);
   const defaultProfile = profiles.data?.[0]?.id ?? "";
-
-  // What the form starts from: the saved agent, a copy of another one, or a blank agent.
-  const saved = useMemo<AgentProfile | undefined>(() => {
-    if (!agents.data) return undefined;
-    if (!isNew) return list.find((a) => a.id === agentId);
-    const source = from ? list.find((a) => a.id === from) : undefined;
-    return source ? duplicateAgent(source, list) : blankAgent(defaultProfile);
-  }, [agents.data, list, agentId, isNew, from, defaultProfile]);
-
-  const { draft, setDraft, dirty, reset } = useDraft<AgentProfile, AgentProfile>({
-    saved,
-    fromSaved: (a) => structuredClone(a),
-    toSaved: (a) => a,
-    normalize: normalizeAgent,
-    scope: `${agentId}|${from ?? ""}`,
-  });
-  // The response-schema text can be invalid JSON, which the draft never holds: its error blocks saving, and a
-  // discard remounts the field so that it shows the saved schema again.
-  const [schemaError, setSchemaError] = useState<string | null>(null);
-  const [schemaKey, setSchemaKey] = useState(0);
-  const discard = () => {
-    reset();
-    setSchemaError(null);
-    setSchemaKey((k) => k + 1);
-  };
-  const guard = useUnsavedGuard(dirty, { onDiscard: discard });
   const catalog = useMemo(() => buildCatalog(tools.data ?? []), [tools.data]);
-  const issues = useMemo(
-    () =>
-      draft
-        ? validateAgent(draft, {
-            profileIds: (profiles.data ?? []).map((p) => p.id),
-            profilesLoaded: !!profiles.data,
-            otherNames: list.filter((a) => a.id !== draft.id).map((a) => a.name),
-            knownTools: tools.data ? catalog.map((t) => t.name) : undefined,
-          })
-        : [],
-    [draft, profiles.data, list, tools.data, catalog],
-  );
 
-  // A blank new form does not complain about what the user has not had the time to fill in.
-  const shown = isNew && !dirty ? [] : issues;
+  const {
+    isNew,
+    scope,
+    saved,
+    draft,
+    setDraft,
+    dirty,
+    schemaKey,
+    setSchemaError,
+    discard,
+    guard,
+    shown,
+    canSave,
+    confirmDelete,
+    setConfirmDelete,
+    cancelDelete,
+    submit,
+    remove,
+  } = useEntityEditor({
+    data: agents.data,
+    id: agentId,
+    newId: NEW_AGENT,
+    from,
+    blank: () => blankAgent(defaultProfile),
+    duplicate: duplicateAgent,
+    normalize: normalizeAgent,
+    validate: (d) =>
+      validateAgent(d, {
+        profileIds: (profiles.data ?? []).map((p) => p.id),
+        profilesLoaded: !!profiles.data,
+        otherNames: (agents.data ?? []).filter((a) => a.id !== d.id).map((a) => a.name),
+        knownTools: tools.data ? catalog.map((t) => t.name) : undefined,
+      }),
+    onSave: (d) =>
+      save.mutateAsync(normalizeAgent(agentId === NEW_AGENT ? { ...d, id: idForNew(d.name, agents.data ?? []) } : d)),
+    onDelete: (id, onSuccess) => del.mutate(id, { onSuccess }),
+    onDeleteReset: del.reset,
+    itemPath: (id) => `/agents/${encodeURIComponent(id)}`,
+    listPath: "/agents",
+  });
 
-  const submit = async (): Promise<boolean> => {
-    if (!draft || hasErrors(issues) || schemaError) return false;
-    try {
-      const out = await save.mutateAsync(normalizeAgent(isNew ? { ...draft, id: idForNew(draft.name, list) } : draft));
-      if (isNew) guard.go(`/agents/${encodeURIComponent(out.id)}`);
-      return true;
-    } catch {
-      return false; // the central error toast already told why
-    }
-  };
-  const remove = () =>
-    del.mutate(agentId, {
-      onSuccess: () => {
-        setConfirmDelete(false);
-        guard.go("/agents", { replace: true });
+  const startChat = () => {
+    createSession.mutate(
+      { agent_id: agentId, isolation: "none" },
+      {
+        onSuccess: (s) => {
+          setSelectedAgent(agentId);
+          guard.go(`/chat/${encodeURIComponent(s.id)}`);
+        },
       },
-    });
+    );
+  };
 
   if (agents.isPending)
     return (
@@ -164,6 +156,9 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
         actions={
           !isNew && (
             <div className="detail-actions">
+              <Button variant="primary" icon="chat" pending={createSession.isPending} onClick={startChat}>
+                {tr("agents.avvia_chat")}
+              </Button>
               <Link to={`/agents/${NEW_AGENT}?from=${encodeURIComponent(agentId)}`} className="btn">
                 <Icon name="copy" size={15} /> {tr("agents.duplica")}
               </Link>
@@ -242,12 +237,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
           )}
           {uiMode === "developer" && (
             <FormSection id="output" title={tr("agents.risposta")} hint={tr("agents.il_formato_della_risposta_finale")}>
-              <OutputSection
-                key={`${agentId}|${from ?? ""}|${schemaKey}`}
-                agent={draft}
-                onChange={change}
-                onError={setSchemaError}
-              />
+              <OutputSection key={`${scope}|${schemaKey}`} agent={draft} onChange={change} onError={setSchemaError} />
             </FormSection>
           )}
           {uiMode === "developer" && (
@@ -265,7 +255,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
         dirty={dirty}
         isNew={isNew}
         saving={save.isPending}
-        canSave={!hasErrors(issues) && !schemaError}
+        canSave={canSave}
         blocker={tr("agents.correggi_i_campi_evidenziati")}
         saveLabel={isNew ? tr("agents.crea_agente") : tr("agents.salva")}
         onSave={() => void submit()}
@@ -277,7 +267,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
         subject={tr("agents.l_agente", { p: draft.name.trim() || "senza nome" })}
         onSave={submit}
         saving={save.isPending}
-        canSave={!hasErrors(issues) && !schemaError}
+        canSave={canSave}
       />
       {confirmDelete && (
         <DecisionDialog
@@ -286,10 +276,7 @@ export function AgentEditor({ agentId, from }: { agentId: string; from?: string 
           icon="trash"
           pending={del.isPending}
           error={del.error}
-          onCancel={() => {
-            setConfirmDelete(false);
-            del.reset();
-          }}
+          onCancel={cancelDelete}
           onConfirm={remove}
         >
           <p>{trNode("agents.confirm_delete", { name: <b>{saved.name}</b> })}</p>

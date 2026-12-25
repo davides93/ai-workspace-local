@@ -1,4 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Proposal } from "../../../shared/api/types";
 import { renderIn, screen, within } from "../../../test-utils/render";
@@ -25,6 +26,21 @@ const readyQuery = (data: Proposal[]): UseQueryResult<Proposal[]> =>
     error: null,
     refetch: vi.fn(),
   }) as unknown as UseQueryResult<Proposal[]>;
+
+function ProposalFocusHarness({ initial }: { initial: Proposal[] }) {
+  const [items, setItems] = useState(initial);
+  return (
+    <ProposalSections
+      proposals={readyQuery(items)}
+      variant="page"
+      doneLimit={10}
+      busyId={undefined}
+      onApprove={(id) => setItems((prev) => prev.filter((p) => p.id !== id))}
+      onDismiss={(id) => setItems((prev) => prev.filter((p) => p.id !== id))}
+      emptyState={<button type="button">Nessuna proposta rimasta</button>}
+    />
+  );
+}
 
 describe("ProposalSections", () => {
   it("renders page variant with briefing, open proposals, and slices done rows to doneLimit (20)", async () => {
@@ -176,5 +192,35 @@ describe("ProposalSections", () => {
 
     expect(screen.getByText("Empty drawer state")).toBeInTheDocument();
     expect(screen.queryByTestId("tasks-middle")).toBeNull();
+  });
+
+  it("manages focus across ProposalCard inline edit and proposal card removals", async () => {
+    const initial = [
+      makeProposal({ id: "prp_1", title: "Prima proposta", status: "open" }),
+      makeProposal({ id: "prp_2", title: "Seconda proposta", status: "open" }),
+    ];
+
+    const { user } = renderIn(<ProposalFocusHarness initial={initial} />);
+    const firstCard = screen.getByRole("article", { name: "Prima proposta" });
+
+    // Entering inline edit moves focus to the textarea; canceling returns focus to Modifica
+    const editBtn = within(firstCard).getByRole("button", { name: "Modifica" });
+    editBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(within(firstCard).getByRole("textbox", { name: "Cosa faccio" }));
+
+    await user.click(within(firstCard).getByRole("button", { name: "Annulla le modifiche" }));
+    expect(document.activeElement).toBe(within(firstCard).getByRole("button", { name: "Modifica" }));
+
+    // Dismissing the first proposal moves focus to the second proposal's Approva button
+    const dismissFirst = within(firstCard).getByRole("button", { name: "Scarta" });
+    dismissFirst.focus();
+    await user.keyboard("{Enter}");
+    const secondCard = screen.getByRole("article", { name: "Seconda proposta" });
+    expect(document.activeElement).toBe(within(secondCard).getByRole("button", { name: "Approva" }));
+
+    // Approving the last proposal moves focus to the empty state button (not document.body)
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Nessuna proposta rimasta" }));
   });
 });

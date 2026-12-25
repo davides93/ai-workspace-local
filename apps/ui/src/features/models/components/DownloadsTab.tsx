@@ -12,7 +12,7 @@ import { DownloadCard } from "./DownloadCard";
 import { useProviderAuthDialog } from "./ProviderAuthDialog";
 /** The queue: every job with progress, speed, time left, persistent errors, retry, cancel and clear. */
 export function DownloadsTab({ jobs }: { jobs: DownloadProgress[] }) {
-  const catalog = useCatalog();
+  const catalog = useCatalog(jobs.length > 0);
   const providers = useModelProviders();
   const clearAll = useClearFinishedDownloads();
   const auth = useProviderAuthDialog();
