@@ -44,22 +44,19 @@ export function ProactiveControls() {
         }}
         options={LEVELS.map((id) => ({ id, label: proactiveLevelLabel(id) }))}
       />
-      {killed ? (
-        <ProactiveHaltedBanner
-          disabled={isPending}
-          hasDisabledChannels={hasDisabledChannels}
-          onResume={() => resume(level)}
-        />
-      ) : (
-        status.data &&
-        level !== "off" && (
-          <p className="muted text-xs ib-budget">
-            {t("inbox.proactive_budget_today", {
-              used: formatNumber(status.data.budget_used_minutes),
-              total: formatNumber(status.data.budget_minutes),
-            })}
-          </p>
-        )
+      <ProactiveHaltedBanner
+        halted={killed}
+        disabled={isPending}
+        hasDisabledChannels={hasDisabledChannels}
+        onResume={() => resume(level)}
+      />
+      {!killed && status.data && level !== "off" && (
+        <p className="muted text-xs ib-budget">
+          {t("inbox.proactive_budget_today", {
+            used: formatNumber(status.data.budget_used_minutes),
+            total: formatNumber(status.data.budget_minutes),
+          })}
+        </p>
       )}
     </div>
   );

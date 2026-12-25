@@ -1,6 +1,7 @@
 import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 import type { ApprovalRequest, Feedback, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, useLocale } from "../../../shared/i18n";
+import { cx } from "../../../shared/lib/cx";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
 import { Button, Icon, IconButton, Led, Markdown } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
@@ -41,6 +42,8 @@ interface Props {
   onSwitchVersion?: (messageId: string, versionId: string) => void;
   /** Far from the end when the conversation opened: its text is not laid out until it comes near the screen (chat.css). */
   cold?: boolean;
+  /** Temporary highlight applied when deep-linking to this message from search. */
+  highlighted?: boolean;
 }
 
 const noop = () => {};
@@ -73,6 +76,7 @@ export const ItemView = memo(function ItemView({
   versions,
   onSwitchVersion,
   cold,
+  highlighted,
 }: Props) {
   switch (it.kind) {
     case "surface":
@@ -91,12 +95,22 @@ export const ItemView = memo(function ItemView({
         </div>
       );
     case "user":
-      return <UserMessageRow it={it} sessionId={sessionId} busy={busy} onBranch={onBranch} onEdit={onEdit} />;
+      return (
+        <UserMessageRow
+          it={it}
+          sessionId={sessionId}
+          busy={busy}
+          highlighted={highlighted}
+          onBranch={onBranch}
+          onEdit={onEdit}
+        />
+      );
     case "text": {
       return (
         <AssistantTextRow
           it={it}
           cold={cold}
+          highlighted={highlighted}
           busy={busy}
           rateable={rateable}
           rating={rating}
@@ -232,12 +246,14 @@ function UserMessageRow({
   it,
   sessionId,
   busy,
+  highlighted,
   onBranch,
   onEdit,
 }: {
   it: Extract<Item, { kind: "user" }>;
   sessionId?: string;
   busy: boolean;
+  highlighted?: boolean;
   onBranch?: (messageId: string) => void;
   onEdit?: (messageId: string, content: string) => Promise<boolean> | void;
 }) {
@@ -270,7 +286,7 @@ function UserMessageRow({
   };
 
   return (
-    <div className="ws-msg ws-user">
+    <div className={cx("ws-msg ws-user", highlighted && "is-jump-highlight")} data-message-id={it.id || undefined}>
       {hasAttachments && <MessageAttachments items={it.attachments!} sessionId={sessionId} />}
       {editing ? (
         <form
@@ -345,6 +361,7 @@ const NoticeRow = ({ children }: { children: ReactNode }) => <div className="ws-
 function AssistantTextRow({
   it,
   cold,
+  highlighted,
   busy,
   rateable,
   rating,
@@ -359,6 +376,7 @@ function AssistantTextRow({
 }: {
   it: Extract<Item, { kind: "text" }>;
   cold?: boolean;
+  highlighted?: boolean;
   busy?: boolean;
   onRegenerate?: (messageId: string) => void;
   versions?: TurnVersionsResponse;
@@ -407,8 +425,8 @@ function AssistantTextRow({
   const persisted = !!it.id && !it.id.startsWith("m-");
 
   return (
-    <div className="ws-msg ws-assistant">
-      <div className="ws-bubble" data-cold={cold || undefined}>
+    <div className={cx("ws-msg ws-assistant", highlighted && "is-jump-highlight")} data-message-id={it.id || undefined}>
+      <div className="ws-bubble" data-cold={(cold && !highlighted) || undefined}>
         <Markdown text={it.text} streaming={it.streaming} renderCitation={hasCitations ? renderCitation : undefined} />
       </div>
       {hasCitations && (

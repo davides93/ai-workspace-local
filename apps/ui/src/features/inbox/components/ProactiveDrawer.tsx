@@ -95,13 +95,12 @@ export function ProactiveDrawer({ onClose }: { onClose: () => void }) {
           }
         />
 
-        {killed && (
-          <ProactiveHaltedBanner
-            disabled={resuming}
-            hasDisabledChannels={hasDisabledChannels}
-            onResume={() => resume(level)}
-          />
-        )}
+        <ProactiveHaltedBanner
+          halted={killed}
+          disabled={resuming}
+          hasDisabledChannels={hasDisabledChannels}
+          onResume={() => resume(level)}
+        />
 
         <ProposalSections
           proposals={proposals}

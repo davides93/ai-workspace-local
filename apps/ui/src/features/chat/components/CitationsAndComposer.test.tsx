@@ -133,7 +133,13 @@ describe("ItemView citations and CitationDrawer", () => {
   });
 });
 
-function ComposerHarness({ collections }: { collections: KbCollection[] }) {
+function ComposerHarness({
+  collections,
+  onAttachUrl,
+}: {
+  collections: KbCollection[];
+  onAttachUrl?: (url: string) => void;
+}) {
   const [value, setValue] = useState("");
   const [selected, setSelected] = useState<KbCollection[]>([]);
   return (
@@ -154,6 +160,7 @@ function ComposerHarness({ collections }: { collections: KbCollection[] }) {
             prev.some((c) => c.id === col.id) ? prev.filter((c) => c.id !== col.id) : [...prev, col],
           ),
         onRemove: (id) => setSelected((prev) => prev.filter((c) => c.id !== id)),
+        onAttachUrl,
       }}
     />
   );
@@ -168,6 +175,10 @@ describe("Composer # collection scoping", () => {
       documents: 4,
       chunks: 24,
       embedded_chunks: 24,
+      chunk_size: 1200,
+      chunk_overlap: 150,
+      top_k: 5,
+      min_similarity: 0.25,
       created_at: "2026-12-16T10:00:00Z",
     },
     {
@@ -177,6 +188,10 @@ describe("Composer # collection scoping", () => {
       documents: 2,
       chunks: 11,
       embedded_chunks: 11,
+      chunk_size: 1200,
+      chunk_overlap: 150,
+      top_k: 5,
+      min_similarity: 0.25,
       created_at: "2026-12-16T10:00:00Z",
     },
   ];
@@ -204,5 +219,19 @@ describe("Composer # collection scoping", () => {
     // Toolbar button also opens the collection picker
     fireEvent.click(screen.getByRole("button", { name: "Allega documenti" }));
     expect(screen.getByRole("listbox", { name: "Scegli una raccolta" })).toBeInTheDocument();
+  });
+
+  it("offers Attach webpage on #https://..., strips the token, and calls onAttachUrl", () => {
+    const onAttachUrl = vi.fn();
+    render(<ComposerHarness collections={collections} onAttachUrl={onAttachUrl} />);
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" }) as HTMLTextAreaElement;
+
+    const draft = "Riassumi #https://docs.example.com/guide";
+    fireEvent.change(textarea, { target: { value: draft, selectionStart: draft.length } });
+    expect(screen.getByRole("option", { name: /Allega pagina web/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(textarea.value).toBe("Riassumi ");
+    expect(onAttachUrl).toHaveBeenCalledWith("https://docs.example.com/guide");
   });
 });

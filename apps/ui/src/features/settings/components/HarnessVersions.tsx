@@ -4,6 +4,7 @@ import { useApi } from "../../../shared/api/context";
 import { ApiError } from "../../../shared/api/http";
 import type { AgentHarnessBinding, AgentProfile, HarnessSummary } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { toast } from "../../../shared/lib/toast";
 import {
   Button,
@@ -14,6 +15,7 @@ import {
   ErrorState,
   Field,
   Icon,
+  LiveStatus,
   Panel,
   Pill,
   QueryState,
@@ -269,6 +271,18 @@ export function HarnessVersions() {
     }
   };
 
+  const activeSummary = (list.data ?? [])
+    .map((harness) => {
+      const versionText =
+        harness.active === null ? t("settings.h_no_active") : t("settings.h_active", { version: harness.active });
+      return `${harnessDisplayName(harness, agents.data)}: ${versionText}`;
+    })
+    .join(". ");
+  const activeAnnouncement = useLiveAnnouncement(activeSummary, {
+    delay: 0,
+    enabled: list.isSuccess && agents.isSuccess,
+  });
+
   const possible = agentList.filter((agent) => !list.data?.some((harness) => harness.agent_id === agent.id));
   const selected = possible.some((agent) => agent.id === agentId) ? agentId : (possible[0]?.id ?? "");
 
@@ -279,6 +293,8 @@ export function HarnessVersions() {
 
   return (
     <div className="hv-root">
+      {/* The errors have their own alert, inside ErrorState. */}
+      <LiveStatus message={activeAnnouncement.message} />
       <p className="set-note">
         <Icon name="info" size={16} />
         <span>{t("settings.h_archive_hint")}</span>

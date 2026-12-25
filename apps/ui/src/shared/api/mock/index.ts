@@ -5,6 +5,7 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENTS_TOTAL_BYTES,
 } from "../../lib/attachments";
+import { MAX_MODEL_LOAD_CONTEXT } from "../../lib/modelLimits";
 import { isSecretName } from "../../lib/secrets";
 import { ApiError } from "../http";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
@@ -42,6 +43,9 @@ import type {
   ChatImportRequest,
   ChatMessage,
   CheckpointInfo,
+  CompareCandidate,
+  CompareGroup,
+  CompareResolveResponse,
   ContainerStatus,
   ContextCreate,
   ContextPatch,
@@ -68,7 +72,10 @@ import type {
   InstallPlan,
   KbCollectionCreate,
   KbCollectionPatch,
+  KbReindexBody,
   KbSearchBody,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
   KillResult,
   Lesson,
   LessonStatus,
@@ -83,6 +90,7 @@ import type {
   MemoryPatch,
   MemoryQuery,
   MeshState,
+  ModelLoadConfig,
   ModelProviderInfo,
   ModelSearchParams,
   ModelVariant,
@@ -482,7 +490,7 @@ export class MockTransport implements Transport {
     });
     return runtimes.map(localizeMockRuntime);
   }
-  async runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) {
+  async runtimeAction(id: string, action: "start" | "stop" | "refresh" | "unload", opts?: { model?: string }) {
     const r = runtimes.find((x) => x.id === id);
     if (!r) throw new Error(`runtime ${id} non trovato`);
     if (action === "start") {
@@ -493,12 +501,21 @@ export class MockTransport implements Transport {
       r.status = "starting";
       await sleep(900);
       r.status = "running";
+      r.managed = true;
       r.status_detail = r.accelerators[0]?.toUpperCase() + " · pronto";
       if (opts?.model) r.loaded_models = [opts.model];
     } else if (action === "stop") {
       r.status = "stopped";
       r.status_detail = undefined;
       r.loaded_models = [];
+      r.managed = false;
+    } else if (action === "unload") {
+      r.loaded_models = [];
+      if (r.kind === "sidecar") {
+        r.status = "available";
+        r.status_detail = undefined;
+        r.managed = false;
+      }
     }
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: `runtime.${action}`, detail: r.name });
     return localizeMockRuntime(r);
@@ -911,6 +928,42 @@ export class MockTransport implements Transport {
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: "model.delete", detail: m.name });
   }
 
+  async setModelLoadConfig(id: string, config: ModelLoadConfig): Promise<ModelLoadConfig | null> {
+    const m = models.find((x) => x.id === id);
+    if (!m) throw new Error("Modello non trovato");
+    if (m.origin === "system" || m.format === "system") {
+      throw new Error("I modelli di sistema non supportano impostazioni di caricamento locali");
+    }
+    const clean: ModelLoadConfig = {};
+    if (typeof config.ctx_size === "number" && Number.isFinite(config.ctx_size)) {
+      clean.ctx_size = Math.min(MAX_MODEL_LOAD_CONTEXT, Math.max(512, Math.round(config.ctx_size)));
+    }
+    if (typeof config.gpu_layers === "number" && Number.isFinite(config.gpu_layers)) {
+      clean.gpu_layers = Math.min(999, Math.max(-1, Math.round(config.gpu_layers)));
+    }
+    if (typeof config.flash_attn === "boolean") {
+      clean.flash_attn = config.flash_attn;
+    }
+    if (typeof config.cache_type === "string" && config.cache_type.trim() !== "") {
+      clean.cache_type = config.cache_type.trim();
+    }
+    if (typeof config.threads === "number" && Number.isFinite(config.threads)) {
+      clean.threads = Math.min(256, Math.max(1, Math.round(config.threads)));
+    }
+    const hasAny = Object.keys(clean).length > 0;
+    if (hasAny) {
+      m.load_config = clean;
+      return structuredClone(clean);
+    }
+    delete m.load_config;
+    return null;
+  }
+
+  async deleteModelLoadConfig(id: string): Promise<void> {
+    const m = models.find((x) => x.id === id);
+    if (m) delete m.load_config;
+  }
+
   async profiles() {
     return structuredClone(profiles);
   }
@@ -936,6 +989,30 @@ export class MockTransport implements Transport {
     if (!["read-only", "workspace-write", "off"].includes(a.sandbox))
       throw new ApiError(400, `sandbox non valida: ${a.sandbox}`);
     if (a.max_turns < 1) throw new ApiError(400, "max_turns deve essere almeno 1");
+    if (a.harness && a.harness.mode !== "none") {
+      const h = this.savedHarnesses.find((item) => item.id === a.harness?.harness_id);
+      if (!h) throw new ApiError(404, `harness ${a.harness.harness_id} non trovato`);
+      const fits = a.harness.mode === "own" ? h.scope === "agent" && h.agent_id === a.id : h.scope === "domain";
+      if (!fits) throw new ApiError(422, `l'harness ${h.id} non è adatto alla modalità scelta per l'agente ${a.id}`);
+      if (h.active === null) throw new ApiError(422, `l'harness ${h.id} non ha una versione attiva`);
+    }
+    if (a.inference_overrides) {
+      const ov = a.inference_overrides;
+      if (
+        ov.temperature !== undefined &&
+        (!Number.isFinite(ov.temperature) || ov.temperature < 0 || ov.temperature > 2)
+      )
+        throw new ApiError(400, "temperature deve essere compreso tra 0.0 e 2.0");
+      if (ov.top_p !== undefined && (!Number.isFinite(ov.top_p) || ov.top_p < 0 || ov.top_p > 1))
+        throw new ApiError(400, "top_p deve essere compreso tra 0.0 e 1.0");
+      if (
+        ov.max_tokens !== undefined &&
+        (!Number.isInteger(ov.max_tokens) || ov.max_tokens < 1 || ov.max_tokens > 131_072)
+      )
+        throw new ApiError(400, "max_tokens deve essere un intero tra 1 e 131072");
+      if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context < 1 || ov.context > 262_144))
+        throw new ApiError(400, "context deve essere un intero tra 1 e 262144");
+    }
     if (!profiles.some((p) => p.id === a.inference_profile))
       throw new ApiError(400, `il profilo di inferenza \`${a.inference_profile}\` non esiste`);
     const unknown = a.tools.filter((t) => t !== "*" && !t.startsWith("mcp__") && !tools.some((x) => x.name === t));
@@ -1079,6 +1156,80 @@ export class MockTransport implements Transport {
     });
     return structuredClone(filtered);
   }
+  async searchSessions(query: import("../types").SessionSearchQuery): Promise<import("../types").SessionSearchHit[]> {
+    const raw = query.q.trim();
+    const limit = Math.min(100, Math.max(1, query.limit ?? 20));
+    if (!raw) return [];
+    const lower = raw.toLowerCase();
+    const tokens = lower.split(/\s+/).filter(Boolean);
+    const MARK_START = "\u0002";
+    const MARK_END = "\u0003";
+    const makeSnippet = (content: string): string => {
+      const clean = content.replace(/\s+/g, " ").trim();
+      if (!clean) return "";
+      const hay = clean.toLowerCase();
+      let idx = hay.indexOf(lower);
+      let len = lower.length;
+      if (idx < 0) {
+        for (const tok of tokens) {
+          const ti = hay.indexOf(tok);
+          if (ti >= 0) {
+            idx = ti;
+            len = tok.length;
+            break;
+          }
+        }
+      }
+      if (idx < 0) return clean.length > 120 ? `${clean.slice(0, 120)}…` : clean;
+      const start = Math.max(0, idx - 48);
+      const end = Math.min(clean.length, idx + len + 72);
+      const prefix = start > 0 ? "…" : "";
+      const suffix = end < clean.length ? "…" : "";
+      return `${prefix}${clean.slice(start, idx)}${MARK_START}${clean.slice(idx, idx + len)}${MARK_END}${clean.slice(idx + len, end)}${suffix}`;
+    };
+
+    const hits: import("../types").SessionSearchHit[] = [];
+    const titleOnly: import("../types").SessionSearchHit[] = [];
+    const ordered = [...sessions]
+      .filter((s) => s.kind !== "internal" && (query.include_archived || !s.archived_at))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+
+    for (const s of ordered) {
+      const msgs = sessionMessages[s.id] ?? [];
+      const matched = msgs.filter((m) => {
+        const hay = (m.content ?? "").toLowerCase();
+        return hay.includes(lower) || (tokens.length > 1 && tokens.every((tok) => hay.includes(tok)));
+      });
+      if (matched.length > 0) {
+        const best = matched[matched.length - 1];
+        hits.push({
+          session_id: s.id,
+          session_title: s.title,
+          agent_id: s.agent_id,
+          message_id: best.id,
+          snippet: makeSnippet(best.content),
+          updated_at: s.updated_at,
+          match_count: matched.length,
+        });
+      } else {
+        const agentName = agents.find((a) => a.id === s.agent_id)?.name ?? s.agent_id;
+        const metaHay = `${s.title} ${s.topic ?? ""} ${agentName}`.toLowerCase();
+        if (metaHay.includes(lower) || (tokens.length > 1 && tokens.every((tok) => metaHay.includes(tok)))) {
+          const source = s.topic && s.topic.toLowerCase().includes(lower) ? s.topic : s.title;
+          titleOnly.push({
+            session_id: s.id,
+            session_title: s.title,
+            agent_id: s.agent_id,
+            message_id: "",
+            snippet: makeSnippet(source),
+            updated_at: s.updated_at,
+            match_count: 1,
+          });
+        }
+      }
+    }
+    return [...hits, ...titleOnly].slice(0, limit);
+  }
   private temporarySessions = new Map<string, Session>();
   private findSession(id: string): Session | undefined {
     return this.temporarySessions.get(id) ?? sessions.find((x) => x.id === id);
@@ -1143,6 +1294,8 @@ export class MockTransport implements Transport {
         if (patch.inference_overrides.max_tokens !== undefined)
           cleaned.max_tokens = patch.inference_overrides.max_tokens;
         if (patch.inference_overrides.context !== undefined) cleaned.context = patch.inference_overrides.context;
+        if (patch.inference_overrides.response_format !== undefined)
+          cleaned.response_format = structuredClone(patch.inference_overrides.response_format);
         if (Object.keys(cleaned).length === 0) delete s.inference_overrides;
         else s.inference_overrides = cleaned;
       }
@@ -1189,6 +1342,15 @@ export class MockTransport implements Transport {
     }
     if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context <= 0)) {
       throw new ApiError(400, "context deve essere un intero positivo (> 0)");
+    }
+    if (ov.response_format !== undefined && ov.response_format.type === "json_schema") {
+      if (!ov.response_format.json_schema?.name?.trim()) {
+        throw new ApiError(400, "json_schema.name non può essere vuoto");
+      }
+      const schema = ov.response_format.json_schema.schema;
+      if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+        throw new ApiError(400, "$: lo schema deve essere un oggetto JSON");
+      }
     }
   }
   async branchSession(id: string, input: BranchSessionInput = {}) {
@@ -1601,8 +1763,14 @@ export class MockTransport implements Transport {
   async addKbPath(collectionId: string, path: string) {
     return kb.addPath(collectionId, path);
   }
-  async reindexKbCollection(collectionId: string) {
-    return kb.reindex(collectionId);
+  async addKbUrls(collectionId: string, urls: string[]) {
+    return kb.addUrls(collectionId, urls);
+  }
+  async fetchKbUrl(url: string) {
+    return kb.fetchUrl(url);
+  }
+  async reindexKbCollection(collectionId: string, body?: KbReindexBody) {
+    return kb.reindex(collectionId, body);
   }
   async deleteKbDocument(id: string) {
     kb.deleteDocument(id);
@@ -1615,6 +1783,21 @@ export class MockTransport implements Transport {
   }
   async cancelKbJob(jobId: string) {
     kb.cancelJob(jobId);
+  }
+  async kbWatchedFolders(collectionId: string) {
+    return kb.listWatchedFolders(collectionId);
+  }
+  async addKbWatchedFolder(collectionId: string, body: KbWatchedFolderCreate) {
+    return kb.addWatchedFolder(collectionId, body);
+  }
+  async updateKbWatchedFolder(id: string, patch: KbWatchedFolderPatch) {
+    return kb.updateWatchedFolder(id, patch);
+  }
+  async deleteKbWatchedFolder(id: string) {
+    kb.deleteWatchedFolder(id);
+  }
+  async syncKbWatchedFolder(id: string) {
+    return kb.syncWatchedFolder(id);
   }
 
   async memories(query: MemoryQuery = {}) {
@@ -2247,7 +2430,10 @@ export class MockTransport implements Transport {
       fn(ev);
     }
   }
+  private cancelledRuns = new Set<string>();
+
   async cancelRun(runId: string) {
+    this.cancelledRuns.add(runId);
     this.ask.cancelRun(runId);
     this.browser.releaseRun(runId);
     this.emit(runId, { type: "RUN_ERROR", message: "Run annullato dall'utente", code: "cancelled" });
@@ -2308,6 +2494,7 @@ export class MockTransport implements Transport {
 
   /** Stored turn snapshots for demo mode, keyed by `${sessionId}:${anchorMessageId}`. */
   private turnVersions = new Map<string, { id: string; created_at: string; messages: ChatMessage[] }[]>();
+  private compareGroups = new Map<string, CompareGroup[]>();
 
   private resolveTurnAnchor(msgs: ChatMessage[], messageId: string): number {
     const idx = msgs.findIndex((m) => m.id === messageId);
@@ -2384,7 +2571,7 @@ export class MockTransport implements Transport {
     messageId: string,
     content: string,
     thinking?: ThinkingMode,
-    _webSearch?: WebSearchMode,
+    webSearch?: WebSearchMode,
     _knowledgeCollections?: string[],
   ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
@@ -2399,6 +2586,7 @@ export class MockTransport implements Transport {
     msgs.splice(idx + 1);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, content, "edit");
     return { run_id: runId };
   }
@@ -2407,7 +2595,7 @@ export class MockTransport implements Transport {
     sessionId: string,
     messageId: string,
     thinking?: ThinkingMode,
-    _webSearch?: WebSearchMode,
+    webSearch?: WebSearchMode,
     _knowledgeCollections?: string[],
   ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
@@ -2423,6 +2611,7 @@ export class MockTransport implements Transport {
     msgs.splice(anchorIdx + 1);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, anchor.content, "regenerate");
     return { run_id: runId };
   }
@@ -2430,7 +2619,7 @@ export class MockTransport implements Transport {
   async retryRun(
     sessionId: string,
     thinking?: ThinkingMode,
-    _webSearch?: WebSearchMode,
+    webSearch?: WebSearchMode,
     _knowledgeCollections?: string[],
   ) {
     const s = sessions.find((x) => x.id === sessionId);
@@ -2450,6 +2639,7 @@ export class MockTransport implements Transport {
     s.last_status = "running";
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, anchor.content, "retry");
     return { run_id: runId };
   }
@@ -2492,6 +2682,197 @@ export class MockTransport implements Transport {
     if (!target) throw new ApiError(404, `versione ${versionId} non trovata`);
     msgs.splice(anchorIdx, msgs.length - anchorIdx, ...structuredClone(target.messages));
     return this.buildTurnVersions(sessionId, msgs, anchorIdx);
+  }
+
+  async sessionCompares(sessionId: string): Promise<CompareGroup[]> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    return structuredClone(this.compareGroups.get(sessionId) ?? []);
+  }
+
+  async startCompare(
+    sessionId: string,
+    input: string,
+    profileIds: string[],
+    _thinking?: ThinkingMode,
+    attachments: AttachmentUpload[] = [],
+  ): Promise<CompareGroup> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (s.ephemeral) throw new ApiError(400, "il confronto tra modelli non è supportato nelle chat temporanee");
+    const unique = [...new Set(profileIds.map((p) => p.trim()).filter(Boolean))];
+    if (unique.length < 2 || unique.length > 3) {
+      throw new ApiError(400, "seleziona da 2 a 3 profili distinti per il confronto");
+    }
+    if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    const msgs = sessionMessages[sessionId];
+    const userMsg: ChatMessage = { id: nid("msg"), role: "user", content: input, created_at: now() };
+    msgs.push(userMsg);
+    if (s.title === "Nuova sessione") s.title = input.trim().slice(0, 48) || "Confronto";
+    s.updated_at = now();
+    const groupId = nid("cmp");
+    const createdAt = now();
+    const candidates: CompareCandidate[] = unique.map((pid, idx) => {
+      const prof = profiles.find((p) => p.id === pid);
+      const rt = runtimes.find((r) => r.id === prof?.runtime_id);
+      const isCloud = rt?.kind === "remote";
+      const routing = isCloud ? "cloud_masked" : "local";
+      return {
+        id: nid("cand"),
+        group_id: groupId,
+        slot_index: idx,
+        profile_id: pid,
+        profile_name: prof?.name ?? pid,
+        model: prof?.model || undefined,
+        runtime_id: prof?.runtime_id ?? "ollama",
+        routing,
+        run_id: nid("run"),
+        status: "running",
+        content: "",
+        created_at: createdAt,
+      };
+    });
+    const group: CompareGroup = {
+      id: groupId,
+      session_id: sessionId,
+      anchor_message_id: userMsg.id,
+      status: "running",
+      created_at: createdAt,
+      candidates,
+    };
+    const list = this.compareGroups.get(sessionId) ?? [];
+    list.push(group);
+    this.compareGroups.set(sessionId, list);
+    void this.streamMockCompare(group, input);
+    return structuredClone(group);
+  }
+
+  private async streamMockCompare(group: CompareGroup, prompt: string) {
+    await Promise.all(
+      group.candidates.map(async (cand, idx) => {
+        const msgId = nid("m");
+        const label = cand.model || cand.profile_name;
+        const reply =
+          idx === 0
+            ? `**${label}** — risposta sintetica per: *${prompt.trim()}*\n\n- Analisi rapida completata in locale.\n- Passi consigliati ordinati per priorità.`
+            : idx === 1
+              ? `**${label}** — risposta strutturata per: *${prompt.trim()}*\n\n| Aspetto | Dettaglio |\n| --- | --- |\n| Copertura | Completa |\n| Formato | Tabellare |`
+              : `**${label}** — terza prospettiva per: *${prompt.trim()}*\n\n1. Verifica prerequisiti.\n2. Confronta le alternative prima di applicare.`;
+        const tps = idx === 0 ? 48.2 : idx === 1 ? 64.5 : 53.1;
+        const ttft = idx === 0 ? 240 : idx === 1 ? 410 : 310;
+        const tok = idx === 0 ? 162 : idx === 1 ? 218 : 184;
+        this.emit(cand.run_id, { type: "RUN_STARTED", threadId: group.session_id, runId: cand.run_id });
+        this.emit(cand.run_id, { type: "TEXT_MESSAGE_START", messageId: msgId, role: "assistant" });
+        const chunks = reply.match(/.{1,36}/gs) ?? [reply];
+        for (const chunk of chunks) {
+          if (this.cancelledRuns.has(cand.run_id)) {
+            cand.status = "cancelled";
+            cand.finished_at = now();
+            return;
+          }
+          await sleep(18 + idx * 8);
+          cand.content += chunk;
+          this.emit(cand.run_id, { type: "TEXT_MESSAGE_CONTENT", messageId: msgId, delta: chunk });
+        }
+        cand.status = "succeeded";
+        cand.stats = {
+          tokens_per_s: tps,
+          ttft_ms: ttft,
+          completion_tokens: tok,
+          prompt_tokens: 42,
+          finish_reason: "stop",
+        };
+        cand.finished_at = now();
+        this.emit(cand.run_id, { type: "TEXT_MESSAGE_END", messageId: msgId });
+        this.emit(cand.run_id, {
+          type: "CUSTOM",
+          name: "aiw.message_stats",
+          value: { message_id: msgId, ...cand.stats },
+        });
+        this.emit(cand.run_id, { type: "RUN_FINISHED", threadId: group.session_id, runId: cand.run_id });
+      }),
+    );
+    if (group.status === "running") {
+      group.status = group.candidates.every((c) => c.status === "cancelled") ? "cancelled" : "completed";
+    }
+  }
+
+  async selectCompareCandidate(
+    sessionId: string,
+    groupId: string,
+    candidateId: string,
+  ): Promise<CompareResolveResponse> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const group = (this.compareGroups.get(sessionId) ?? []).find((g) => g.id === groupId);
+    if (!group) throw new ApiError(404, `confronto ${groupId} non trovato`);
+    const cand = group.candidates.find((c) => c.id === candidateId);
+    if (!cand?.content.trim()) throw new ApiError(400, "risposta non disponibile");
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    const msgs = sessionMessages[sessionId];
+    const anchorIdx = this.resolveTurnAnchor(msgs, group.anchor_message_id);
+    const anchor = msgs[anchorIdx];
+    let chosen: ChatMessage | null = null;
+    for (const c of group.candidates) {
+      if (!c.content.trim()) continue;
+      const m: ChatMessage = {
+        id: nid("msg"),
+        role: "assistant",
+        content: c.content,
+        created_at: c.finished_at ?? now(),
+      };
+      this.saveTurnSnapshot(sessionId, anchor.id, [anchor, m]);
+      if (c.id === candidateId) chosen = m;
+    }
+    if (!chosen) throw new ApiError(400, "risposta non disponibile");
+    msgs.push(chosen);
+    group.status = "selected";
+    group.selected_candidate_id = candidateId;
+    group.resolved_at = now();
+    s.updated_at = now();
+    s.last_status = "succeeded";
+    return {
+      group: structuredClone(group),
+      message: structuredClone(chosen),
+      versions: this.buildTurnVersions(sessionId, msgs, anchorIdx),
+    };
+  }
+
+  async mergeCompareResponses(sessionId: string, groupId: string): Promise<CompareResolveResponse> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const group = (this.compareGroups.get(sessionId) ?? []).find((g) => g.id === groupId);
+    if (!group) throw new ApiError(404, `confronto ${groupId} non trovato`);
+    const completed = group.candidates.filter((c) => c.status === "succeeded" && c.content.trim());
+    if (completed.length < 2) throw new ApiError(400, "servono almeno due risposte completate");
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    const msgs = sessionMessages[sessionId];
+    const anchorIdx = this.resolveTurnAnchor(msgs, group.anchor_message_id);
+    const anchor = msgs[anchorIdx];
+    for (const c of completed) {
+      const m: ChatMessage = {
+        id: nid("msg"),
+        role: "assistant",
+        content: c.content,
+        created_at: c.finished_at ?? now(),
+      };
+      this.saveTurnSnapshot(sessionId, anchor.id, [anchor, m]);
+    }
+    const mergedText = completed.map((c) => c.content).join("\n\n---\n\n");
+    const mergedMsg: ChatMessage = { id: nid("msg"), role: "assistant", content: mergedText, created_at: now() };
+    this.saveTurnSnapshot(sessionId, anchor.id, [anchor, mergedMsg]);
+    msgs.push(mergedMsg);
+    group.status = "merged";
+    group.merged_message_id = mergedMsg.id;
+    group.resolved_at = now();
+    s.updated_at = now();
+    s.last_status = "succeeded";
+    return {
+      group: structuredClone(group),
+      message: structuredClone(mergedMsg),
+      versions: this.buildTurnVersions(sessionId, msgs, anchorIdx),
+    };
   }
 
   async startRun(
