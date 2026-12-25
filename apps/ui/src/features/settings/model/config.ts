@@ -5,6 +5,7 @@ import { isUiMode, type UiMode } from "../../../shared/lib/uiMode";
 
 export type LayerName = ConfigLayer["name"];
 export type WritableLayer = Exclude<LayerName, "defaults">;
+export type UserWritableLayer = Exclude<WritableLayer, "workspace">;
 
 /** Layers you can write to, lowest priority first (a later one overrides an earlier one). */
 export const WRITABLE: WritableLayer[] = ["global", "device", "workspace"];
@@ -38,9 +39,17 @@ export function ownValue(view: ConfigView, layer: WritableLayer, key: string): u
 
 export const hasOwn = (view: ConfigView, layer: WritableLayer, key: string) => ownValue(view, layer, key) !== undefined;
 
-/** Writable layers that define `key`, lowest priority first. */
+/** True when the engine ignored `key` in the `workspace` layer (e.g. forbidden or loosening security). */
+export function isWorkspaceKeyIgnored(view: ConfigView | undefined, key: string): boolean {
+  return view?.ignored_workspace_keys?.includes(key) ?? false;
+}
+
+const isEffectiveInLayer = (view: ConfigView, layer: WritableLayer, key: string): boolean =>
+  hasOwn(view, layer, key) && !(layer === "workspace" && isWorkspaceKeyIgnored(view, key));
+
+/** Writable layers that define `key`, lowest priority first, excluding ignored workspace keys. */
 export function definingLayers(view: ConfigView, key: string): WritableLayer[] {
-  return WRITABLE.filter((l) => hasOwn(view, l, key));
+  return WRITABLE.filter((l) => isEffectiveInLayer(view, l, key));
 }
 
 /** The layer whose value is the effective one: the highest-priority layer that defines the key, else the default. */
@@ -49,9 +58,9 @@ export function winningLayer(view: ConfigView, key: string): LayerName {
   return defining.length ? defining[defining.length - 1] : "defaults";
 }
 
-/** A layer above `layer` that defines the key, so a value written in `layer` would not show up (the first, by priority). */
+/** A layer above `layer` that defines the key, so a value written in `layer` would not show up (the highest, by priority). */
 export function overriddenBy(view: ConfigView, layer: WritableLayer, key: string): WritableLayer | null {
-  const above = WRITABLE.slice(WRITABLE.indexOf(layer) + 1).filter((l) => hasOwn(view, l, key));
+  const above = WRITABLE.slice(WRITABLE.indexOf(layer) + 1).filter((l) => isEffectiveInLayer(view, l, key));
   return above.length ? above[above.length - 1] : null;
 }
 
@@ -92,7 +101,7 @@ export const SECTIONS: SettingsSection[] = [
     get description() {
       return t("settings.cosa_fa_l_app_quando");
     },
-    prefixes: ["app"],
+    prefixes: ["app", "runtimes"],
   },
   {
     id: "agents",
@@ -238,6 +247,7 @@ export const SIMPLE_SETTINGS_ALLOWLIST: ReadonlySet<string> = new Set([
   "app.close_to_tray",
   "app.notifications",
   "app.start_at_login",
+  "runtimes.idle_ttl_minutes",
   "memory.enabled",
   "proactive.level",
   "proactive.interval_minutes",
@@ -500,6 +510,16 @@ export function configTheme(view: ConfigView | undefined): Theme | undefined {
 export function configUiMode(view: ConfigView | undefined): UiMode | undefined {
   const v = view?.effective["ui.mode"];
   return isUiMode(v) ? v : undefined;
+}
+
+/**
+ * Resolves the active user-writable layer for Simple-mode and quick controls:
+ * `device` when the `device` layer defines `key`, otherwise `global`.
+ * Never targets `workspace` (repository `.aiw/config.json`) and ignores `ignored_workspace_keys`.
+ */
+export function activeUserLayer(view: ConfigView | undefined, key: string): UserWritableLayer {
+  if (!view) return "global";
+  return hasOwn(view, "device", key) ? "device" : "global";
 }
 
 /**

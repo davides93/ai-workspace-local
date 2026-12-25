@@ -44,3 +44,4 @@ export { ToastHost } from "./Toast";
 export { Toggle } from "./Toggle";
 export { ToolCombobox, type ToolComboboxOption, type ToolComboboxProps } from "./ToolCombobox";
 export { UnsavedChangesDialog } from "./UnsavedChangesDialog";
+export { VisualJsonModeToggle, type VisualJsonModeToggleProps } from "./VisualJsonModeToggle";
