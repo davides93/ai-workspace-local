@@ -479,6 +479,17 @@ export function ChatView() {
   const pinnedPrompts = useMemo(() => (savedPrompts.data ?? []).filter((p) => p.pinned), [savedPrompts.data]);
 
   const slashPrompts = useMemo<SlashPromptItem[]>(() => {
+    const builtin: SlashPromptItem[] = [
+      {
+        kind: "builtin",
+        key: "builtin:temporary",
+        slug: "temporary",
+        title: t("chat.prompts_builtin_temporary_title"),
+        description: t("chat.prompts_builtin_temporary_desc"),
+        varCount: 0,
+        command: "temporary",
+      },
+    ];
     const personal: SlashPromptItem[] = (savedPrompts.data ?? []).map((p) => ({
       kind: "saved",
       key: `saved:${p.id}`,
@@ -488,7 +499,7 @@ export function ChatView() {
       varCount: extractPromptVariables(p.body).length,
       prompt: p,
     }));
-    if (!developer || !mcpPrompts.data?.length) return personal;
+    if (!developer || !mcpPrompts.data?.length) return [...builtin, ...personal];
     const mcpItems: SlashPromptItem[] = mcpPrompts.data.map((m) => ({
       kind: "mcp",
       key: `mcp:${m.server_id}:${m.name}`,
@@ -498,7 +509,7 @@ export function ChatView() {
       varCount: m.arguments.length,
       mcp: m,
     }));
-    return [...personal, ...mcpItems];
+    return [...builtin, ...personal, ...mcpItems];
   }, [savedPrompts.data, developer, mcpPrompts.data]);
 
   const insertPromptText = useCallback(
@@ -516,6 +527,9 @@ export function ChatView() {
       } else {
         appendDraft(draftKey, text, "\n\n");
         setFocusTick((n) => n + 1);
+        requestAnimationFrame(() => {
+          document.getElementById("composer")?.focus({ preventScroll: true });
+        });
       }
     },
     [draftKey],
@@ -533,23 +547,6 @@ export function ChatView() {
     [insertPromptText],
   );
 
-  const selectSlashPrompt = useCallback(
-    (item: SlashPromptItem, range: SlashTrigger) => {
-      if (item.kind === "saved") {
-        pickSavedPrompt(item.prompt, range);
-        return;
-      }
-      if (item.mcp.arguments.length > 0) {
-        setPendingPromptFill({ target: { kind: "mcp", mcp: item.mcp }, replaceRange: range });
-        return;
-      }
-      void api
-        .mcpPromptGet(item.mcp.server_id, item.mcp.name, {})
-        .then((res) => insertPromptText(res.text, range))
-        .catch((err) => toast(errorMessage(err)));
-    },
-    [api, insertPromptText, pickSavedPrompt],
-  );
   const openModelControls = useCallback(() => {
     if (browserShown) setBrowserOpen(false);
     panel.show();
@@ -770,6 +767,32 @@ export function ChatView() {
   );
 
   useEffect(() => onOpenTemporaryChat(() => enterTemporaryDraft()), [enterTemporaryDraft]);
+
+  const selectSlashPrompt = useCallback(
+    (item: SlashPromptItem, range: SlashTrigger) => {
+      if (item.kind === "builtin") {
+        if (item.command === "temporary") {
+          const { nextValue } = replaceSlashToken(getDraft(draftKey), range, "");
+          setDraft(draftKey, nextValue.trim() ? nextValue : "");
+          enterTemporaryDraft();
+        }
+        return;
+      }
+      if (item.kind === "saved") {
+        pickSavedPrompt(item.prompt, range);
+        return;
+      }
+      if (item.mcp.arguments.length > 0) {
+        setPendingPromptFill({ target: { kind: "mcp", mcp: item.mcp }, replaceRange: range });
+        return;
+      }
+      void api
+        .mcpPromptGet(item.mcp.server_id, item.mcp.name, {})
+        .then((res) => insertPromptText(res.text, range))
+        .catch((err) => toast(errorMessage(err)));
+    },
+    [api, draftKey, enterTemporaryDraft, insertPromptText, pickSavedPrompt],
+  );
 
   const saveTemporary = useCallback(() => {
     if (!openId || !active?.ephemeral || saveSession.isPending) return;
@@ -1834,8 +1857,16 @@ export function ChatView() {
             <PromptLibraryDrawer
               mode={mode}
               prompts={savedPrompts.data ?? []}
+              isPending={savedPrompts.isPending}
+              isError={savedPrompts.isError}
+              error={savedPrompts.error}
+              isFetching={savedPrompts.isFetching}
+              refetch={() => void savedPrompts.refetch()}
               draftKey={draftKey}
-              onInsert={(p) => pickSavedPrompt(p)}
+              onInsert={(p) => {
+                if (mode !== "inline") setPromptsOpen(false);
+                pickSavedPrompt(p);
+              }}
               onClose={closePrompts}
             />
           )}

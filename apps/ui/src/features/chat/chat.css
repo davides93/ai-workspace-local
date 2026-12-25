@@ -2620,6 +2620,18 @@ button.ws-note-link {
   .ws-head .ws-browser-btn {
     min-height: 40px;
   }
+  /* One scrolling row each: wrapped over many lines, chips and options would push the composer over the tab bar. */
+  .ws-head-meta,
+  .ws-composer-meta {
+    position: relative; /* keeps the visually hidden labels inside the scrolling row */
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ws-head-meta > *,
+  .ws-composer-meta > * {
+    flex: none;
+  }
   .ws-tool-time,
   .ws-tool-server {
     display: none;
@@ -2816,7 +2828,8 @@ button.ws-note-link {
   flex: none;
 }
 .ws-slash-vars,
-.ws-slash-mcp {
+.ws-slash-mcp,
+.ws-slash-builtin {
   padding: 1px 6px;
   border-radius: var(--r-xs);
   font-size: 0.68rem;
@@ -2825,9 +2838,14 @@ button.ws-note-link {
   color: var(--fg-muted);
   border: 1px solid var(--line);
 }
-.ws-slash-mcp {
+.ws-slash-mcp,
+.ws-slash-builtin {
   color: var(--accent-ink);
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+.ws-slash-builtin {
+  background: var(--surface);
+  border-radius: 999px;
 }
 .ws-slash-footer {
   padding: 6px 10px;
@@ -2903,6 +2921,39 @@ button.ws-note-link {
 .ws-prompts-empty {
   margin: var(--space-4) 0;
   text-align: center;
+}
+.ws-prompts-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--crit) 32%, var(--line));
+  border-radius: var(--r-md);
+  background: var(--crit-soft);
+}
+.ws-prompts-error-icon {
+  color: var(--crit);
+  flex: none;
+  margin-top: 2px;
+}
+.ws-prompts-error-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.ws-prompts-error-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--fg);
+}
+.ws-prompts-error-msg {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
 }
 
 .ws-prompt-card {

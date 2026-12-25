@@ -1,8 +1,20 @@
 import { memo, useMemo, useState } from "react";
 import type { SavedPrompt } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
-import { Button, Dialog, Drawer, Field, FieldError, Icon, IconButton, Input, Textarea } from "../../../shared/ui";
+import {
+  Button,
+  Dialog,
+  Drawer,
+  Field,
+  FieldError,
+  Icon,
+  IconButton,
+  Input,
+  SkeletonLines,
+  Textarea,
+} from "../../../shared/ui";
 import { useCreatePrompt, useDeletePrompt, useUpdatePrompt } from "../api";
 import { extractPromptVariables, slugifyPromptTitle } from "../model/prompts";
 import { type InspectorMode, useDraft } from "../useLayout";
@@ -55,9 +67,9 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
       .filter(Boolean);
 
     const nextErrors: Partial<Record<PromptEditorField, string>> = {};
-    if (!title) nextErrors.title = t("chat.prompts_field_required", { field: t("chat.prompts_field_title") });
-    if (!slug) nextErrors.slug = t("chat.prompts_field_required", { field: t("chat.prompts_field_slug") });
-    if (!body) nextErrors.body = t("chat.prompts_field_required", { field: t("chat.prompts_field_body") });
+    if (!title) nextErrors.title = t("chat.prompts_err_title_required");
+    if (!slug) nextErrors.slug = t("chat.prompts_err_slug_required");
+    if (!body) nextErrors.body = t("chat.prompts_err_body_required");
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
       setSubmitError(null);
@@ -80,7 +92,7 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
       toast(t("chat.prompts_saved"));
       onClose();
     } catch (e) {
-      setSubmitError(e instanceof Error ? e.message : String(e));
+      setSubmitError(errorMessage(e));
     }
   };
 
@@ -201,6 +213,11 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
 export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
   mode,
   prompts,
+  isPending = false,
+  isError = false,
+  error,
+  isFetching = false,
+  refetch,
   draftText: draftTextProp,
   draftKey = null,
   onInsert,
@@ -208,6 +225,11 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
 }: {
   mode: InspectorMode;
   prompts: SavedPrompt[];
+  isPending?: boolean;
+  isError?: boolean;
+  error?: unknown;
+  isFetching?: boolean;
+  refetch?: () => void;
   draftText?: string;
   draftKey?: string | null;
   onInsert: (prompt: SavedPrompt) => void;
@@ -278,7 +300,7 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
       });
       toast(t("chat.prompts_duplicated"));
     } catch (e) {
-      toast(e instanceof Error ? e.message : String(e));
+      toast(errorMessage(e), "crit");
     }
   };
 
@@ -326,7 +348,22 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
       </div>
 
       <div className="ws-prompts-list">
-        {filtered.length === 0 ? (
+        {isPending ? (
+          <SkeletonLines lines={4} />
+        ) : isError && prompts.length === 0 ? (
+          <div className="ws-prompts-error" role="alert">
+            <Icon name="alert" size={18} className="ws-prompts-error-icon" />
+            <div className="ws-prompts-error-body">
+              <h3 className="ws-prompts-error-title">{t("chat.prompts_load_error")}</h3>
+              <p className="ws-prompts-error-msg">{errorMessage(error)}</p>
+              {refetch && (
+                <Button size="sm" icon="refresh" onClick={refetch} disabled={isFetching}>
+                  {t("ui.riprova")}
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : filtered.length === 0 ? (
           <p className="muted text-sm ws-prompts-empty">
             {prompts.length === 0 ? t("chat.prompts_empty") : t("chat.prompts_no_match")}
           </p>

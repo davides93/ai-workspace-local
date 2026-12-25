@@ -24,7 +24,7 @@ import { useDraft } from "../useLayout";
 import type { VoiceController } from "../useVoice";
 import { PendingAttachments } from "./Attachments";
 import { PROMPTS_PANEL_ID } from "./PromptLibraryDrawer";
-import { SlashCommandPopover, type SlashPromptItem } from "./SlashCommandPopover";
+import { SlashCommandPopover, type SlashPromptItem, slashOptionId } from "./SlashCommandPopover";
 import { VoiceBar } from "./VoiceBar";
 
 /** Id of the Prompts toggle button: ChatView restores focus here when the inline panel closes. */
@@ -187,9 +187,12 @@ export const Composer = memo(function Composer({
   const filteredSlash = useMemo(() => {
     if (!slashTrigger || !slashPrompts) return [];
     const q = slashTrigger.query.toLowerCase();
-    if (!q) return slashPrompts.slice(0, 8);
+    // A built-in command acts instead of inserting text: offer it only when the start of its name is typed, so that
+    // Enter after an ordinary «/word» (or a lone «/») still sends the message.
+    if (!q) return slashPrompts.filter((item) => item.kind !== "builtin").slice(0, 8);
     return slashPrompts
       .filter((item) => {
+        if (item.kind === "builtin") return item.slug.startsWith(q);
         if (
           item.slug.toLowerCase().includes(q) ||
           item.title.toLowerCase().includes(q) ||
@@ -204,7 +207,9 @@ export const Composer = memo(function Composer({
 
   const slashOpen = !!slashTrigger && dismissedAt !== slashTrigger.start && filteredSlash.length > 0;
   const clampedSlashIndex = filteredSlash.length > 0 ? Math.min(activeSlashIndex, filteredSlash.length - 1) : -1;
-  const activeSlashOptionId = clampedSlashIndex >= 0 ? `${slashListboxId}-opt-${clampedSlashIndex}` : undefined;
+  const isSlashCombobox = slashOpen && !!slashTrigger && !!onSelectSlashPrompt;
+  const activeSlashOptionId =
+    isSlashCombobox && clampedSlashIndex >= 0 ? slashOptionId(slashListboxId, clampedSlashIndex) : undefined;
 
   useEffect(() => {
     setActiveSlashIndex(0);
@@ -261,15 +266,15 @@ export const Composer = memo(function Composer({
   useLayoutEffect(() => {
     kbDialogOpenRef.current = kbOpen && !isHashCombobox;
   }, [kbOpen, isHashCombobox]);
-  const isCombobox = slashOpen || isHashCombobox;
-  const comboboxControls = slashOpen
+  const isCombobox = isSlashCombobox || isHashCombobox;
+  const comboboxControls = isSlashCombobox
     ? slashListboxId
     : isHashCombobox
       ? totalKbOptions > 0
         ? kbListboxId
         : kbPopoverId
       : undefined;
-  const comboboxActiveDescendant = slashOpen ? activeSlashOptionId : isHashCombobox ? activeOptionId : undefined;
+  const comboboxActiveDescendant = isSlashCombobox ? activeSlashOptionId : isHashCombobox ? activeOptionId : undefined;
 
   useEffect(() => {
     setKbActiveIndex(0);
@@ -622,9 +627,9 @@ export const Composer = memo(function Composer({
                   setActiveSlashIndex((i) => (i - 1 + filteredSlash.length) % filteredSlash.length);
                   return;
                 }
-                if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
                   e.preventDefault();
-                  const chosen = filteredSlash[activeSlashIndex] ?? filteredSlash[0];
+                  const chosen = filteredSlash[clampedSlashIndex] ?? filteredSlash[0];
                   if (chosen) {
                     onSelectSlashPrompt(chosen, slashTrigger);
                     setDismissedAt(null);

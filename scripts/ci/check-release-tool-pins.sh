@@ -383,6 +383,7 @@ self_test() {
   # 5. Unpinned cargo install in workflow fails
   local bad_cargo="$tmpdir/bad_cargo"
   write_valid_fixture "$bad_cargo"
+  # shellcheck disable=SC2016 # $cliVersion is literal text in the workflow
   sed -i 's/cargo install artifact-signing-cli --version \$cliVersion --locked/cargo install artifact-signing-cli --locked/' "$bad_cargo/.github/workflows/release.yml"
   assert_fail "unpinned cargo install" "$bad_cargo"
 
