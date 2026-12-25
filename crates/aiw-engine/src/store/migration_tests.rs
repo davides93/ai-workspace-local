@@ -265,9 +265,43 @@ ALTER TABLE kb_documents ADD COLUMN mtime_ns INTEGER;
 CREATE INDEX kb_documents_folder ON kb_documents(folder_id, source);
 ";
 
-const STAGES: [&str; 16] = [
+const STAGE_17: &str = "
+CREATE TABLE compare_groups (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    selected_candidate_id TEXT,
+    merged_message_id TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX compare_groups_session_anchor ON compare_groups(session_id, anchor_message_id, created_at);
+CREATE TABLE compare_candidates (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES compare_groups(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    slot_index INTEGER NOT NULL,
+    profile_id TEXT NOT NULL,
+    profile_name TEXT NOT NULL,
+    model TEXT,
+    runtime_id TEXT NOT NULL,
+    routing TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning TEXT,
+    stats_json TEXT,
+    error_text TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX compare_candidates_group ON compare_candidates(group_id, slot_index);
+";
+
+const STAGES: [&str; 17] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15, STAGE_16,
+    STAGE_15, STAGE_16, STAGE_17,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
@@ -318,6 +352,10 @@ fn data_for(stage: usize) -> &'static str {
         16 => {
             "INSERT INTO kb_watched_folders (id, collection_id, path, auto_sync, interval_secs, last_synced_at, last_status, last_error, created_at)
              VALUES ('kbf_1', 'col_1', '/tmp/casa', 1, 300, '2026-11-12T10:40:00Z', 'ok', NULL, '2026-11-12T10:36:00Z');"
+        }
+        17 => {
+            "INSERT INTO compare_groups (id, session_id, anchor_message_id, status, created_at) VALUES ('cmp_1', 'ses_1', 'msg_1', 'completed', '2026-11-12T10:40:00Z');
+             INSERT INTO compare_candidates (id, group_id, session_id, slot_index, profile_id, profile_name, model, runtime_id, routing, run_id, status, content, created_at) VALUES ('cand_1', 'cmp_1', 'ses_1', 0, 'fast', 'Fast', 'qwen2.5:14b', 'ollama', 'local', 'run_c1', 'succeeded', 'Risposta A', '2026-11-12T10:40:00Z');"
         }
         _ => "",
     }
@@ -478,6 +516,12 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 let folders = s.kb_watched_folders("col_1").unwrap();
                 assert_eq!(folders.len(), 1, "{ctx}");
                 assert_eq!(folders[0].path, "/tmp/casa", "{ctx}");
+            }
+            if stage >= 17 {
+                let groups = s.compare_groups("ses_1").unwrap();
+                assert_eq!(groups.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates[0].content, "Risposta A", "{ctx}");
             }
 
             // The tables the stage did not have exist now and work.

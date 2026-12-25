@@ -69,6 +69,8 @@ export const InspectorBody = memo(function InspectorBody({
   respondingId,
   compactAt,
   focusModelTick = 0,
+  compareIds = [],
+  onToggleCompareProfile,
   onPatchSession,
   onRespond,
 }: {
@@ -85,6 +87,9 @@ export const InspectorBody = memo(function InspectorBody({
   compactAt: number;
   /** Incremented when the header model pill requests focus on the model selector. */
   focusModelTick?: number;
+  /** Additional profile IDs selected for side-by-side comparison. */
+  compareIds?: string[];
+  onToggleCompareProfile?: (profileId: string) => void;
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onRespond: (r: ApprovalRequest, d: "allow" | "deny", remember?: boolean) => void;
 }) {
@@ -223,6 +228,35 @@ export const InspectorBody = memo(function InspectorBody({
               </Link>
             )}
           </div>
+
+          {!isTeam && onToggleCompareProfile && profiles.length > 1 && (
+            <fieldset className="ws-ctrl-field ws-compare-fieldset" data-testid="inspector-compare-picker">
+              <legend className="ws-ctrl-label">{t("chat.confronta_titolo")}</legend>
+              <p className="faint text-xs ws-ctrl-hint">{t("chat.confronta_scegli_modelli")}</p>
+              <div className="ws-compare-insp-list">
+                {profiles
+                  .filter((p) => p.id !== (profile?.id ?? agentDefaultProfile?.id))
+                  .map((p) => {
+                    const checked = compareIds.includes(p.id);
+                    const disabled = running || (!checked && compareIds.length >= 2);
+                    return (
+                      <label key={p.id} className={disabled ? "ws-compare-opt is-disabled" : "ws-compare-opt"}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={() => onToggleCompareProfile(p.id)}
+                        />
+                        <span className="ws-compare-opt-name">
+                          <span>{p.name}</span>
+                          {p.model && <span className="mono faint text-xs">{p.model}</span>}
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+            </fieldset>
+          )}
 
           <div className="ws-ctrl-field">
             <label className="ws-ctrl-label" htmlFor="ws-insp-approval-mode">

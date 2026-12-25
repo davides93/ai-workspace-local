@@ -43,6 +43,9 @@ import type {
   ChatImportRequest,
   ChatMessage,
   CheckpointInfo,
+  CompareCandidate,
+  CompareGroup,
+  CompareResolveResponse,
   ContainerStatus,
   ContextCreate,
   ContextPatch,
@@ -2426,7 +2429,10 @@ export class MockTransport implements Transport {
       fn(ev);
     }
   }
+  private cancelledRuns = new Set<string>();
+
   async cancelRun(runId: string) {
+    this.cancelledRuns.add(runId);
     this.ask.cancelRun(runId);
     this.browser.releaseRun(runId);
     this.emit(runId, { type: "RUN_ERROR", message: "Run annullato dall'utente", code: "cancelled" });
@@ -2487,6 +2493,7 @@ export class MockTransport implements Transport {
 
   /** Stored turn snapshots for demo mode, keyed by `${sessionId}:${anchorMessageId}`. */
   private turnVersions = new Map<string, { id: string; created_at: string; messages: ChatMessage[] }[]>();
+  private compareGroups = new Map<string, CompareGroup[]>();
 
   private resolveTurnAnchor(msgs: ChatMessage[], messageId: string): number {
     const idx = msgs.findIndex((m) => m.id === messageId);
@@ -2671,6 +2678,197 @@ export class MockTransport implements Transport {
     if (!target) throw new ApiError(404, `versione ${versionId} non trovata`);
     msgs.splice(anchorIdx, msgs.length - anchorIdx, ...structuredClone(target.messages));
     return this.buildTurnVersions(sessionId, msgs, anchorIdx);
+  }
+
+  async sessionCompares(sessionId: string): Promise<CompareGroup[]> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    return structuredClone(this.compareGroups.get(sessionId) ?? []);
+  }
+
+  async startCompare(
+    sessionId: string,
+    input: string,
+    profileIds: string[],
+    _thinking?: ThinkingMode,
+    attachments: AttachmentUpload[] = [],
+  ): Promise<CompareGroup> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    if (s.ephemeral) throw new ApiError(400, "il confronto tra modelli non è supportato nelle chat temporanee");
+    const unique = [...new Set(profileIds.map((p) => p.trim()).filter(Boolean))];
+    if (unique.length < 2 || unique.length > 3) {
+      throw new ApiError(400, "seleziona da 2 a 3 profili distinti per il confronto");
+    }
+    if (!input.trim() && attachments.length === 0) throw new ApiError(400, "messaggio vuoto");
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    const msgs = sessionMessages[sessionId];
+    const userMsg: ChatMessage = { id: nid("msg"), role: "user", content: input, created_at: now() };
+    msgs.push(userMsg);
+    if (s.title === "Nuova sessione") s.title = input.trim().slice(0, 48) || "Confronto";
+    s.updated_at = now();
+    const groupId = nid("cmp");
+    const createdAt = now();
+    const candidates: CompareCandidate[] = unique.map((pid, idx) => {
+      const prof = profiles.find((p) => p.id === pid);
+      const rt = runtimes.find((r) => r.id === prof?.runtime_id);
+      const isCloud = rt?.kind === "remote";
+      const routing = isCloud ? "cloud_masked" : "local";
+      return {
+        id: nid("cand"),
+        group_id: groupId,
+        slot_index: idx,
+        profile_id: pid,
+        profile_name: prof?.name ?? pid,
+        model: prof?.model || undefined,
+        runtime_id: prof?.runtime_id ?? "ollama",
+        routing,
+        run_id: nid("run"),
+        status: "running",
+        content: "",
+        created_at: createdAt,
+      };
+    });
+    const group: CompareGroup = {
+      id: groupId,
+      session_id: sessionId,
+      anchor_message_id: userMsg.id,
+      status: "running",
+      created_at: createdAt,
+      candidates,
+    };
+    const list = this.compareGroups.get(sessionId) ?? [];
+    list.push(group);
+    this.compareGroups.set(sessionId, list);
+    void this.streamMockCompare(group, input);
+    return structuredClone(group);
+  }
+
+  private async streamMockCompare(group: CompareGroup, prompt: string) {
+    await Promise.all(
+      group.candidates.map(async (cand, idx) => {
+        const msgId = nid("m");
+        const label = cand.model || cand.profile_name;
+        const reply =
+          idx === 0
+            ? `**${label}** — risposta sintetica per: *${prompt.trim()}*\n\n- Analisi rapida completata in locale.\n- Passi consigliati ordinati per priorità.`
+            : idx === 1
+              ? `**${label}** — risposta strutturata per: *${prompt.trim()}*\n\n| Aspetto | Dettaglio |\n| --- | --- |\n| Copertura | Completa |\n| Formato | Tabellare |`
+              : `**${label}** — terza prospettiva per: *${prompt.trim()}*\n\n1. Verifica prerequisiti.\n2. Confronta le alternative prima di applicare.`;
+        const tps = idx === 0 ? 48.2 : idx === 1 ? 64.5 : 53.1;
+        const ttft = idx === 0 ? 240 : idx === 1 ? 410 : 310;
+        const tok = idx === 0 ? 162 : idx === 1 ? 218 : 184;
+        this.emit(cand.run_id, { type: "RUN_STARTED", threadId: group.session_id, runId: cand.run_id });
+        this.emit(cand.run_id, { type: "TEXT_MESSAGE_START", messageId: msgId, role: "assistant" });
+        const chunks = reply.match(/.{1,36}/gs) ?? [reply];
+        for (const chunk of chunks) {
+          if (this.cancelledRuns.has(cand.run_id)) {
+            cand.status = "cancelled";
+            cand.finished_at = now();
+            return;
+          }
+          await sleep(18 + idx * 8);
+          cand.content += chunk;
+          this.emit(cand.run_id, { type: "TEXT_MESSAGE_CONTENT", messageId: msgId, delta: chunk });
+        }
+        cand.status = "succeeded";
+        cand.stats = {
+          tokens_per_s: tps,
+          ttft_ms: ttft,
+          completion_tokens: tok,
+          prompt_tokens: 42,
+          finish_reason: "stop",
+        };
+        cand.finished_at = now();
+        this.emit(cand.run_id, { type: "TEXT_MESSAGE_END", messageId: msgId });
+        this.emit(cand.run_id, {
+          type: "CUSTOM",
+          name: "aiw.message_stats",
+          value: { message_id: msgId, ...cand.stats },
+        });
+        this.emit(cand.run_id, { type: "RUN_FINISHED", threadId: group.session_id, runId: cand.run_id });
+      }),
+    );
+    if (group.status === "running") {
+      group.status = group.candidates.every((c) => c.status === "cancelled") ? "cancelled" : "completed";
+    }
+  }
+
+  async selectCompareCandidate(
+    sessionId: string,
+    groupId: string,
+    candidateId: string,
+  ): Promise<CompareResolveResponse> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const group = (this.compareGroups.get(sessionId) ?? []).find((g) => g.id === groupId);
+    if (!group) throw new ApiError(404, `confronto ${groupId} non trovato`);
+    const cand = group.candidates.find((c) => c.id === candidateId);
+    if (!cand?.content.trim()) throw new ApiError(400, "risposta non disponibile");
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    const msgs = sessionMessages[sessionId];
+    const anchorIdx = this.resolveTurnAnchor(msgs, group.anchor_message_id);
+    const anchor = msgs[anchorIdx];
+    let chosen: ChatMessage | null = null;
+    for (const c of group.candidates) {
+      if (!c.content.trim()) continue;
+      const m: ChatMessage = {
+        id: nid("msg"),
+        role: "assistant",
+        content: c.content,
+        created_at: c.finished_at ?? now(),
+      };
+      this.saveTurnSnapshot(sessionId, anchor.id, [anchor, m]);
+      if (c.id === candidateId) chosen = m;
+    }
+    if (!chosen) throw new ApiError(400, "risposta non disponibile");
+    msgs.push(chosen);
+    group.status = "selected";
+    group.selected_candidate_id = candidateId;
+    group.resolved_at = now();
+    s.updated_at = now();
+    s.last_status = "succeeded";
+    return {
+      group: structuredClone(group),
+      message: structuredClone(chosen),
+      versions: this.buildTurnVersions(sessionId, msgs, anchorIdx),
+    };
+  }
+
+  async mergeCompareResponses(sessionId: string, groupId: string): Promise<CompareResolveResponse> {
+    const s = this.findSession(sessionId);
+    if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const group = (this.compareGroups.get(sessionId) ?? []).find((g) => g.id === groupId);
+    if (!group) throw new ApiError(404, `confronto ${groupId} non trovato`);
+    const completed = group.candidates.filter((c) => c.status === "succeeded" && c.content.trim());
+    if (completed.length < 2) throw new ApiError(400, "servono almeno due risposte completate");
+    if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
+    const msgs = sessionMessages[sessionId];
+    const anchorIdx = this.resolveTurnAnchor(msgs, group.anchor_message_id);
+    const anchor = msgs[anchorIdx];
+    for (const c of completed) {
+      const m: ChatMessage = {
+        id: nid("msg"),
+        role: "assistant",
+        content: c.content,
+        created_at: c.finished_at ?? now(),
+      };
+      this.saveTurnSnapshot(sessionId, anchor.id, [anchor, m]);
+    }
+    const mergedText = completed.map((c) => c.content).join("\n\n---\n\n");
+    const mergedMsg: ChatMessage = { id: nid("msg"), role: "assistant", content: mergedText, created_at: now() };
+    this.saveTurnSnapshot(sessionId, anchor.id, [anchor, mergedMsg]);
+    msgs.push(mergedMsg);
+    group.status = "merged";
+    group.merged_message_id = mergedMsg.id;
+    group.resolved_at = now();
+    s.updated_at = now();
+    s.last_status = "succeeded";
+    return {
+      group: structuredClone(group),
+      message: structuredClone(mergedMsg),
+      versions: this.buildTurnVersions(sessionId, msgs, anchorIdx),
+    };
   }
 
   async startRun(

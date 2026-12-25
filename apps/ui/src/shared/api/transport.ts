@@ -42,6 +42,8 @@ import type {
   ChatMessage,
   CheckpointInfo,
   CommandAnalysis,
+  CompareGroup,
+  CompareResolveResponse,
   ConfigView,
   ContainerStatus,
   ContextCreate,
@@ -490,6 +492,22 @@ export interface Transport {
     webSearch?: WebSearchMode,
     overrides?: RunOverrides,
   ): Promise<{ run_id: string }>;
+  /** Persisted compare turns for a session (oldest first). */
+  sessionCompares(sessionId: string): Promise<CompareGroup[]>;
+  /** Starts a multi-model compare turn for 2 or 3 ordered inference profiles. */
+  startCompare(
+    sessionId: string,
+    input: string,
+    profileIds: string[],
+    thinking?: ThinkingMode,
+    attachments?: AttachmentUpload[],
+    knowledgeCollections?: string[],
+    webSearch?: WebSearchMode,
+  ): Promise<CompareGroup>;
+  /** Promotes one compare candidate into linear chat history and archives unselected siblings into turn versions. */
+  selectCompareCandidate(sessionId: string, groupId: string, candidateId: string): Promise<CompareResolveResponse>;
+  /** Synthesizes one combined assistant reply from completed compare siblings using the active profile. */
+  mergeCompareResponses(sessionId: string, groupId: string): Promise<CompareResolveResponse>;
   /** An attachment of a stored message (thumbnails, downloads). 404 when it is gone. */
   getAttachment(sessionId: string, attachmentId: string): Promise<AttachmentData>;
   cancelRun(runId: string): Promise<void>;

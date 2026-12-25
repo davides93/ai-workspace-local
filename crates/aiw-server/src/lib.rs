@@ -440,6 +440,9 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/images", get(session_images))
         .route("/api/sessions/{id}/runs", post(start_run).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}/runs/retry", post(retry_run))
+        .route("/api/sessions/{id}/compare", get(session_compares).post(start_compare).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
+        .route("/api/sessions/{id}/compare/{group_id}/select", post(select_compare_candidate))
+        .route("/api/sessions/{id}/compare/{group_id}/merge", post(merge_compare_responses))
         .route("/api/sessions/{id}/checkpoints", get(session_checkpoints))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/checkpoint", get(run_checkpoint))
@@ -1666,6 +1669,50 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
         "run_id": s.engine.start_run_with_overrides(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), None, b.knowledge_collections, overrides).await?
     }))
 }
+#[derive(Deserialize)]
+struct CompareBody {
+    #[serde(default)]
+    input: String,
+    #[serde(default)]
+    profile_ids: Vec<String>,
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    attachments: Vec<aiw_core::api::AttachmentUpload>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
+}
+async fn session_compares(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::CompareGroup>> {
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_compares(&id)).await.map_err(Error::other)??;
+    ok(out)
+}
+async fn start_compare(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<CompareBody>,
+) -> ApiResult<aiw_core::api::CompareGroup> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine
+        .start_compare(&id, b.input, b.profile_ids, b.thinking, b.web_search, b.attachments, Some(origin), b.knowledge_collections)
+        .await?)
+}
+async fn select_compare_candidate(
+    State(s): State<AppState>,
+    Path((id, group_id)): Path<(String, String)>,
+    Json(b): Json<aiw_core::api::SelectCompareRequest>,
+) -> ApiResult<aiw_core::api::CompareResolveResponse> {
+    ok(s.engine.select_compare_candidate(&id, &group_id, &b.candidate_id).await?)
+}
+async fn merge_compare_responses(
+    State(s): State<AppState>,
+    Path((id, group_id)): Path<(String, String)>,
+) -> ApiResult<aiw_core::api::CompareResolveResponse> {
+    ok(s.engine.merge_compare_responses(&id, &group_id).await?)
+}
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
     let e = s.engine.clone();
     let out = tokio::task::spawn_blocking(move || e.attachment_data(&id, &att)).await.map_err(Error::other)??;
@@ -2694,6 +2741,8 @@ mod tests_browser;
 mod tests_channels;
 #[cfg(test)]
 mod tests_chat_io;
+#[cfg(test)]
+mod tests_compare;
 #[cfg(test)]
 mod tests_errors;
 #[cfg(test)]

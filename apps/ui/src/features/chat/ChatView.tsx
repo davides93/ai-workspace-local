@@ -380,6 +380,7 @@ export function ChatView() {
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [focusModelTick, setFocusModelTick] = useState(0);
+  const [compareProfileIds, setCompareProfileIds] = useState<string[]>([]);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -547,6 +548,7 @@ export function ChatView() {
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     setActiveCitation(null);
+    setCompareProfileIds([]);
   }, [openId, clearAttachments]);
 
   // A message that does not start goes back to the chat it was written in. A chat left while a message waits keeps
@@ -573,6 +575,43 @@ export function ChatView() {
         setAside(draftKey, { files: peekAttachments(), collections: chosen.current });
     };
   }, [draftKey, setInput, peekAttachments, restoreAttachments]);
+
+  const primaryProfileId = profile?.id ?? profileId;
+  useEffect(() => {
+    if (!primaryProfileId) return;
+    setCompareProfileIds((prev) =>
+      prev.includes(primaryProfileId) ? prev.filter((id) => id !== primaryProfileId) : prev,
+    );
+  }, [primaryProfileId]);
+
+  const toggleCompareProfile = useCallback(
+    (id: string) => {
+      if (id === primaryProfileId) return;
+      setCompareProfileIds((prev) => {
+        if (prev.includes(id)) return prev.filter((x) => x !== id);
+        if (prev.length >= 2) return prev;
+        return [...prev, id];
+      });
+    },
+    [primaryProfileId],
+  );
+  const clearCompare = useCallback(() => setCompareProfileIds([]), []);
+  const handleSelectCompareCandidate = useCallback(
+    (groupId: string, candidateId: string) => {
+      void conv.selectCompareCandidate(groupId, candidateId).then((ok) => {
+        if (ok) setCompareProfileIds([]);
+      });
+    },
+    [conv.selectCompareCandidate],
+  );
+  const handleMergeCompare = useCallback(
+    (groupId: string) => {
+      void conv.mergeCompareResponses(groupId).then((ok) => {
+        if (ok) setCompareProfileIds([]);
+      });
+    },
+    [conv.mergeCompareResponses],
+  );
 
   useEffect(() => {
     setSelectedCollectionIds((prev) => {
@@ -731,8 +770,12 @@ export function ChatView() {
     selectedAgent,
     lazySending,
     running: conv.running,
+    compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    sendCompare: conv.sendCompare,
+    compareProfileIds,
+    primaryProfileId,
     reasons,
     thinking,
     webSearch,
@@ -754,8 +797,12 @@ export function ChatView() {
     selectedAgent,
     lazySending,
     running: conv.running,
+    compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    sendCompare: conv.sendCompare,
+    compareProfileIds,
+    primaryProfileId,
     reasons,
     thinking,
     webSearch,
@@ -779,10 +826,14 @@ export function ChatView() {
       selectedAgent: curSelectedAgent,
       lazySending: curLazySending,
       running: curRunning,
+      compareRunning: curCompareRunning,
       hasOpenPrompt: curHasOpenPrompt,
       sendConv,
       reasons: curReasons,
       thinking: curThinking,
+      sendCompare,
+      compareProfileIds: curCompareIds,
+      primaryProfileId: curPrimaryProfileId,
       webSearch: curWebSearch,
       activeWebSearch: curActiveWebSearch,
       api: curApi,
@@ -861,7 +912,7 @@ export function ChatView() {
       })();
       return;
     }
-    if (curLazySending || (curRunning && !curHasOpenPrompt)) return;
+    if (curLazySending || curCompareRunning || (curRunning && !curHasOpenPrompt)) return;
     // The approval mode just chosen is still being saved: the message stays in the box until it is.
     const hold = holdStart(curQc, curOpenId);
     if (hold === false) return;
@@ -888,12 +939,12 @@ export function ChatView() {
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
     // A message that could not start gives its text, files, and selected collections back.
-    void sendConv(
-      rawText,
-      () => giveBack(curDraftKey, { text: rawText, files, collections: pickedIds }),
-      files,
-      pickedIds,
-    );
+    const restore = () => giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
+    if (curCompareIds.length > 0 && curPrimaryProfileId) {
+      void sendCompare(rawText, [curPrimaryProfileId, ...curCompareIds], restore, files, pickedIds);
+      return;
+    }
+    void sendConv(rawText, restore, files, pickedIds);
   }, []);
 
   const sendInNewBranch = useCallback(() => {
@@ -1272,6 +1323,31 @@ export function ChatView() {
     }),
     [webSearch, setWebSearch, searchProviderOff, webSearchDisabledReason],
   );
+  const anyRunning = conv.running || conv.compareRunning;
+  const headerCompare = useMemo(
+    () =>
+      openId && !isTemporary && !sessionTeamId && (profiles.data?.length ?? 0) > 0
+        ? {
+            activeIds: compareProfileIds,
+            profiles: profiles.data ?? [],
+            primaryProfileId,
+            disabled: anyRunning,
+            onToggleProfile: toggleCompareProfile,
+            onClear: clearCompare,
+          }
+        : undefined,
+    [
+      openId,
+      isTemporary,
+      sessionTeamId,
+      profiles.data,
+      compareProfileIds,
+      primaryProfileId,
+      anyRunning,
+      toggleCompareProfile,
+      clearCompare,
+    ],
+  );
   const inspector = !simple ? (
     <InspectorBody
       runState={conv.runState}
@@ -1281,10 +1357,12 @@ export function ChatView() {
       runtime={activeRuntime}
       session={active}
       pending={conv.pending}
-      running={conv.running || lazySending}
+      running={anyRunning || lazySending}
       respondingId={conv.respondingId}
       compactAt={compactAt}
       focusModelTick={focusModelTick}
+      compareIds={compareProfileIds}
+      onToggleCompareProfile={openId && !isTemporary && !sessionTeamId ? toggleCompareProfile : undefined}
       onPatchSession={openId ? handlePatchSession : undefined}
       onRespond={conv.respond}
     />
@@ -1315,9 +1393,10 @@ export function ChatView() {
               idleTtlMinutes={activeRuntime?.managed ? idleTtlMinutes : undefined}
               routingMode={headerRoutingMode}
               usage={conv.runState.usage}
-              running={conv.running}
+              running={anyRunning}
               simple={simple}
               temporary={headerTemporary}
+              compare={headerCompare}
               onOpenMenu={simple ? openMenu : undefined}
               onOpenOptions={simple ? openOptionsDialog : undefined}
               onOpenModelControls={!simple ? openModelControls : undefined}
@@ -1375,7 +1454,7 @@ export function ChatView() {
                 items={conv.items}
                 state={logState}
                 onRetry={listFailed ? () => void sessions.refetch() : conv.reload}
-                busy={conv.running}
+                busy={anyRunning}
                 respondingId={conv.respondingId}
                 onRespond={conv.respond}
                 onAction={conv.sendAction}
@@ -1409,6 +1488,11 @@ export function ChatView() {
                     ? (messageId, versionId) => void conv.switchVersion(messageId, versionId)
                     : undefined
                 }
+                compares={conv.compares}
+                compareResolving={conv.compareResolving}
+                onStopCompareCandidate={conv.stopCompareCandidate}
+                onSelectCompareCandidate={handleSelectCompareCandidate}
+                onMergeCompare={handleMergeCompare}
                 footer={
                   memoryToConfirm && !conv.running ? (
                     <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} />
@@ -1530,8 +1614,8 @@ export function ChatView() {
               onChange={setInput}
               onSend={send}
               onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined}
-              onStop={conv.stop}
-              running={conv.running}
+              onStop={conv.compareRunning ? conv.stopAllCompares : conv.stop}
+              running={anyRunning}
               waitingPrompt={conv.hasOpenPrompt}
               disabled={
                 openId
