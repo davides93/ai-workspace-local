@@ -2,6 +2,9 @@
 
 ## Non rilasciato
 
+- **Accessibilità del selettore documenti nel composer.** Quando il selettore delle raccolte si apre esternamente (per esempio dalla chat vuota), il focus entra automaticamente nell'elenco o nel pulsante «Gestisci documenti» senza che il campo di testo lo riprenda; `Shift+Tab` chiude il popover quando il focus esce dal dialogo e il pulsante di rimozione dei chip rispetta la dimensione minima di 24×24 px (40×40 px su schermi touch).
+- **Chat semplice: nessun avviso di pausa quando l'automazione è spenta.** `ProactiveStrip` non mostra più i banner di batteria, orari di silenzio o budget giornaliero quando `proactive.level` è `off` e non ci sono lavori in background aperti, routine in pausa o workflow pianificati attivi; gli avvisi reali (`workflow_skipped_reason`, kill switch, riepiloghi, proposte, lavori o routine in pausa) e `AutomationSafetyBar` restano invariati.
+- **Barra laterale: pulsante «Altro» in modalità Semplice e icone dei gruppi su tablet.** Il pulsante «Altro» con il badge delle proposte torna sempre visibile nella barra laterale desktop in modalità Semplice (Panoramica, Chat, Assistenti, Modelli e Impostazioni), mentre su tablet (701–1100 px) i gruppi collassati in modalità Sviluppatore mostrano icone distinte, conteggio delle sezioni e tooltip al passaggio del puntatore o da tastiera.
 - **Ripresa indicizzata per sequenza su SSE, AG-UI, Tauri e retry manuale.** Riconnessioni SSE (`?after=` / `Last-Event-ID`), recupero AG-UI (`follow_run` / `RecvError::Lagged`), comando Tauri `aiw_run_events` e il pulsante «Riprova» nella chat leggono ora solo gli eventi non ancora consegnati (`Store::events_from` su `PRIMARY KEY(run_id, seq)`, `TemporarySessions::run_events_from`, `Engine::run_events_from`) invece di riclonare o decodificare l'intera cronologia del run.
 
 ## 0.5.0-beta.18 - pre-release
