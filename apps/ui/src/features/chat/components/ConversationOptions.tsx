@@ -26,6 +26,7 @@ import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from ".
 import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
 import { useSystem } from "../../../shared/query/system";
 import { Button, Icon, IconButton, Input, Meter, Select, Sheet } from "../../../shared/ui";
+import { autoLabel, isAutoProfile } from "../../models/model/adviser";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
@@ -48,6 +49,8 @@ export function ConversationOptions({
   session,
   profile,
   runtime = null,
+  profileId,
+  modelStatus,
   role,
   memoryFit,
   agent,
@@ -71,6 +74,10 @@ export function ConversationOptions({
   session?: Session | null;
   profile: InferenceProfile | null;
   runtime?: RuntimeInfo | null;
+  /** Effective profile id (e.g. `auto:agent`), used when `profile` is unresolved and to decide switcher visibility. */
+  profileId?: string;
+  /** Unresolved model status text (e.g. from `autoSummary`), shown when `profile` is `null`. */
+  modelStatus?: string;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
   /** Set when the model will not run comfortably on this device (not enough free memory). */
@@ -88,7 +95,7 @@ export function ConversationOptions({
     lockReason?: "provider_off" | "strict_privacy" | "local_only";
   };
   voice?: VoiceController;
-  /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
+  /** Profiles the conversation can switch to; offered whenever at least one selectable alternative exists. */
   models?: InferenceProfile[];
   /** Profile chosen for this conversation (absent: the agent's own) and what to do when another is picked (`null`: back to the agent's). */
   chosenProfile?: string;
@@ -137,6 +144,17 @@ export function ConversationOptions({
   const ctxUsed = usage?.context_used ?? 0;
   const ctxPct = ctxMax && ctxMax > 0 ? ctxUsed / ctxMax : 0;
   const showContextSection = !!usage || (!!ctxMax && ctxMax > 0);
+  const effectiveProfileId = chosenProfile ?? profileId ?? agent?.inference_profile ?? profile?.id;
+  const defaultProfileId = agent?.inference_profile;
+  const unresolvedAutoLabel = !profile ? autoLabel(effectiveProfileId) : undefined;
+  const canSwitchModel =
+    !!onChooseProfile &&
+    !!models &&
+    models.length > 0 &&
+    (models.length > 1 ||
+      isAutoProfile(effectiveProfileId) ||
+      effectiveProfileId !== models[0].id ||
+      (!!chosenProfile && defaultProfileId !== models[0].id));
 
   useEffect(() => {
     if (!renaming && restoreRenameFocusRef.current) {
@@ -238,48 +256,60 @@ export function ConversationOptions({
     <>
       <Sheet title={t("chat.opzioni_conversazione")} onClose={onClose} footer={footer}>
         <div className="stack stack-lg ws-options">
-          {profile && (
-            <div className="stack stack-sm">
-              <span className="eyebrow">{t("chat.opz_modello")}</span>
-              <div className="ws-option-row">
-                <Icon name="cube" size={16} />
-                <b>{role ?? profile.name}</b>
-                {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
-              </div>
-              {memoryFit && (
-                <p
-                  className={`text-sm ${memoryFit.fit === "no" ? "field-error" : "muted"}`}
-                  role="status"
-                  data-testid="conv-memory-fit"
-                >
-                  <Icon name="alert" size={14} /> <b>{memoryFit.title}</b>
-                  {memoryFit.detail ? ` ${memoryFit.detail}` : ""} {t("chat.opz_memoria_consiglio")}
-                </p>
-              )}
-              {models && models.length > 1 && onChooseProfile && (
+          <div className="stack stack-sm" data-testid="conv-model-section">
+            <span className="eyebrow">{t("chat.opz_modello")}</span>
+            <div className="ws-option-row">
+              <Icon name="cube" size={16} />
+              {profile ? (
                 <>
-                  <label className="eyebrow" htmlFor="ws-opt-model">
-                    {t("chat.opz_modello_cambia")}
-                  </label>
-                  <Select
-                    id="ws-opt-model"
-                    disabled={preparingChat}
-                    value={chosenProfile ?? ""}
-                    onChange={(e) => onChooseProfile(e.target.value || null)}
-                  >
-                    <option value="">{t("chat.opz_modello_default")}</option>
-                    {models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </Select>
-                  <span className="muted text-sm">{t("chat.opz_modello_cambia_hint")}</span>
+                  <b>{role ?? profile.name}</b>
+                  {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
+                </>
+              ) : (
+                <>
+                  <b>{t("chat.opz_nessun_modello_attivo")}</b>
+                  {unresolvedAutoLabel && <span className="muted text-xs ellipsis">{unresolvedAutoLabel}</span>}
                 </>
               )}
-              <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
             </div>
-          )}
+            {!profile && (
+              <p className="muted text-sm" role="status" data-testid="conv-model-unresolved">
+                {modelStatus ?? t("chat.opz_nessun_modello_nota")}
+              </p>
+            )}
+            {memoryFit && (
+              <p
+                className={`text-sm ${memoryFit.fit === "no" ? "field-error" : "muted"}`}
+                role="status"
+                data-testid="conv-memory-fit"
+              >
+                <Icon name="alert" size={14} /> <b>{memoryFit.title}</b>
+                {memoryFit.detail ? ` ${memoryFit.detail}` : ""} {t("chat.opz_memoria_consiglio")}
+              </p>
+            )}
+            {canSwitchModel && (
+              <>
+                <label className="eyebrow" htmlFor="ws-opt-model">
+                  {t("chat.opz_modello_cambia")}
+                </label>
+                <Select
+                  id="ws-opt-model"
+                  disabled={preparingChat}
+                  value={chosenProfile ?? ""}
+                  onChange={(e) => onChooseProfile(e.target.value || null)}
+                >
+                  <option value="">{t("chat.opz_modello_default")}</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </Select>
+                <span className="muted text-sm">{t("chat.opz_modello_cambia_hint")}</span>
+              </>
+            )}
+            {profile && <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>}
+          </div>
           {showContextSection && (
             <div className="stack stack-sm ws-options-context" data-testid="conv-context-section">
               <div className="ws-options-context-head">

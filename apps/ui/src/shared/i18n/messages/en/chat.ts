@@ -381,6 +381,10 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.opzioni_conversazione": "Conversation options",
   "chat.opz_modello": "Model",
   "chat.opz_modello_hint": "The model that answers in this conversation.",
+  "chat.opz_nessun_modello": "No model",
+  "chat.opz_nessun_modello_attivo": "No model active",
+  "chat.opz_nessun_modello_nota":
+    "No model is currently active for this conversation. Choose a configured profile below or download a model in Models.",
   "chat.opz_memoria_no": "This model does not fit in the free memory.",
   "chat.opz_memoria_stretta": "This model only just fits.",
   "chat.opz_memoria_consiglio": "Pick a smaller one below, or close other apps.",

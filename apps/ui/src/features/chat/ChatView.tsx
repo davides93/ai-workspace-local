@@ -54,7 +54,7 @@ import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useMcpPrompts } from "../mcp/api";
 import { McpPromptPicker } from "../mcp/McpPromptPicker";
 import { useModels, useRecommend } from "../models/api";
-import { autoProfileFromAdvice, isAutoProfile } from "../models/model/adviser";
+import { autoProfileFromAdvice, autoSummary, isAutoProfile } from "../models/model/adviser";
 import { useRuntimeAction, useRuntimes } from "../runtimes/api";
 import { useConfig } from "../settings/api";
 import {
@@ -1803,6 +1803,8 @@ export function ChatView() {
               session={active}
               profile={profile}
               runtime={activeRuntime}
+              profileId={profileId}
+              modelStatus={!profile && profileId ? autoSummary(profileId, recommend.data) : undefined}
               role={profileRoleLabel(profile, models.data ?? [])}
               agent={agent}
               usage={conv.runState.usage}

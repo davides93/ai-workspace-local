@@ -666,4 +666,55 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(location.hash).toBe("#/chat?temporary-chat=true"));
     expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
   });
+
+  it("keeps Simple-mode options pill and model switcher accessible when auto:agent resolves to null with one stored profile", async () => {
+    class NoLocalModelMock extends MockTransport {
+      override async agents() {
+        const list = await super.agents();
+        return list.map((a) => (a.id === "assistant" ? { ...a, inference_profile: "auto:agent" } : a));
+      }
+      override async profiles() {
+        const list = await super.profiles();
+        return list.slice(0, 1);
+      }
+      override async recommend() {
+        const rec = await super.recommend();
+        return {
+          ...rec,
+          agent: { ...rec.agent, installed: null },
+        };
+      }
+    }
+    const api = new NoLocalModelMock();
+    const [onlyProfile] = await api.profiles();
+    const ses = await api.createSession({ agent_id: "assistant", title: "Cloud-first chat" });
+    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "simple", api });
+
+    const meta = await screen.findByRole("list", { name: "Come lavora questa sessione" });
+    const optionsBtn = within(meta).getByRole("button", { name: /^Opzioni della conversazione/ });
+    expect(optionsBtn).toHaveClass("ws-model-btn");
+    expect(optionsBtn).toHaveTextContent("Nessun modello");
+
+    await user.click(optionsBtn);
+    const dialog = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+    expect(within(dialog).getByTestId("conv-model-section")).toHaveTextContent("Nessun modello attivo");
+    expect(within(dialog).getByTestId("conv-model-unresolved")).toHaveTextContent(/Nessun modello/i);
+
+    const modelSelect = within(dialog).getByLabelText("Cambia modello");
+    expect(modelSelect).toHaveValue("");
+    await user.selectOptions(modelSelect, onlyProfile.id);
+
+    await waitFor(async () => {
+      const updated = await api.getSession(ses.id);
+      expect(updated.profile).toBe(onlyProfile.id);
+    });
+    expect(within(dialog).getByLabelText("Cambia modello")).toHaveValue(onlyProfile.id);
+
+    // Reverting to the assistant default clears the session profile override while keeping the selector accessible.
+    await user.selectOptions(within(dialog).getByLabelText("Cambia modello"), "");
+    await waitFor(async () => {
+      const reverted = await api.getSession(ses.id);
+      expect(reverted.profile).toBeUndefined();
+    });
+  });
 });
