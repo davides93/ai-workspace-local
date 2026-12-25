@@ -46,6 +46,23 @@ describe("gallery", () => {
     expect(findInstalled(small, [local(), m])).toBe(m);
     expect(findInstalled(small, [local({ path: "/a/other.gguf" })])).toBeUndefined();
     expect(findInstalled(apple, [m])).toBeUndefined();
+
+    // Case-insensitive filename match
+    const lower = local({ id: "lower", path: "models\\gemma-3-1b-it-q4_k_m.gguf" });
+    expect(findInstalled(small, [lower])).toBe(lower);
+
+    // Fallback by HF source + quant when path is omitted
+    const bySource = local({ id: "src", source: "hf:unsloth/gemma-3-1b-it-GGUF", quant: "Q4_K_M" });
+    expect(findInstalled(small, [bySource])).toBe(bySource);
+
+    // Whole-repo MLX entry (`source.file === ""`)
+    const mlxEntry = catalogEntry({
+      id: "mlx-1",
+      format: "mlx",
+      source: { kind: "hf", repo: "mlx-community/Qwen3-4B-4bit", file: "" },
+    });
+    const mlxLocal = local({ id: "mlx-local", format: "mlx", source: "hf:mlx-community/Qwen3-4B-4bit@main#repo" });
+    expect(findInstalled(mlxEntry, [mlxLocal])).toBe(mlxLocal);
   });
   it("finds the system model by id", () => {
     const m = local({ id: "apple-fm-system", origin: "system" });
