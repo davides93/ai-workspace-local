@@ -249,35 +249,6 @@ async fn attach_endpoint(endpoint: &str) -> Result<String> {
     Ok(ws.to_string())
 }
 
-/// Sets Chrome's `net.network_prediction_options` preference to `2` (`NETWORK_PREDICTION_NEVER`)
-/// in `<profile_dir>/Default/Preferences`, preserving any existing preferences.
-/// Without this, Chrome's `LoadingPredictor` can open speculative TCP connections to a target host
-/// on navigation/popup start before `Fetch.requestPaused` aborts the HTTP request.
-fn disable_network_prediction(profile_dir: &std::path::Path) {
-    let default_dir = profile_dir.join("Default");
-    if std::fs::create_dir_all(&default_dir).is_err() {
-        return;
-    }
-    let prefs_path = default_dir.join("Preferences");
-    let mut root = std::fs::read_to_string(&prefs_path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| v.is_object())
-        .unwrap_or_else(|| json!({}));
-    if let Some(obj) = root.as_object_mut() {
-        let net = obj.entry("net").or_insert_with(|| json!({}));
-        if !net.is_object() {
-            *net = json!({});
-        }
-        if let Some(net_obj) = net.as_object_mut() {
-            net_obj.insert("network_prediction_options".into(), json!(2));
-        }
-    }
-    if let Ok(bytes) = serde_json::to_vec(&root) {
-        let _ = crate::atomic::write_atomic(&prefs_path, &bytes);
-    }
-}
-
 pub fn find_chrome() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("AIW_CHROME") {
         return Some(PathBuf::from(p));
@@ -417,9 +388,6 @@ impl BrowserManager {
         }
         let bin = find_chrome().ok_or_else(|| Error::Unsupported("nessun browser Chrome/Edge/Chromium trovato".into()))?;
         std::fs::create_dir_all(&self.profile_dir)?;
-        // Disable Chrome's speculative preconnect/preloading so navigations blocked by the network
-        // policy (`Fetch.requestPaused`) never open speculative TCP sockets to private/blocked hosts.
-        disable_network_prediction(&self.profile_dir);
         let port_file = self.profile_dir.join("DevToolsActivePort");
         let _ = std::fs::remove_file(&port_file);
         let mut args = vec![

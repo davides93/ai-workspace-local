@@ -1608,22 +1608,3 @@ async fn real_attach_to_a_chrome_the_person_started() {
     assert!(child.try_wait().unwrap().is_none(), "the person's Chrome is still running");
     let _ = child.kill().await;
 }
-
-#[test]
-fn disable_network_prediction_sets_and_preserves_prefs() {
-    let dir = tempfile::tempdir().unwrap();
-    let prefs_path = dir.path().join("Default").join("Preferences");
-
-    // Fresh profile: creates Default/Preferences with network_prediction_options = 2.
-    disable_network_prediction(dir.path());
-    let first: Value = serde_json::from_str(&std::fs::read_to_string(&prefs_path).unwrap()).unwrap();
-    assert_eq!(first["net"]["network_prediction_options"], json!(2));
-
-    // Existing profile: preserves unrelated keys and overwrites network_prediction_options.
-    std::fs::write(&prefs_path, r#"{"browser":{"theme":"dark"},"net":{"network_prediction_options":0,"other":true}}"#).unwrap();
-    disable_network_prediction(dir.path());
-    let second: Value = serde_json::from_str(&std::fs::read_to_string(&prefs_path).unwrap()).unwrap();
-    assert_eq!(second["browser"]["theme"], json!("dark"));
-    assert_eq!(second["net"]["other"], json!(true));
-    assert_eq!(second["net"]["network_prediction_options"], json!(2));
-}
