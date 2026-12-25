@@ -5,7 +5,7 @@ const ApiContext = createContext<Transport | null>(null);
 
 /** Gives the whole tree the transport picked at boot. */
 export function ApiProvider({ api, children }: { api: Transport; children?: ReactNode }) {
-  return <ApiContext.Provider value={api}>{children}</ApiContext.Provider>;
+  return <ApiContext value={api}>{children}</ApiContext>;
 }
 
 /** The active transport (Tauri IPC, HTTP+SSE or the demo mock), or null when rendered outside `ApiProvider` (e.g. isolated unit tests). */

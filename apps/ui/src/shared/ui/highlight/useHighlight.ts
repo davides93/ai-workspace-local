@@ -20,10 +20,11 @@ export function loadHighlighter(): Promise<Engine> {
 }
 
 /**
- * The coloured runs of a code block, or `null` while it stays plain: the language has no grammar, or the grammars have not
- * arrived yet (the block is shown plain first and coloured when they do; the text does not change, so nothing moves).
+ * The coloured runs of a code block, or `null` while it stays plain: highlighting is disabled (e.g. while streaming), the
+ * language has no grammar, or the grammars have not arrived yet (the block is shown plain first and coloured when they do;
+ * the text does not change, so nothing moves).
  */
-export function useHighlight(code: string, lang: string | undefined): Token[] | null {
+export function useHighlight(code: string, lang: string | undefined, enabled = true): Token[] | null {
   const grammar = grammarFor(lang);
   const [loaded, setLoaded] = useState<Engine | undefined>(engine);
   useEffect(() => {
@@ -40,8 +41,8 @@ export function useHighlight(code: string, lang: string | undefined): Token[] | 
     };
   }, [grammar, loaded]);
   return useMemo(() => {
-    if (!grammar || !loaded) return null;
+    if (!enabled || !grammar || !loaded) return null;
     const tokens = loaded.tokenize(code, grammar);
     return tokens.some((t) => t.k !== null) ? tokens : null;
-  }, [grammar, loaded, code]);
+  }, [enabled, grammar, loaded, code]);
 }

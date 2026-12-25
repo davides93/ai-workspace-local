@@ -235,7 +235,7 @@ interface RouteState {
 const RouteContext = createContext<RouteState>({ params: {}, query: {} });
 
 /** Wraps the rendered view so it can read the params and query of its own route. */
-export const RouteProvider = RouteContext.Provider;
+export const RouteProvider = RouteContext;
 
 /** `:param` values of the current route (`sessionId` of `/chat/:sessionId?`). */
 export const useParams = (): Params => useContext(RouteContext).params;
