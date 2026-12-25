@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { KbCollection } from "../../../shared/api/types";
-import { renderIn, screen } from "../../../test-utils/render";
+import { t } from "../../../shared/i18n";
+import { fireEvent, renderIn, screen } from "../../../test-utils/render";
 import { CollectionDetailPanel } from "./CollectionDetailPanel";
 
 const baseCollection: KbCollection = {
@@ -10,6 +11,10 @@ const baseCollection: KbCollection = {
   documents: 0,
   chunks: 0,
   embedded_chunks: 0,
+  chunk_size: 1200,
+  chunk_overlap: 150,
+  top_k: 5,
+  min_similarity: 0.25,
   created_at: "2026-01-01T00:00:00Z",
 };
 
@@ -41,6 +46,10 @@ describe("CollectionDetailPanel", () => {
       documents: 1,
       chunks: 4,
       embedded_chunks: 4,
+      chunk_size: 1200,
+      chunk_overlap: 150,
+      top_k: 5,
+      min_similarity: 0.25,
     };
     const { container } = renderIn(
       <CollectionDetailPanel collection={withMeta} jobs={[]} local developer={false} showHeading={false} />,
@@ -62,5 +71,12 @@ describe("CollectionDetailPanel", () => {
       <CollectionDetailPanel collection={baseCollection} jobs={[]} local={false} developer={false} showHeading />,
     );
     expect(screen.queryByLabelText("Percorso della cartella")).toBeNull();
+  });
+
+  it("opens the search settings of the collection from the heading", async () => {
+    renderIn(<CollectionDetailPanel collection={baseCollection} jobs={[]} local developer={false} showHeading />);
+    fireEvent.click(screen.getByRole("button", { name: t("documents.rag_settings") }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByLabelText(t("documents.rag_chunk_size"))).toHaveValue(1200);
   });
 });

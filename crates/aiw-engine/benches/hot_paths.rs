@@ -135,7 +135,7 @@ fn kb_fixture(rt: &tokio::runtime::Runtime, docs: usize, doc_bytes: usize) -> Kb
         })
         .await
         .unwrap();
-        let col = engine.kb_create_collection(KbCollectionCreate { name: "bench".into(), description: None }).unwrap();
+        let col = engine.kb_create_collection(KbCollectionCreate { name: "bench".into(), ..Default::default() }).unwrap();
         add_folder(&engine, &col.id, corpus.path()).await;
         engine
     });
@@ -182,7 +182,7 @@ fn kb_ingest(c: &mut Criterion) {
                     })
                     .await
                     .unwrap();
-                    let col = e.kb_create_collection(KbCollectionCreate { name: "bench".into(), description: None }).unwrap();
+                    let col = e.kb_create_collection(KbCollectionCreate { name: "bench".into(), ..Default::default() }).unwrap();
                     (e, col.id)
                 });
                 (engine, id, data, ws)

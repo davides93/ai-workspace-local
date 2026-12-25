@@ -186,7 +186,7 @@ async fn limits_are_those_of_chat_attachments_and_errors_are_in_italian() {
 #[tokio::test]
 async fn a_path_is_read_only_for_this_device_and_a_remote_one_can_still_send_files() {
     let (app, e, _d, _w) = super::tests::app().await;
-    let c = e.kb_create_collection(KbCollectionCreate { name: "Locale".into(), description: None }).unwrap();
+    let c = e.kb_create_collection(KbCollectionCreate { name: "Locale".into(), ..Default::default() }).unwrap();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.md"), "# A\n\nTesto sul gatto.").unwrap();
     let uri = format!("/api/kb/collections/{}/documents", c.id);
@@ -373,7 +373,7 @@ async fn the_embeddings_endpoint_enforces_routing_mode_for_remote_runtimes() {
 #[tokio::test]
 async fn watched_folders_http_crud_and_remote_denial() {
     let (app, e, _d, _w) = super::tests::app().await;
-    let c = e.kb_create_collection(KbCollectionCreate { name: "Watched".into(), description: None }).unwrap();
+    let c = e.kb_create_collection(KbCollectionCreate { name: "Watched".into(), ..Default::default() }).unwrap();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("note.md"), "# Note\n\nAlpha beta gamma.").unwrap();
 
@@ -426,4 +426,59 @@ async fn watched_folders_http_crud_and_remote_denial() {
     let (st, _, empty) = send(&app, "GET", &folders_uri, Some([127, 0, 0, 1]), None, None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(empty.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rag_settings_patch_search_and_force_rechunk_reindex_over_http() {
+    let (app, e, _d, _w) = super::tests::app().await;
+    let (st, created) = dispatch(app.clone(), "POST", "/api/kb/collections", Some(json!({"name": "Manuali"}))).await;
+    assert_eq!(st, 200, "{created}");
+    let cid = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["chunk_size"], 1200);
+    assert_eq!(created["chunk_overlap"], 150);
+    assert_eq!(created["top_k"], 5);
+    assert_eq!(created["min_similarity"], 0.25);
+
+    // Invalid RAG settings return 400.
+    let (st, err) =
+        dispatch(app.clone(), "PATCH", &format!("/api/kb/collections/{cid}"), Some(json!({"chunk_size": 400, "chunk_overlap": 400}))).await;
+    assert_eq!(st, 400, "{err}");
+
+    // Add a local file from disk.
+    let dir = tempfile::tempdir().unwrap();
+    let body = (0..6).map(|i| format!("sezione{i} alfa {}", "parola ".repeat(70))).collect::<Vec<_>>().join("\n\n");
+    let file_path = dir.path().join("manuale.txt");
+    std::fs::write(&file_path, &body).unwrap();
+    let (st, _) =
+        dispatch(app.clone(), "POST", &format!("/api/kb/collections/{cid}/documents"), Some(json!({"path": file_path.to_string_lossy()})))
+            .await;
+    assert_eq!(st, 200);
+    idle(&e).await;
+    let chunks_before = e.kb_documents(&cid).unwrap()[0].chunks;
+
+    // Patch RAG settings to smaller chunks and top_k=2.
+    let (st, patched) = dispatch(
+        app.clone(),
+        "PATCH",
+        &format!("/api/kb/collections/{cid}"),
+        Some(json!({"chunk_size": 300, "chunk_overlap": 30, "top_k": 2, "min_similarity": 0.3})),
+    )
+    .await;
+    assert_eq!(st, 200, "{patched}");
+    assert_eq!(patched["chunk_size"], 300);
+    assert_eq!(patched["chunk_overlap"], 30);
+    assert_eq!(patched["top_k"], 2);
+
+    // Reindex with force_rechunk=true re-chunks unchanged local files.
+    let (st, reindexed) =
+        dispatch(app.clone(), "POST", &format!("/api/kb/collections/{cid}/reindex"), Some(json!({"force_rechunk": true}))).await;
+    assert_eq!(st, 200, "{reindexed}");
+    idle(&e).await;
+    let chunks_after = e.kb_documents(&cid).unwrap()[0].chunks;
+    assert!(chunks_after > chunks_before, "force_rechunk should increase passage count: {chunks_after} vs {chunks_before}");
+
+    // Search omitting max_results uses the collection's saved top_k=2.
+    let (st, found) = dispatch(app.clone(), "POST", "/api/kb/search", Some(json!({"query": "alfa", "collection": cid}))).await;
+    assert_eq!(st, 200, "{found}");
+    assert_eq!(found["hits"].as_array().unwrap().len(), 2);
 }

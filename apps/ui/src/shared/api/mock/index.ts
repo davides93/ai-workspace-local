@@ -72,6 +72,7 @@ import type {
   InstallPlan,
   KbCollectionCreate,
   KbCollectionPatch,
+  KbReindexBody,
   KbSearchBody,
   KbWatchedFolderCreate,
   KbWatchedFolderPatch,
@@ -1768,8 +1769,8 @@ export class MockTransport implements Transport {
   async fetchKbUrl(url: string) {
     return kb.fetchUrl(url);
   }
-  async reindexKbCollection(collectionId: string) {
-    return kb.reindex(collectionId);
+  async reindexKbCollection(collectionId: string, body?: KbReindexBody) {
+    return kb.reindex(collectionId, body);
   }
   async deleteKbDocument(id: string) {
     kb.deleteDocument(id);

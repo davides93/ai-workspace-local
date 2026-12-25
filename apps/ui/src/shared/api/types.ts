@@ -1142,16 +1142,36 @@ export interface KbCollection {
   chunks: number;
   /** Passages that also have a vector for the current embedding model. */
   embedded_chunks: number;
+  /** Target passage size in characters (200..=4000). */
+  chunk_size: number;
+  /** Overlap in characters repeated between consecutive passages (0..chunk_size). */
+  chunk_overlap: number;
+  /** Default maximum number of passages returned per search (1..=30). */
+  top_k: number;
+  /** Minimum cosine similarity threshold for semantic retrieval (0.0..=1.0). */
+  min_similarity: number;
 }
 
 export interface KbCollectionCreate {
   name: string;
   description?: string;
+  chunk_size?: number;
+  chunk_overlap?: number;
+  top_k?: number;
+  min_similarity?: number;
 }
 
 export interface KbCollectionPatch {
   name?: string;
   description?: string;
+  chunk_size?: number;
+  chunk_overlap?: number;
+  top_k?: number;
+  min_similarity?: number;
+}
+
+export interface KbReindexBody {
+  force_rechunk?: boolean;
 }
 
 export type KbDocumentStatus = "indexing" | "ready" | "failed";

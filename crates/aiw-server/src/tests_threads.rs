@@ -938,8 +938,8 @@ async fn rest_replay_reloads_attachments_and_preserves_or_overrides_scoping() {
     e.set_config("global", "search.provider", json!("duckduckgo")).unwrap();
     e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
 
-    let col_a = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "rest_alpha".into(), description: None }).unwrap();
-    let col_b = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "rest_beta".into(), description: None }).unwrap();
+    let col_a = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "rest_alpha".into(), ..Default::default() }).unwrap();
+    let col_b = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "rest_beta".into(), ..Default::default() }).unwrap();
     let ses = e.create_session("operator", Some("Replay REST".into())).unwrap();
 
     let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];

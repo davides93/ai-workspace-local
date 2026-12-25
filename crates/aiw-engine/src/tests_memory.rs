@@ -927,6 +927,10 @@ async fn embed_loop_uses_keyset_pagination_and_batched_commits_for_memories_and_
             documents: 0,
             chunks: 0,
             embedded_chunks: 0,
+            chunk_size: aiw_core::api::DEFAULT_KB_CHUNK_SIZE,
+            chunk_overlap: aiw_core::api::DEFAULT_KB_CHUNK_OVERLAP,
+            top_k: aiw_core::api::DEFAULT_KB_TOP_K,
+            min_similarity: aiw_core::api::DEFAULT_KB_MIN_SIMILARITY,
         })
         .unwrap();
     e.0.store

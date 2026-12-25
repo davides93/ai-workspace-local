@@ -574,8 +574,8 @@ async fn replay_preserves_and_overrides_web_search_and_knowledge_collections() {
     e.register_native_runtime("llama-server", Arc::new(backend.clone()));
     e.set_config("global", "search.provider", json!("duckduckgo")).unwrap();
     e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
-    let col_a = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "raccolta_alpha".into(), description: None }).unwrap();
-    let col_b = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "raccolta_beta".into(), description: None }).unwrap();
+    let col_a = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "raccolta_alpha".into(), ..Default::default() }).unwrap();
+    let col_b = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "raccolta_beta".into(), ..Default::default() }).unwrap();
 
     let s = e.create_session("operator", None).unwrap();
     let run1 = e

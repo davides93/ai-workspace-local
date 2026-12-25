@@ -1309,7 +1309,7 @@ async fn kb_cmd(engine: &Engine, cmd: KbCmd) -> Result<()> {
             let col = match engine.kb_collection(&collection) {
                 Ok(c) => c,
                 Err(aiw_core::Error::NotFound(_)) => {
-                    let c = engine.kb_create_collection(KbCollectionCreate { name: collection.clone(), description: None })?;
+                    let c = engine.kb_create_collection(KbCollectionCreate { name: collection.clone(), ..Default::default() })?;
                     println!("Creata la raccolta «{}».", c.name);
                     c
                 }

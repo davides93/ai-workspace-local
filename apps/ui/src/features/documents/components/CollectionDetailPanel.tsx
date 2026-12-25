@@ -1,8 +1,12 @@
+import { useState } from "react";
 import type { KbCollection, KbJob } from "../../../shared/api/types";
-import { coverageText } from "../model/kb";
+import { t } from "../../../shared/i18n";
+import { Button } from "../../../shared/ui";
+import { coverageText, isRunning } from "../model/kb";
 import { AddDocuments } from "./AddDocuments";
 import { DocumentList } from "./DocumentList";
 import { LinkedFolders } from "./LinkedFolders";
+import { RagSettingsDrawer } from "./RagSettingsDrawer";
 import { SearchBox } from "./SearchBox";
 
 interface Props {
@@ -16,6 +20,7 @@ interface Props {
 
 /** Shared collection metadata, upload controls, linked folders, document list, and search box for both document surfaces. */
 export function CollectionDetailPanel({ collection, jobs, local, developer, showHeading }: Props) {
+  const [ragOpen, setRagOpen] = useState(false);
   const coverage = coverageText(collection);
   const showTitle = showHeading || Boolean(collection.description || coverage);
 
@@ -23,7 +28,14 @@ export function CollectionDetailPanel({ collection, jobs, local, developer, show
     <>
       {showTitle && (
         <div className="kb-title">
-          {showHeading && <h2>{collection.name}</h2>}
+          {showHeading && (
+            <div className="kb-title-row">
+              <h2>{collection.name}</h2>
+              <Button icon="sliders" size="sm" onClick={() => setRagOpen(true)}>
+                {t("documents.rag_settings")}
+              </Button>
+            </div>
+          )}
           {collection.description && <p className="muted text-sm">{collection.description}</p>}
           {coverage && <p className="faint text-xs">{coverage}</p>}
         </div>
@@ -31,7 +43,15 @@ export function CollectionDetailPanel({ collection, jobs, local, developer, show
       <AddDocuments collectionId={collection.id} jobs={jobs} developer={developer} />
       <LinkedFolders collectionId={collection.id} jobs={jobs} local={local} />
       <DocumentList collectionId={collection.id} />
-      <SearchBox collectionName={collection.name} />
+      <SearchBox collectionName={collection.name} topK={collection.top_k} />
+      {ragOpen && (
+        <RagSettingsDrawer
+          key={collection.id}
+          collection={collection}
+          running={jobs.some((j) => j.collection_id === collection.id && isRunning(j))}
+          onClose={() => setRagOpen(false)}
+        />
+      )}
     </>
   );
 }

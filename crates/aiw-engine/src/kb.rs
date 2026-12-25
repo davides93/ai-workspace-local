@@ -30,7 +30,8 @@ use crate::Engine;
 use aiw_core::api::{
     AgentProfile, AttachmentKind, AttachmentUpload, KbAddBody, KbAddResult, KbCollection, KbCollectionCreate, KbCollectionPatch,
     KbDocument, KbFetchUrlResult, KbHit, KbJob, KbSearchResult, KbSkipped, KbStatus, KbWatchedFolder, KbWatchedFolderAddResult,
-    KbWatchedFolderCreate, KbWatchedFolderPatch, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENTS_TOTAL_BYTES,
+    KbWatchedFolderCreate, KbWatchedFolderPatch, DEFAULT_KB_CHUNK_OVERLAP, DEFAULT_KB_CHUNK_SIZE, DEFAULT_KB_MIN_SIMILARITY,
+    DEFAULT_KB_TOP_K, MAX_ATTACHMENTS_PER_MESSAGE, MAX_ATTACHMENTS_TOTAL_BYTES,
 };
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use aiw_tools::web::{fetch_following_with_timeout, html_to_text, read_capped_bytes, vet_url_with_domains, Vetted, FETCH_TIMEOUT};
@@ -42,6 +43,13 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Debug, Clone, Copy)]
+struct KbJobOpts {
+    chunk_size: usize,
+    chunk_overlap: usize,
+    force_rechunk: bool,
+}
+
 /// Name of the agent tool.
 pub const TOOL_SEARCH: &str = "kb_search";
 /// `source` of a document that was sent from the app.
@@ -51,10 +59,18 @@ pub const MAX_FILES: usize = 2_000;
 /// Largest file that is indexed, in bytes.
 pub const MAX_FILE_BYTES: u64 = 10 << 20;
 /// Target size of a passage, in characters (a passage may be a little longer: see [`chunk_with`]).
-pub const CHUNK_TARGET: usize = 1_200;
+pub const CHUNK_TARGET: usize = DEFAULT_KB_CHUNK_SIZE;
 /// Characters repeated from the end of one passage at the start of the next.
-pub const CHUNK_OVERLAP: usize = 150;
-/// Most passages a search returns.
+pub const CHUNK_OVERLAP: usize = DEFAULT_KB_CHUNK_OVERLAP;
+/// Minimum allowed target passage size in characters.
+pub const MIN_CHUNK_SIZE: usize = 200;
+/// Maximum allowed target passage size in characters.
+pub const MAX_CHUNK_SIZE: usize = 4_000;
+/// Minimum allowed top-K search results.
+pub const MIN_TOP_K: usize = 1;
+/// Maximum allowed top-K search results per collection.
+pub const MAX_TOP_K: usize = 30;
+/// Default ceiling for unscoped searches (kept for backwards compatibility).
 pub const MAX_RESULTS: usize = 10;
 /// Candidates each ranking contributes to the fusion.
 const CANDIDATES: usize = 50;
@@ -225,15 +241,20 @@ pub fn chunk_with(text: &str, target: usize, overlap: usize) -> Vec<String> {
 // ------------------------------------------------------------------ pure: ranking
 
 /// The best `n` scores of a stream, without keeping the rest: highest score first, ties by id.
-/// Scores under [`MIN_SIMILARITY`] are dropped.
+/// Scores under `min_similarity` are dropped.
 pub struct TopK {
     n: usize,
+    min_similarity: f32,
     items: Vec<(String, f32)>,
 }
 
 impl TopK {
     pub fn new(n: usize) -> Self {
-        Self { n, items: Vec::with_capacity(n + 1) }
+        Self::with_min_similarity(n, MIN_SIMILARITY)
+    }
+
+    pub fn with_min_similarity(n: usize, min_similarity: f32) -> Self {
+        Self { n, min_similarity, items: Vec::with_capacity(n + 1) }
     }
 
     fn better(a: &(String, f32), b: &(String, f32)) -> bool {
@@ -241,7 +262,7 @@ impl TopK {
     }
 
     pub fn push(&mut self, id: &str, score: f32) {
-        if self.n == 0 || score.is_nan() || score < MIN_SIMILARITY {
+        if self.n == 0 || score.is_nan() || score < self.min_similarity {
             return;
         }
         let item = (id.to_string(), score);
@@ -256,6 +277,27 @@ impl TopK {
     pub fn finish(self) -> Vec<(String, f32)> {
         self.items
     }
+}
+
+/// Validates per-collection RAG parameters against the supported bounds.
+pub fn validate_rag_settings(chunk_size: usize, chunk_overlap: usize, top_k: usize, min_similarity: f32) -> Result<()> {
+    if !(MIN_CHUNK_SIZE..=MAX_CHUNK_SIZE).contains(&chunk_size) {
+        return Err(Error::Invalid(format!(
+            "La dimensione del passaggio deve essere compresa tra {MIN_CHUNK_SIZE} e {MAX_CHUNK_SIZE} caratteri."
+        )));
+    }
+    if chunk_overlap > chunk_size / 2 {
+        return Err(Error::Invalid(format!(
+            "La sovrapposizione ({chunk_overlap}) può arrivare al massimo a metà della dimensione del passaggio ({chunk_size})."
+        )));
+    }
+    if !(MIN_TOP_K..=MAX_TOP_K).contains(&top_k) {
+        return Err(Error::Invalid(format!("Top-K deve essere compreso tra {MIN_TOP_K} e {MAX_TOP_K}.")));
+    }
+    if !min_similarity.is_finite() || !(0.0..=1.0).contains(&min_similarity) {
+        return Err(Error::Invalid("La soglia minima di similarità deve essere compresa tra 0.0 e 1.0.".into()));
+    }
+    Ok(())
 }
 
 /// The keyword ranking without FTS5: passages with at least one query word, most words first, then id.
@@ -570,11 +612,27 @@ impl Engine {
     pub fn kb_create_collection(&self, c: KbCollectionCreate) -> Result<KbCollection> {
         let name = self.clean_collection_name(&c.name)?;
         let description = Self::clean_description(c.description.as_deref().unwrap_or(""))?;
+        let chunk_size = c.chunk_size.unwrap_or(DEFAULT_KB_CHUNK_SIZE);
+        let chunk_overlap = c.chunk_overlap.unwrap_or(DEFAULT_KB_CHUNK_OVERLAP);
+        let top_k = c.top_k.unwrap_or(DEFAULT_KB_TOP_K);
+        let min_similarity = c.min_similarity.unwrap_or(DEFAULT_KB_MIN_SIMILARITY);
+        validate_rag_settings(chunk_size, chunk_overlap, top_k, min_similarity)?;
         if self.0.store.kb_collection_by_name(&name)?.is_some() {
             return Err(Error::Conflict(format!("Esiste già una raccolta chiamata «{name}».")));
         }
-        let col =
-            KbCollection { id: new_id("kbk"), name, description, created_at: now_rfc3339(), documents: 0, chunks: 0, embedded_chunks: 0 };
+        let col = KbCollection {
+            id: new_id("kbk"),
+            name,
+            description,
+            created_at: now_rfc3339(),
+            documents: 0,
+            chunks: 0,
+            embedded_chunks: 0,
+            chunk_size,
+            chunk_overlap,
+            top_k,
+            min_similarity,
+        };
         self.0.store.kb_collection_insert(&col)?;
         self.audit_user("kb.collection.create", &col.name);
         Ok(col)
@@ -590,12 +648,22 @@ impl Engine {
             Some(d) => Self::clean_description(d)?,
             None => cur.description.clone(),
         };
+        let chunk_size = p.chunk_size.unwrap_or(cur.chunk_size);
+        let chunk_overlap = p.chunk_overlap.unwrap_or(cur.chunk_overlap);
+        let top_k = p.top_k.unwrap_or(cur.top_k);
+        let min_similarity = p.min_similarity.unwrap_or(cur.min_similarity);
+        validate_rag_settings(chunk_size, chunk_overlap, top_k, min_similarity)?;
         if let Some(other) = self.0.store.kb_collection_by_name(&name)? {
             if other.id != cur.id {
                 return Err(Error::Conflict(format!("Esiste già una raccolta chiamata «{name}».")));
             }
         }
-        self.0.store.kb_collection_update(&cur.id, &name, &description)?;
+        self.0.store.kb_collection_update(
+            &cur.id,
+            &name,
+            &description,
+            crate::store::KbRagParams { chunk_size, chunk_overlap, top_k, min_similarity },
+        )?;
         self.audit_user("kb.collection.update", &name);
         self.kb_collection(&cur.id)
     }
@@ -885,6 +953,10 @@ impl Engine {
                 }
             }
         }
+        let (chunk_size, chunk_overlap) = match self.kb_collection(&folder.collection_id) {
+            Ok(c) => (c.chunk_size, c.chunk_overlap),
+            Err(_) => (DEFAULT_KB_CHUNK_SIZE, DEFAULT_KB_CHUNK_OVERLAP),
+        };
         let mut keep_sources: HashSet<String> = HashSet::with_capacity(files.len());
         let mut cancelled = false;
         let mut pending: Vec<(String, KbPreparedDocument)> = Vec::with_capacity(INGEST_BATCH_MAX_DOCS);
@@ -893,7 +965,7 @@ impl Engine {
         for file in files {
             if cancel.is_cancelled() {
                 if !pending.is_empty() {
-                    self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+                    self.kb_flush_batch(job_id, &folder.collection_id, &mut pending, false);
                 }
                 cancelled = true;
                 break;
@@ -1034,7 +1106,7 @@ impl Engine {
                 continue;
             }
 
-            let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
+            let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes, chunk_size, chunk_overlap).await {
                 Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
                 Err(reason) => (KbPreparedContent::Failed(reason), 0),
             };
@@ -1052,19 +1124,19 @@ impl Engine {
             };
 
             if !pending.is_empty() && pending_bytes + text_bytes > INGEST_BATCH_MAX_BYTES {
-                self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+                self.kb_flush_batch(job_id, &folder.collection_id, &mut pending, false);
                 pending_bytes = 0;
             }
             pending_bytes += text_bytes;
             pending.push((label, doc));
             if pending.len() >= INGEST_BATCH_MAX_DOCS || pending_bytes >= INGEST_BATCH_MAX_BYTES {
-                self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+                self.kb_flush_batch(job_id, &folder.collection_id, &mut pending, false);
                 pending_bytes = 0;
             }
         }
 
         if !pending.is_empty() {
-            self.kb_flush_batch(job_id, &folder.collection_id, &mut pending);
+            self.kb_flush_batch(job_id, &folder.collection_id, &mut pending, false);
         }
 
         // Prune deleted files only when the sync completed without cancellation.
@@ -1178,7 +1250,8 @@ impl Engine {
         }
         let items = urls.into_iter().map(|url| Item::Url { url }).collect();
         self.audit_user("kb.url.add", &col.name);
-        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, vec![], 0)? })
+        let opts = KbJobOpts { chunk_size: col.chunk_size, chunk_overlap: col.chunk_overlap, force_rechunk: false };
+        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, vec![], 0, opts)? })
     }
 
     /// Fetches a single public web page through the engine's anti-SSRF fetcher and extracts
@@ -1280,7 +1353,8 @@ impl Engine {
             }
         }
         let total = skipped.len();
-        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, skipped, total)? })
+        let opts = KbJobOpts { chunk_size: col.chunk_size, chunk_overlap: col.chunk_overlap, force_rechunk: false };
+        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, skipped, total, opts)? })
     }
 
     async fn kb_add_path(&self, col: &KbCollection, raw: &str) -> Result<KbAddResult> {
@@ -1299,7 +1373,8 @@ impl Engine {
             .await
             .map_err(|e| Error::Other(format!("lettura della cartella interrotta: {e}")))?;
         let items = files.into_iter().map(|(path, name)| Item::File { path, name, folder_id: None, mtime_ns: None }).collect();
-        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, skipped, skipped_total)? })
+        let opts = KbJobOpts { chunk_size: col.chunk_size, chunk_overlap: col.chunk_overlap, force_rechunk: false };
+        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, skipped, skipped_total, opts)? })
     }
 
     /// Reads again the files the documents of a collection came from (new or changed ones are
@@ -1307,6 +1382,12 @@ impl Engine {
     /// embedding pass computes them again with the current model. A document that was sent from
     /// the app has no file to read again: it keeps its passages and only gets new vectors.
     pub fn kb_reindex(&self, collection: &str) -> Result<KbAddResult> {
+        self.kb_reindex_with(collection, false)
+    }
+
+    /// Like [`Engine::kb_reindex`], with an optional `force_rechunk` flag that re-chunks
+    /// local-path files even when their SHA-256 content has not changed.
+    pub fn kb_reindex_with(&self, collection: &str, force_rechunk: bool) -> Result<KbAddResult> {
         let col = self.kb_collection(collection)?;
         self.0.store.kb_clear_embeddings(&col.id)?;
         let mut items = vec![];
@@ -1324,11 +1405,19 @@ impl Engine {
         }
         let n = skipped.len();
         self.audit_user("kb.reindex", &col.name);
-        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, skipped, n)? })
+        let opts = KbJobOpts { chunk_size: col.chunk_size, chunk_overlap: col.chunk_overlap, force_rechunk };
+        Ok(KbAddResult { job: self.kb_start_job(&col.id, items, skipped, n, opts)? })
     }
 
     /// Registers a job and starts it in the background.
-    fn kb_start_job(&self, collection_id: &str, items: Vec<Item>, skipped: Vec<KbSkipped>, skipped_total: usize) -> Result<KbJob> {
+    fn kb_start_job(
+        &self,
+        collection_id: &str,
+        items: Vec<Item>,
+        skipped: Vec<KbSkipped>,
+        skipped_total: usize,
+        opts: KbJobOpts,
+    ) -> Result<KbJob> {
         let id = new_id("kbj");
         let cancel = CancellationToken::new();
         let job = KbJob {
@@ -1355,11 +1444,11 @@ impl Engine {
         let handle = tokio::runtime::Handle::try_current().map_err(|_| Error::Other("il motore non è in esecuzione".into()))?;
         let engine = self.clone();
         let collection_id = collection_id.to_string();
-        handle.spawn(async move { engine.kb_run_job(&id, &collection_id, items, cancel).await });
+        handle.spawn(async move { engine.kb_run_job(&id, &collection_id, items, opts, cancel).await });
         Ok(job)
     }
 
-    async fn kb_run_job(&self, job_id: &str, collection_id: &str, items: Vec<Item>, cancel: CancellationToken) {
+    async fn kb_run_job(&self, job_id: &str, collection_id: &str, items: Vec<Item>, opts: KbJobOpts, cancel: CancellationToken) {
         let lock = self.0.kb_jobs.lock().unwrap().lock.clone();
         let _turn = lock.lock().await;
         let mut cancelled = false;
@@ -1369,7 +1458,7 @@ impl Engine {
         for item in items {
             if cancel.is_cancelled() {
                 if !pending.is_empty() {
-                    self.kb_flush_batch(job_id, collection_id, &mut pending);
+                    self.kb_flush_batch(job_id, collection_id, &mut pending, opts.force_rechunk);
                 }
                 cancelled = true;
                 break;
@@ -1379,7 +1468,7 @@ impl Engine {
                 Item::Url { url } => url.clone(),
             };
             self.0.kb_jobs.lock().unwrap().apply(job_id, |j| j.current = Some(label.clone()));
-            match self.kb_prepare(item).await {
+            match self.kb_prepare(item, opts.chunk_size, opts.chunk_overlap).await {
                 PrepareResult::Skipped(reason) => {
                     self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
                         j.done += 1;
@@ -1391,13 +1480,13 @@ impl Engine {
                 }
                 PrepareResult::Prepared { doc, text_bytes } => {
                     if !pending.is_empty() && pending_bytes + text_bytes > INGEST_BATCH_MAX_BYTES {
-                        self.kb_flush_batch(job_id, collection_id, &mut pending);
+                        self.kb_flush_batch(job_id, collection_id, &mut pending, opts.force_rechunk);
                         pending_bytes = 0;
                     }
                     pending_bytes += text_bytes;
                     pending.push((label, *doc));
                     if pending.len() >= INGEST_BATCH_MAX_DOCS || pending_bytes >= INGEST_BATCH_MAX_BYTES {
-                        self.kb_flush_batch(job_id, collection_id, &mut pending);
+                        self.kb_flush_batch(job_id, collection_id, &mut pending, opts.force_rechunk);
                         pending_bytes = 0;
                     }
                 }
@@ -1408,7 +1497,7 @@ impl Engine {
             tokio::task::yield_now().await;
         }
         if !pending.is_empty() {
-            self.kb_flush_batch(job_id, collection_id, &mut pending);
+            self.kb_flush_batch(job_id, collection_id, &mut pending, opts.force_rechunk);
         }
         self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
             j.current = None;
@@ -1417,13 +1506,13 @@ impl Engine {
         self.schedule_embedding();
     }
 
-    fn kb_flush_batch(&self, job_id: &str, collection_id: &str, pending: &mut Vec<(String, KbPreparedDocument)>) {
+    fn kb_flush_batch(&self, job_id: &str, collection_id: &str, pending: &mut Vec<(String, KbPreparedDocument)>, force_rechunk: bool) {
         if pending.is_empty() {
             return;
         }
         let batch = std::mem::take(pending);
         let docs: Vec<KbPreparedDocument> = batch.iter().map(|(_, d)| d.clone()).collect();
-        match self.0.store.kb_ingest_batch(collection_id, &docs, UPLOADED_SOURCE) {
+        match self.0.store.kb_ingest_batch_with_force(collection_id, &docs, UPLOADED_SOURCE, force_rechunk) {
             Ok(outcomes) => {
                 self.0.kb_jobs.lock().unwrap().apply(job_id, |j| {
                     for outcome in outcomes {
@@ -1484,7 +1573,7 @@ impl Engine {
 
     /// Reads, detects MIME, hashes, extracts text/PDF, and chunks one item completely outside the
     /// SQLite connection lock.
-    async fn kb_prepare(&self, item: Item) -> PrepareResult {
+    async fn kb_prepare(&self, item: Item, chunk_size: usize, chunk_overlap: usize) -> PrepareResult {
         let (name, kind, mime, bytes, source, folder_id, mtime_ns) = match item {
             Item::Bytes { name, mime, bytes } => {
                 if bytes.is_empty() {
@@ -1540,7 +1629,7 @@ impl Engine {
         };
         let size = bytes.len() as u64;
         let sha256 = aiw_core::sha256_hex(&bytes);
-        let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes).await {
+        let (content, text_bytes) = match Self::kb_extract_and_chunk(kind, bytes, chunk_size, chunk_overlap).await {
             Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
             Err(reason) => (KbPreparedContent::Failed(reason), 0),
         };
@@ -1572,7 +1661,7 @@ impl Engine {
         let page = Self::kb_fetch_page_with(raw_url, vet).await?;
         let size = page.bytes.len() as u64;
         let sha256 = aiw_core::sha256_hex(&page.bytes);
-        let (content, _) = match Self::kb_extract_and_chunk(page.kind, page.bytes).await {
+        let (content, _) = match Self::kb_extract_and_chunk(page.kind, page.bytes, col.chunk_size, col.chunk_overlap).await {
             Ok((chunks, bytes_len)) => (KbPreparedContent::Ready(chunks), bytes_len),
             Err(reason) => (KbPreparedContent::Failed(reason), 0),
         };
@@ -1592,16 +1681,21 @@ impl Engine {
         Ok(outcomes.remove(0))
     }
 
-    /// Extracts the text of a document and splits it into passages. The error is a message for the
-    /// person.
-    async fn kb_extract_and_chunk(kind: AttachmentKind, bytes: Vec<u8>) -> std::result::Result<(Vec<(String, String)>, usize), String> {
+    /// Extracts the text of a document and splits it into passages using the collection's
+    /// chunking parameters. The error is a message for the person.
+    async fn kb_extract_and_chunk(
+        kind: AttachmentKind,
+        bytes: Vec<u8>,
+        chunk_size: usize,
+        chunk_overlap: usize,
+    ) -> std::result::Result<(Vec<(String, String)>, usize), String> {
         let text = match kind {
             AttachmentKind::Document => extract_pdf_text(bytes)
                 .await
                 .ok_or_else(|| "il PDF non ha testo leggibile (forse è una scansione: non c'è il riconoscimento del testo)".to_string())?,
             _ => String::from_utf8(bytes).map_err(|_| "il file non è testo UTF-8".to_string())?,
         };
-        let chunks: Vec<(String, String)> = chunk_text(&text).into_iter().map(|t| (new_id("kbc"), t)).collect();
+        let chunks: Vec<(String, String)> = chunk_with(&text, chunk_size, chunk_overlap).into_iter().map(|t| (new_id("kbc"), t)).collect();
         if chunks.is_empty() {
             return Err("il documento non contiene testo".into());
         }
@@ -1698,11 +1792,28 @@ impl Engine {
         self.kb_search_scoped(query, collection, k, &[], Embedder::Auto).await
     }
 
+    /// Hybrid search where an omitted limit (`None`) falls back to the resolved collection's
+    /// configured `top_k`.
+    pub async fn kb_search_opt(&self, query: &str, collection: Option<&str>, k: Option<usize>) -> Result<KbSearchResult> {
+        self.kb_search_scoped_opt(query, collection, k, &[], Embedder::Auto).await
+    }
+
     pub(crate) async fn kb_search_scoped(
         &self,
         query: &str,
         collection: Option<&str>,
         k: usize,
+        scope: &[String],
+        embedder: Embedder,
+    ) -> Result<KbSearchResult> {
+        self.kb_search_scoped_opt(query, collection, Some(k), scope, embedder).await
+    }
+
+    pub(crate) async fn kb_search_scoped_opt(
+        &self,
+        query: &str,
+        collection: Option<&str>,
+        k: Option<usize>,
         scope: &[String],
         embedder: Embedder,
     ) -> Result<KbSearchResult> {
@@ -1718,15 +1829,19 @@ impl Engine {
         &self,
         query: &str,
         requested: &[&str],
-        k: usize,
+        k: Option<usize>,
         visible: Vec<KbCollectionRef>,
         embedder: Embedder,
     ) -> Result<KbSearchResult> {
-        let k = k.clamp(1, MAX_RESULTS);
         let visible = self.resolve_requested_collections(visible, requested)?;
         if visible.is_empty() {
             return Ok(KbSearchResult { hits: vec![], semantic: false });
         }
+        let effective_k = match k {
+            Some(explicit) => explicit,
+            None => visible.iter().map(|c| c.top_k).max().unwrap_or(DEFAULT_KB_TOP_K),
+        }
+        .clamp(MIN_TOP_K, MAX_TOP_K);
         let filter = KbFilter { collections: visible.iter().map(|c| c.id.clone()).collect() };
         // Keywords: AND-first with OR fallback when fewer than CANDIDATES unique matches exist.
         let keyword: Vec<String> = match kb_fts_exprs(query) {
@@ -1763,13 +1878,13 @@ impl Engine {
             },
         };
         // Meaning.
-        let semantic = tokio::time::timeout(EMBED_TIMEOUT, self.kb_semantic(query, &filter, embedder)).await.ok().flatten();
+        let semantic = tokio::time::timeout(EMBED_TIMEOUT, self.kb_semantic(query, &filter, &visible, embedder)).await.ok().flatten();
         let used_semantic = semantic.is_some();
         let mut lists = vec![keyword];
         if let Some(s) = semantic.filter(|s| !s.is_empty()) {
             lists.push(s);
         }
-        let ranked: Vec<(String, f64)> = fuse(&lists).into_iter().take(k).collect();
+        let ranked: Vec<(String, f64)> = fuse(&lists).into_iter().take(effective_k).collect();
         let rows = self.0.store.kb_chunks(&ranked.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>())?;
         let hits = ranked.into_iter().filter_map(|(id, score)| rows.iter().find(|r| r.id == id).map(|r| hit_of(r, score))).collect();
         Ok(KbSearchResult { hits, semantic: used_semantic })
@@ -1777,7 +1892,7 @@ impl Engine {
 
     /// The passages closest in meaning to the question, best first; `None` when there is no way to
     /// compare (no embedding model running, no vectors yet, the model failed).
-    async fn kb_semantic(&self, query: &str, filter: &KbFilter, embedder: Embedder) -> Option<Vec<String>> {
+    async fn kb_semantic(&self, query: &str, filter: &KbFilter, visible: &[KbCollectionRef], embedder: Embedder) -> Option<Vec<String>> {
         let has_work = |model: &str| {
             if self.0.store.kb_has_vectors(model).unwrap_or(false) {
                 return true;
@@ -1799,9 +1914,22 @@ impl Engine {
         let q = q.remove(0);
         let engine = self.clone();
         let filter = filter.clone();
+        let thresholds: HashMap<String, f32> = visible.iter().map(|c| (c.id.clone(), c.min_similarity)).collect();
+        let min_floor = visible.iter().map(|c| c.min_similarity).fold(f32::INFINITY, f32::min);
+        let floor = if min_floor.is_finite() { min_floor } else { MIN_SIMILARITY };
         tokio::task::spawn_blocking(move || {
-            let mut top = TopK::new(CANDIDATES);
-            engine.0.store.kb_scan_vectors(&filter, &model, |id, v| top.push(id, crate::memory::cosine(&q, v))).ok()?;
+            let mut top = TopK::with_min_similarity(CANDIDATES, floor);
+            engine
+                .0
+                .store
+                .kb_scan_vectors_with_collection(&filter, &model, |id, col_id, v| {
+                    let score = crate::memory::cosine(&q, v);
+                    let threshold = thresholds.get(col_id).copied().unwrap_or(MIN_SIMILARITY);
+                    if score >= threshold {
+                        top.push(id, score);
+                    }
+                })
+                .ok()?;
             Some(top.finish().into_iter().map(|(id, _)| id).collect())
         })
         .await
@@ -1876,7 +2004,7 @@ impl Engine {
                 }
             }
         }
-        let k = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(5).clamp(1, MAX_RESULTS as u64) as usize;
+        let k = args.get("max_results").and_then(|v| v.as_u64()).map(|n| n.clamp(MIN_TOP_K as u64, MAX_TOP_K as u64) as usize);
         let scope = Self::effective_kb_scope(agent_knowledge, turn_knowledge);
         let visible = self.kb_scope_refs_for(scope.as_deref())?;
         // Resolve and enforce requested collections before checking for ready chunks so asking for

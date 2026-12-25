@@ -14,6 +14,10 @@ const COL_A: KbCollection = {
   documents: 1,
   chunks: 2,
   embedded_chunks: 2,
+  chunk_size: 1200,
+  chunk_overlap: 150,
+  top_k: 5,
+  min_similarity: 0.25,
   created_at: new Date().toISOString(),
 };
 
@@ -24,6 +28,10 @@ const COL_B: KbCollection = {
   documents: 1,
   chunks: 1,
   embedded_chunks: 1,
+  chunk_size: 1200,
+  chunk_overlap: 150,
+  top_k: 5,
+  min_similarity: 0.25,
   created_at: new Date().toISOString(),
 };
 
@@ -38,6 +46,10 @@ const DOC_A: KbDocument = {
   status: "ready",
   chunks: 2,
   embedded_chunks: 2,
+  chunk_size: 1200,
+  chunk_overlap: 150,
+  top_k: 5,
+  min_similarity: 0.25,
   created_at: new Date().toISOString(),
 };
 
@@ -52,6 +64,10 @@ const DOC_B: KbDocument = {
   status: "ready",
   chunks: 1,
   embedded_chunks: 1,
+  chunk_size: 1200,
+  chunk_overlap: 150,
+  top_k: 5,
+  min_similarity: 0.25,
   created_at: new Date().toISOString(),
 };
 

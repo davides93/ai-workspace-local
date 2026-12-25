@@ -48,8 +48,13 @@ pub(crate) async fn add_documents(
     ok(s.engine.kb_add(&id, b, local).await?)
 }
 
-pub(crate) async fn reindex(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<KbAddResult> {
-    ok(s.engine.kb_reindex(&id)?)
+pub(crate) async fn reindex(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<KbReindexBody>>,
+) -> ApiResult<KbAddResult> {
+    let force_rechunk = body.map(|Json(b)| b.force_rechunk).unwrap_or(false);
+    ok(s.engine.kb_reindex_with(&id, force_rechunk)?)
 }
 
 pub(crate) async fn delete_document(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
@@ -58,7 +63,7 @@ pub(crate) async fn delete_document(State(s): State<AppState>, Path(id): Path<St
 }
 
 pub(crate) async fn search(State(s): State<AppState>, Json(b): Json<KbSearchBody>) -> ApiResult<KbSearchResult> {
-    ok(s.engine.kb_search(&b.query, b.collection.as_deref(), b.max_results.unwrap_or(5)).await?)
+    ok(s.engine.kb_search_opt(&b.query, b.collection.as_deref(), b.max_results).await?)
 }
 
 pub(crate) async fn fetch_url(State(s): State<AppState>, Json(b): Json<KbFetchUrlBody>) -> ApiResult<KbFetchUrlResult> {
