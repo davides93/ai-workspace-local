@@ -303,6 +303,9 @@ pub struct RuntimeInfo {
     /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
     #[serde(default)]
     pub is_external: bool,
+    /// AIW holds the model itself (a process it started or an in-process engine): `unload` frees it.
+    #[serde(default)]
+    pub managed: bool,
 }
 
 fn default_route_priority() -> u32 {

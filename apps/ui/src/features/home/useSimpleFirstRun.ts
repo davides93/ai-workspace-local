@@ -11,22 +11,22 @@ import { defaultProfile, followsAdviser, type SimpleFirstRun, simpleFirstRun } f
  * What the first-run panel of the simple interface needs, for the Assistente (the agent of every new simple session): the
  * state (`undefined` until every answer is in), and the data the panel acts on. A recommendation that is still being asked
  * for the first time is `loading`; a refresh of it later (after a download) does not flip the state back, so the panel
- * does not flash in an empty conversation.
+ * does not flash in an empty conversation. The catalog and the adviser are asked only when the panel can use their answer;
+ * `enabled = false` (the panel is dismissed) never asks them.
  */
-export function useSimpleFirstRun(needFirstRun = true) {
+export function useSimpleFirstRun(enabled = true) {
   const runtimes = useRuntimes();
   const models = useModels();
   const agents = useAgents();
   const profiles = useProfiles();
   const sessions = useSessions();
   const config = useConfig();
-  const system = useSystem();
   const agentId = simpleAgentId(agents.data ?? [], config.data?.effective["agent.default"]);
   const auto = followsAdviser(agents.data ?? [], agentId);
-  const needCatalog = needFirstRun && models.data?.length === 0;
-  const needRecommend = needFirstRun && (models.data?.length === 0 || auto);
-  const catalog = useCatalog(needCatalog);
-  const recommend = useRecommend(needRecommend);
+  const noModels = models.data?.length === 0;
+  const catalog = useCatalog(enabled && noModels);
+  const recommend = useRecommend(enabled && (noModels || auto));
+  const system = useSystem();
   const profile = defaultProfile(agents.data ?? [], profiles.data ?? [], agentId);
   const ready = !!(runtimes.data && models.data && profiles.data && sessions.data && agents.data);
   // An adviser that cannot answer (older server) is `null`: the first run falls back to the old rule.
@@ -38,7 +38,7 @@ export function useSimpleFirstRun(needFirstRun = true) {
         profile,
         catalog: catalog.data,
         recommendation,
-        recommendationPending: needRecommend && recommend.isPending,
+        recommendationPending: recommend.isLoading,
         followsAdviser: auto,
       })
     : undefined;

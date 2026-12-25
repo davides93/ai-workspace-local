@@ -19,8 +19,6 @@ import { renderIn, screen, waitFor } from "../../test-utils/render";
 import { HomeView } from "./HomeView";
 import { useSimpleFirstRun } from "./useSimpleFirstRun";
 
-const DISMISSED_KEY = "aiw.home.firstrun";
-
 function makeConfig(overrides: Record<string, unknown> = {}): ConfigView {
   return {
     layers: [],
@@ -35,14 +33,14 @@ function makeConfig(overrides: Record<string, unknown> = {}): ConfigView {
 
 describe("HomeView", () => {
   beforeEach(() => {
-    localStorage.removeItem(DISMISSED_KEY);
+    localStorage.removeItem("aiw.home.firstrun");
     localStorage.removeItem("aiw.ui.mode");
     setStoredUiMode("simple");
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    localStorage.removeItem(DISMISSED_KEY);
+    localStorage.removeItem("aiw.home.firstrun");
     localStorage.removeItem("aiw.ui.mode");
     setStoredUiMode("simple");
   });
@@ -86,7 +84,7 @@ describe("HomeView", () => {
     expect(await screen.findByRole("button", { name: "Inizia una chat" })).toBeInTheDocument();
   });
 
-  it("simple mode uses recommend.isPending so background recommendation refreshes do not flash loading", async () => {
+  it("simple mode uses a first-load-only pending flag so background recommendation refreshes do not flash loading", async () => {
     const api = new MockTransport();
     const candidate = { ...baseCatalog.find((c) => c.downloadable !== false && c.fit === "great")!, installed: false };
     const initialRec = await api.recommend();
@@ -221,12 +219,33 @@ describe("HomeView", () => {
   });
 });
 
+describe("useSimpleFirstRun", () => {
+  it("exposes sessionCount alongside the existing return fields", async () => {
+    const api = new MockTransport();
+    const expectedSessions = await api.sessions();
+    const client = createQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <ApiProvider api={api}>{children}</ApiProvider>
+      </QueryClientProvider>
+    );
+
+    const { result } = renderHook(() => useSimpleFirstRun(), { wrapper });
+
+    await waitFor(() => expect(result.current.state).toBeDefined());
+    expect(result.current.sessionCount).toBe(expectedSessions.length);
+    expect(result.current.failed).toBe(false);
+    expect(Array.isArray(result.current.models)).toBe(true);
+    expect(Array.isArray(result.current.runtimes)).toBe(true);
+    expect(typeof result.current.followsAdviser).toBe("boolean");
+  });
+});
+
+const DISMISSED_KEY = "aiw.home.firstrun";
+
 describe("HomeView catalog and recommend gating", () => {
   afterEach(() => {
-    vi.restoreAllMocks();
     localStorage.removeItem(DISMISSED_KEY);
-    localStorage.removeItem("aiw.ui.mode");
-    setStoredUiMode("simple");
   });
 
   it("skips catalog and recommend in developer mode", async () => {
@@ -267,27 +286,24 @@ describe("HomeView catalog and recommend gating", () => {
     expect(recommendSpy).not.toHaveBeenCalled();
   });
 
-  it("skips catalog and recommend in simple mode when models are installed and simple agent uses a concrete profile", async () => {
+  it("skips catalog and recommend in simple mode when models are installed and the assistant uses a concrete profile", async () => {
     applyMockUiMode("simple");
     setStoredUiMode("simple");
     const api = new MockTransport();
-    const origAgents = api.agents.bind(api);
-    api.agents = async () => {
-      const list = await origAgents();
-      return list.map((a) => (a.id === "assistant" ? { ...a, inference_profile: "balanced" } : a));
-    };
+    api.agents = async () => baseAgents.map((a) => ({ ...a, inference_profile: "balanced" }));
     const catalogSpy = vi.spyOn(api, "catalog");
     const recommendSpy = vi.spyOn(api, "recommend");
 
     renderIn(<HomeView />, api);
     await screen.findByRole("heading", { name: "Il tuo workspace" });
+    // The assistant has the concrete profile "balanced" and installed models exist.
     await waitFor(() => expect(screen.getByText(/Qwen3\.5 35B/i)).toBeInTheDocument());
 
     expect(catalogSpy).not.toHaveBeenCalled();
     expect(recommendSpy).not.toHaveBeenCalled();
   });
 
-  it("fetches recommend but skips catalog in simple mode when models are installed and simple agent follows adviser", async () => {
+  it("fetches recommend but skips catalog in simple mode when models are installed and the assistant follows the adviser", async () => {
     applyMockUiMode("simple");
     setStoredUiMode("simple");
     const api = new MockTransport();
@@ -320,27 +336,5 @@ describe("HomeView catalog and recommend gating", () => {
       expect(catalogSpy).toHaveBeenCalledTimes(1);
       expect(recommendSpy).toHaveBeenCalledTimes(1);
     });
-  });
-});
-
-describe("useSimpleFirstRun", () => {
-  it("exposes sessionCount alongside the existing return fields", async () => {
-    const api = new MockTransport();
-    const expectedSessions = await api.sessions();
-    const client = createQueryClient();
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>
-        <ApiProvider api={api}>{children}</ApiProvider>
-      </QueryClientProvider>
-    );
-
-    const { result } = renderHook(() => useSimpleFirstRun(), { wrapper });
-
-    await waitFor(() => expect(result.current.state).toBeDefined());
-    expect(result.current.sessionCount).toBe(expectedSessions.length);
-    expect(result.current.failed).toBe(false);
-    expect(Array.isArray(result.current.models)).toBe(true);
-    expect(Array.isArray(result.current.runtimes)).toBe(true);
-    expect(typeof result.current.followsAdviser).toBe("boolean");
   });
 });
