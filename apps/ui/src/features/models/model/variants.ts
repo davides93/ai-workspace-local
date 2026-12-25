@@ -1,4 +1,4 @@
-import type { DownloadProgress, ModelVariant, RemoteFile, RuntimeCompat } from "../../../shared/api/types";
+import type { DownloadProgress, LocalModel, ModelVariant, RemoteFile, RuntimeCompat } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { isActiveJob } from "./downloads";
 /**
@@ -116,4 +116,66 @@ export function findJob(
       d.model_ref === ref.model &&
       (d.variant === ref.variant || d.variant === ""),
   );
+}
+
+function fileNameOf(path: string | undefined): string | null {
+  if (!path) return null;
+  const name = path.split(/[\\/]/).pop();
+  return name ? name.toLowerCase() : null;
+}
+
+/** Matches an installed remote variant `(provider, model, variant)` to its corresponding `LocalModel`. */
+export function findInstalledVariant(
+  models: LocalModel[],
+  ref: { provider: string; model: string; variant: Pick<ModelVariant, "id" | "format" | "quant" | "files"> },
+): LocalModel | undefined {
+  const provider = ref.provider.toLowerCase();
+  const model = ref.model.toLowerCase();
+  const variantId = ref.variant.id.toLowerCase();
+  const targetBase = `${provider}:${model}`;
+
+  // 1. Exact sidecar source (`provider:model[@rev]#variant`) recorded by AIW downloads.
+  const bySourceExact = models.find((m) => {
+    if (!m.source) return false;
+    const hash = m.source.lastIndexOf("#");
+    if (hash < 0) return false;
+    const srcVariant = m.source.slice(hash + 1).toLowerCase();
+    const srcBase = m.source.slice(0, hash).split("@")[0].toLowerCase();
+    return srcBase === targetBase && srcVariant === variantId;
+  });
+  if (bySourceExact) return bySourceExact;
+
+  // 2. Weights file basename match (single-file GGUF / manual installs; skip generic Ollama `model.gguf`).
+  const wantedFiles = new Set(
+    ref.variant.files
+      .filter((f) => f.role === "weights")
+      .map((f) => fileNameOf(f.path))
+      .filter((n): n is string => !!n && n !== "model.gguf"),
+  );
+  if (wantedFiles.size > 0) {
+    const byFile = models.find((m) => {
+      const name = fileNameOf(m.path);
+      return !!name && wantedFiles.has(name);
+    });
+    if (byFile) return byFile;
+  }
+
+  // 3. Ollama tag match (`model:variant` or `ollama:model:variant`).
+  if (provider === "ollama") {
+    const tag = variantId === "latest" ? model : `${model}:${variantId}`;
+    const byOllama = models.find((m) => {
+      const id = m.id.toLowerCase();
+      return id === tag || id === `ollama:${tag}`;
+    });
+    if (byOllama) return byOllama;
+  }
+
+  // 4. Fallback for sources without `#variant` (e.g. demo/mock installs).
+  return models.find((m) => {
+    if (!m.source || m.source.includes("#")) return false;
+    const srcBase = m.source.split("@")[0].toLowerCase();
+    if (srcBase !== targetBase) return false;
+    if (ref.variant.quant && m.quant) return m.quant.toLowerCase() === ref.variant.quant.toLowerCase();
+    return m.id.toLowerCase().endsWith(`-${variantId}`) || (variantId === "repo" && m.format === ref.variant.format);
+  });
 }

@@ -16,9 +16,36 @@ pub struct Accelerator {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_used_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_free_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+}
+
+/// Live memory sample for one accelerator (`GET /api/system/telemetry`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AcceleratorMemory {
+    /// Matches [`Accelerator::kind`] (`cuda` | `rocm` | `metal` | `vulkan`…).
+    pub kind: String,
+    /// Matches [`Accelerator::name`].
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_used_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_free_mb: Option<u64>,
+}
+
+/// Lightweight live host RAM and GPU VRAM snapshot (`GET /api/system/telemetry`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SystemTelemetry {
+    pub memory_mb: u64,
+    pub available_memory_mb: u64,
+    pub accelerators: Vec<AcceleratorMemory>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -106,6 +133,9 @@ pub struct TtsStatus {
     pub engine: String,
     /// A neural engine can speak (for at least one language).
     pub neural: bool,
+    /// The resolved active neural engine targets a non-loopback (remote) server.
+    #[serde(default)]
+    pub remote: bool,
     /// Human description, e.g. "Piper · it_IT-paola-medium".
     pub backend: Option<String>,
     /// Why a neural engine is not available, or what to do to enable it.
@@ -273,6 +303,9 @@ pub struct RuntimeInfo {
     /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
     #[serde(default)]
     pub is_external: bool,
+    /// AIW holds the model itself (a process it started or an in-process engine): `unload` frees it.
+    #[serde(default)]
+    pub managed: bool,
 }
 
 fn default_route_priority() -> u32 {
@@ -2754,134 +2787,6 @@ pub struct AuditEntry {
     pub detail: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn pull_request_takes_the_first_shape_that_matches() {
-        let p = |v: Value| serde_json::from_value::<PullRequest>(v);
-        assert_eq!(
-            p(json!({"provider": "hf", "model": "Qwen/Qwen3-4B-GGUF", "variant": "Q4_K_M", "revision": "abc"})).unwrap(),
-            PullRequest::Hub {
-                provider: "hf".into(),
-                model: "Qwen/Qwen3-4B-GGUF".into(),
-                variant: "Q4_K_M".into(),
-                revision: Some("abc".into())
-            }
-        );
-        // No variant: the recommended one.
-        assert_eq!(
-            p(json!({"provider": "ollama", "model": "qwen3"})).unwrap(),
-            PullRequest::Hub { provider: "ollama".into(), model: "qwen3".into(), variant: String::new(), revision: None }
-        );
-        assert_eq!(p(json!({"id": "qwen3-4b"})).unwrap(), PullRequest::Catalog { id: "qwen3-4b".into() });
-        assert_eq!(p(json!({"repo": "a/b", "file": "c.gguf"})).unwrap(), PullRequest::HfFile { repo: "a/b".into(), file: "c.gguf".into() });
-        assert_eq!(
-            p(json!({"url": "https://x/y.gguf", "sha256": "ab"})).unwrap(),
-            PullRequest::Url { url: "https://x/y.gguf".into(), file_name: None, sha256: Some("ab".into()) }
-        );
-        // Order: Hub wins over Catalog when both would match.
-        assert!(matches!(p(json!({"provider": "hf", "model": "a/b", "variant": "Q4", "id": "x"})).unwrap(), PullRequest::Hub { .. }));
-        assert!(p(json!({"nonsense": 1})).is_err());
-        assert!(p(json!({"provider": "hf"})).is_err());
-    }
-
-    #[test]
-    fn model_types_stay_compatible_with_v03_payloads() {
-        // Payloads written before the hub (no new fields) still parse, with defaults.
-        let m: LocalModel = serde_json::from_value(
-            json!({"id": "a", "name": "A", "format": "gguf", "size_bytes": 1, "capabilities": ["chat"], "runtimes": ["llama-server"]}),
-        )
-        .unwrap();
-        assert_eq!((m.origin.as_str(), m.removable, m.runtime_compat.len(), m.fit.as_str()), ("", false, 0, ""));
-        let d: DownloadProgress =
-            serde_json::from_value(json!({"id": "d", "model_id": "m", "file": "f", "received": 1, "total": 2, "status": "running"}))
-                .unwrap();
-        assert_eq!((d.files_total, d.files_done, d.speed_bps, d.provider.as_str()), (0, 0, 0, ""));
-        let c = serde_json::to_value(RuntimeCompat { id: "x".into(), name: "X".into(), available: false, reason: "da installare".into() })
-            .unwrap();
-        assert_eq!(c, json!({"id": "x", "name": "X", "available": false, "reason": "da installare"}));
-        // Optional fields are omitted, not null, on the wire.
-        let v = serde_json::to_value(SearchPage { items: vec![], next_cursor: None }).unwrap();
-        assert_eq!(v, json!({"items": []}));
-        let r = serde_json::to_value(DownloadProgress { status: "queued".into(), ..Default::default() }).unwrap();
-        assert!(r.get("error").is_none());
-        for k in ["provider", "model_ref", "variant", "files_total", "files_done", "speed_bps", "dest"] {
-            assert!(r.get(k).is_some(), "{k}");
-        }
-    }
-
-    #[test]
-    fn workflow_steps_roundtrip_with_ui_shape() {
-        let v = json!({
-            "id": "wf", "name": "Test", "enabled": true,
-            "trigger": {"kind": "cron", "expr": "0 8 * * 1-5"},
-            "inputs": {"folder": "~/Downloads"},
-            "steps": [
-                {"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "{{inputs.folder}}"}},
-                {"id": "ok", "kind": "approval", "message": "Procedo?"},
-                {"id": "c", "kind": "condition", "if": "x contains y", "then": ["scan"]}
-            ]
-        });
-        let wf: WorkflowDef = serde_json::from_value(v.clone()).unwrap();
-        assert_eq!(wf.steps.len(), 3);
-        assert_eq!(wf.steps[2].id(), "c");
-        let back = serde_json::to_value(&wf).unwrap();
-        assert_eq!(back["steps"][2]["if"], "x contains y");
-        assert_eq!(back["trigger"]["kind"], "cron");
-    }
-
-    #[test]
-    fn mcp_server_info_is_flat() {
-        let info = McpServerInfo {
-            config: McpServerConfig {
-                id: "m".into(),
-                name: "fs".into(),
-                transport: "stdio".into(),
-                command: Some("npx".into()),
-                args: None,
-                url: None,
-                env: None,
-                headers: None,
-                enabled: true,
-                sampling: false,
-                oauth_client_id: None,
-                sandbox: "off".into(),
-                sandbox_network: true,
-            },
-            status: "connected".into(),
-            tools: vec!["read".into()],
-            error: None,
-            capabilities: McpCapabilities::default(),
-            attempt: None,
-            signed_in: false,
-            approval_required: false,
-            approval_hash: None,
-            command_line: None,
-        };
-        let v = serde_json::to_value(info).unwrap();
-        assert_eq!(v["name"], "fs");
-        assert_eq!(v["status"], "connected");
-    }
-
-    #[test]
-    fn thinking_is_lowercase_optional_and_absent_from_old_profiles() {
-        let old: InferenceParams = serde_json::from_value(serde_json::json!({"temperature": 0.6, "context": 8192})).unwrap();
-        assert_eq!((old.thinking, old.thinking_budget), (None, None));
-        let v = serde_json::to_value(&old).unwrap();
-        assert!(v.get("thinking").is_none() && v.get("thinking_budget").is_none(), "{v}");
-        let new: InferenceParams = serde_json::from_value(serde_json::json!({"thinking": "deep", "thinking_budget": 4096})).unwrap();
-        assert_eq!((new.thinking, new.thinking_budget), (Some(ThinkingMode::Deep), Some(4096)));
-        assert_eq!(serde_json::to_value(&new).unwrap()["thinking"], "deep");
-        for (m, s) in [(ThinkingMode::Off, "off"), (ThinkingMode::Auto, "auto"), (ThinkingMode::Deep, "deep")] {
-            assert_eq!(serde_json::to_value(m).unwrap(), s);
-        }
-        assert!(serde_json::from_value::<InferenceParams>(serde_json::json!({"thinking": "tanto"})).is_err());
-    }
-}
-
 // ---------------------------------------------------------------------------------- proactive assistant
 
 /// `proposals.kind`: something to approve (`proposal`) or a read-only summary of the morning (`briefing`).
@@ -3784,4 +3689,132 @@ pub struct HarnessRefInfo {
 pub struct HarnessVersionFiles {
     pub n: u32,
     pub files: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn pull_request_takes_the_first_shape_that_matches() {
+        let p = |v: Value| serde_json::from_value::<PullRequest>(v);
+        assert_eq!(
+            p(json!({"provider": "hf", "model": "Qwen/Qwen3-4B-GGUF", "variant": "Q4_K_M", "revision": "abc"})).unwrap(),
+            PullRequest::Hub {
+                provider: "hf".into(),
+                model: "Qwen/Qwen3-4B-GGUF".into(),
+                variant: "Q4_K_M".into(),
+                revision: Some("abc".into())
+            }
+        );
+        // No variant: the recommended one.
+        assert_eq!(
+            p(json!({"provider": "ollama", "model": "qwen3"})).unwrap(),
+            PullRequest::Hub { provider: "ollama".into(), model: "qwen3".into(), variant: String::new(), revision: None }
+        );
+        assert_eq!(p(json!({"id": "qwen3-4b"})).unwrap(), PullRequest::Catalog { id: "qwen3-4b".into() });
+        assert_eq!(p(json!({"repo": "a/b", "file": "c.gguf"})).unwrap(), PullRequest::HfFile { repo: "a/b".into(), file: "c.gguf".into() });
+        assert_eq!(
+            p(json!({"url": "https://x/y.gguf", "sha256": "ab"})).unwrap(),
+            PullRequest::Url { url: "https://x/y.gguf".into(), file_name: None, sha256: Some("ab".into()) }
+        );
+        // Order: Hub wins over Catalog when both would match.
+        assert!(matches!(p(json!({"provider": "hf", "model": "a/b", "variant": "Q4", "id": "x"})).unwrap(), PullRequest::Hub { .. }));
+        assert!(p(json!({"nonsense": 1})).is_err());
+        assert!(p(json!({"provider": "hf"})).is_err());
+    }
+
+    #[test]
+    fn model_types_stay_compatible_with_v03_payloads() {
+        // Payloads written before the hub (no new fields) still parse, with defaults.
+        let m: LocalModel = serde_json::from_value(
+            json!({"id": "a", "name": "A", "format": "gguf", "size_bytes": 1, "capabilities": ["chat"], "runtimes": ["llama-server"]}),
+        )
+        .unwrap();
+        assert_eq!((m.origin.as_str(), m.removable, m.runtime_compat.len(), m.fit.as_str()), ("", false, 0, ""));
+        let d: DownloadProgress =
+            serde_json::from_value(json!({"id": "d", "model_id": "m", "file": "f", "received": 1, "total": 2, "status": "running"}))
+                .unwrap();
+        assert_eq!((d.files_total, d.files_done, d.speed_bps, d.provider.as_str()), (0, 0, 0, ""));
+        let c = serde_json::to_value(RuntimeCompat { id: "x".into(), name: "X".into(), available: false, reason: "da installare".into() })
+            .unwrap();
+        assert_eq!(c, json!({"id": "x", "name": "X", "available": false, "reason": "da installare"}));
+        // Optional fields are omitted, not null, on the wire.
+        let v = serde_json::to_value(SearchPage { items: vec![], next_cursor: None }).unwrap();
+        assert_eq!(v, json!({"items": []}));
+        let r = serde_json::to_value(DownloadProgress { status: "queued".into(), ..Default::default() }).unwrap();
+        assert!(r.get("error").is_none());
+        for k in ["provider", "model_ref", "variant", "files_total", "files_done", "speed_bps", "dest"] {
+            assert!(r.get(k).is_some(), "{k}");
+        }
+    }
+
+    #[test]
+    fn workflow_steps_roundtrip_with_ui_shape() {
+        let v = json!({
+            "id": "wf", "name": "Test", "enabled": true,
+            "trigger": {"kind": "cron", "expr": "0 8 * * 1-5"},
+            "inputs": {"folder": "~/Downloads"},
+            "steps": [
+                {"id": "scan", "kind": "tool", "tool": "list_dir", "args": {"path": "{{inputs.folder}}"}},
+                {"id": "ok", "kind": "approval", "message": "Procedo?"},
+                {"id": "c", "kind": "condition", "if": "x contains y", "then": ["scan"]}
+            ]
+        });
+        let wf: WorkflowDef = serde_json::from_value(v.clone()).unwrap();
+        assert_eq!(wf.steps.len(), 3);
+        assert_eq!(wf.steps[2].id(), "c");
+        let back = serde_json::to_value(&wf).unwrap();
+        assert_eq!(back["steps"][2]["if"], "x contains y");
+        assert_eq!(back["trigger"]["kind"], "cron");
+    }
+
+    #[test]
+    fn mcp_server_info_is_flat() {
+        let info = McpServerInfo {
+            config: McpServerConfig {
+                id: "m".into(),
+                name: "fs".into(),
+                transport: "stdio".into(),
+                command: Some("npx".into()),
+                args: None,
+                url: None,
+                env: None,
+                headers: None,
+                enabled: true,
+                sampling: false,
+                oauth_client_id: None,
+                sandbox: "off".into(),
+                sandbox_network: true,
+            },
+            status: "connected".into(),
+            tools: vec!["read".into()],
+            error: None,
+            capabilities: McpCapabilities::default(),
+            attempt: None,
+            signed_in: false,
+            approval_required: false,
+            approval_hash: None,
+            command_line: None,
+        };
+        let v = serde_json::to_value(info).unwrap();
+        assert_eq!(v["name"], "fs");
+        assert_eq!(v["status"], "connected");
+    }
+
+    #[test]
+    fn thinking_is_lowercase_optional_and_absent_from_old_profiles() {
+        let old: InferenceParams = serde_json::from_value(serde_json::json!({"temperature": 0.6, "context": 8192})).unwrap();
+        assert_eq!((old.thinking, old.thinking_budget), (None, None));
+        let v = serde_json::to_value(&old).unwrap();
+        assert!(v.get("thinking").is_none() && v.get("thinking_budget").is_none(), "{v}");
+        let new: InferenceParams = serde_json::from_value(serde_json::json!({"thinking": "deep", "thinking_budget": 4096})).unwrap();
+        assert_eq!((new.thinking, new.thinking_budget), (Some(ThinkingMode::Deep), Some(4096)));
+        assert_eq!(serde_json::to_value(&new).unwrap()["thinking"], "deep");
+        for (m, s) in [(ThinkingMode::Off, "off"), (ThinkingMode::Auto, "auto"), (ThinkingMode::Deep, "deep")] {
+            assert_eq!(serde_json::to_value(m).unwrap(), s);
+        }
+        assert!(serde_json::from_value::<InferenceParams>(serde_json::json!({"thinking": "tanto"})).is_err());
+    }
 }

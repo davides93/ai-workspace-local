@@ -40,6 +40,9 @@ describe("DeviceChip", () => {
     expect(screen.getByText("Backend unreachable")).toBeInTheDocument();
     expect(screen.queryByText("Detecting…")).not.toBeInTheDocument();
     expect(container.querySelector(".led.crit")).toBeInTheDocument();
+    const offlineLink = screen.getByRole("link");
+    const offlineVisible = (offlineLink.textContent ?? "").replace(/\s+/g, " ").trim();
+    expect(offlineLink.getAttribute("aria-label")).toContain(offlineVisible);
   });
 
   it("shows Italian offline strings in simple mode when offline", async () => {
@@ -77,5 +80,51 @@ describe("DeviceChip", () => {
 
     await waitFor(() => expect(container.querySelector(".led.ok")).toBeInTheDocument());
     expect(screen.queryByText("Workspace offline")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("19.4 / 24 GB")).toBeInTheDocument());
+    expect(screen.getByText("26 / 64 GB")).toBeInTheDocument();
+    const vramMeter = screen.getByRole("meter", { name: "VRAM usage" });
+    const ramMeter = screen.getByRole("meter", { name: "RAM usage" });
+    expect(vramMeter).toHaveClass("meter", "warn");
+    expect(ramMeter).toHaveClass("meter", "ok");
+    const link = screen.getByRole("link");
+    expect(link.getAttribute("aria-label")).toContain("Studio-PC");
+    expect(link.getAttribute("aria-label")).toContain("19.4 / 24 GB");
+    expect(link.getAttribute("aria-label")).toContain("26 / 64 GB");
+    const onlineVisible = (link.textContent ?? "").replace(/\s+/g, " ").trim();
+    expect(link.getAttribute("aria-label")).toContain(onlineVisible);
+  });
+
+  it("renders crit tone above 85% and falls back to static VRAM when memory_used_mb is omitted", async () => {
+    forceLocale("en");
+    applyMockUiMode("simple");
+    const api = new MockTransport();
+    vi.spyOn(api, "telemetry").mockResolvedValue({
+      memory_mb: 65536,
+      available_memory_mb: 6554, // ~90% RAM used -> crit
+      accelerators: [
+        {
+          kind: "cuda",
+          name: "NVIDIA GeForce RTX 4090",
+          memory_mb: 24564,
+        },
+        {
+          kind: "vulkan",
+          name: "NVIDIA GeForce RTX 4090",
+          memory_mb: 24564,
+        },
+      ],
+    });
+
+    const { container } = renderChip(api);
+
+    await waitFor(() => expect(screen.getByText("57.6 / 64 GB")).toBeInTheDocument());
+    // Simple mode remains read-only (no link).
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(container.querySelector(".device-chip.is-static")).toBeInTheDocument();
+    // Static VRAM fallback: shows total capacity without a VRAM meter bar.
+    expect(screen.getByText("24 GB")).toBeInTheDocument();
+    expect(screen.queryByRole("meter", { name: "VRAM usage" })).not.toBeInTheDocument();
+    // RAM meter reflects critical threshold tone.
+    expect(screen.getByRole("meter", { name: "RAM usage" })).toHaveClass("meter", "crit");
   });
 });

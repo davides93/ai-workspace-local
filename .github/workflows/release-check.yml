@@ -42,6 +42,8 @@ jobs:
       - run: bash scripts/ci/select-targets.sh --self-test
       - run: bash scripts/ci/check-release-preflight.sh --self-test
       - run: bash scripts/ci/check-release-preflight.sh
+      - run: bash scripts/ci/check-release-tool-pins.sh --self-test
+      - run: bash scripts/ci/check-release-tool-pins.sh
 
   check:
     name: cargo check ${{ matrix.name }}
@@ -60,14 +62,23 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
       - name: Rust e libclang (Windows arm64)
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/ci/setup-windows-arm64.ps1 -Step rust
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Short target dir (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $targetDir = [System.IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE '..\..\..\..\t'))
+          Add-Content $env:GITHUB_ENV "CARGO_TARGET_DIR=$targetDir"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-check
+          workspaces: ${{ runner.os == 'Windows' && '. -> ../../../../t' || '.' }}
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libclang-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
@@ -88,8 +99,6 @@ jobs:
       - name: Daemon (aiw-cli, llama-embedded)
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          CARGO_TARGET_DIR: C:\t
         run: cargo check -p aiw-cli --features llama-embedded
       # tauri::generate_context! embeds the built UI at compile time.
       - run: npm ci --prefix apps/ui
@@ -100,6 +109,4 @@ jobs:
       - name: Tauri shell (aiw-desktop)
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          CARGO_TARGET_DIR: C:\t
         run: cargo check -p aiw-desktop

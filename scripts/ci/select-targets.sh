@@ -15,36 +15,43 @@
 # universal). Groups: default, linux, arm64, cuda, vulkan, extras (everything but default), all.
 set -euo pipefail
 
-# Individual targets. A group is a space separated list of targets (or of other groups).
-GROUPS_DEFAULT="windows-x64 macos"
-GROUPS_ARM64="linux-arm64 windows-arm64 daemon-linux-arm64 daemon-windows-arm64"
-GROUPS_CUDA="cuda-linux cuda-windows"
-GROUPS_VULKAN="vulkan-linux vulkan-windows"
+# Individual targets. A group is a list of targets (or of other groups).
+GROUPS_DEFAULT=(windows-x64 macos)
+GROUPS_ARM64=(linux-arm64 windows-arm64 daemon-linux-arm64 daemon-windows-arm64)
+GROUPS_CUDA=(cuda-linux cuda-windows)
+GROUPS_VULKAN=(vulkan-linux vulkan-windows)
 # The Linux desktop app (deb, AppImage, rpm), x64 and arm64: not part of the default release.
-GROUPS_LINUX="linux-x64 linux-arm64"
+GROUPS_LINUX=(linux-x64 linux-arm64)
 VALID="windows-x64 macos linux-x64 linux-arm64 windows-arm64 daemon-linux-arm64 daemon-windows-arm64 cuda-linux cuda-windows vulkan-linux vulkan-windows"
 
 expand() {
-  local out="" t
-  for t in $(printf '%s' "$1" | tr 'A-Z;' 'a-z,' | tr ', ' '\n\n' | grep -v '^$' || true); do
+  local -a tokens=() out=()
+  local normalized t
+  normalized="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  IFS=$',; \t' read -r -a tokens <<<"${normalized//$'\n'/ }"
+  for t in "${tokens[@]}"; do
+    [ -n "$t" ] || continue
     case "$t" in
-      default) out="$out $GROUPS_DEFAULT" ;;
-      arm64) out="$out $GROUPS_ARM64" ;;
-      cuda) out="$out $GROUPS_CUDA" ;;
-      vulkan) out="$out $GROUPS_VULKAN" ;;
-      linux) out="$out $GROUPS_LINUX" ;;
-      extras) out="$out $GROUPS_LINUX $GROUPS_ARM64 $GROUPS_CUDA $GROUPS_VULKAN" ;;
-      all) out="$out $GROUPS_DEFAULT $GROUPS_LINUX $GROUPS_ARM64 $GROUPS_CUDA $GROUPS_VULKAN" ;;
+      default) out+=("${GROUPS_DEFAULT[@]}") ;;
+      arm64) out+=("${GROUPS_ARM64[@]}") ;;
+      cuda) out+=("${GROUPS_CUDA[@]}") ;;
+      vulkan) out+=("${GROUPS_VULKAN[@]}") ;;
+      linux) out+=("${GROUPS_LINUX[@]}") ;;
+      extras) out+=("${GROUPS_LINUX[@]}" "${GROUPS_ARM64[@]}" "${GROUPS_CUDA[@]}" "${GROUPS_VULKAN[@]}") ;;
+      all) out+=("${GROUPS_DEFAULT[@]}" "${GROUPS_LINUX[@]}" "${GROUPS_ARM64[@]}" "${GROUPS_CUDA[@]}" "${GROUPS_VULKAN[@]}") ;;
       *)
         if [[ " $VALID " == *" $t "* ]]; then
-          out="$out $t"
+          out+=("$t")
         else
           echo "::warning::target di release sconosciuto, ignorato: $t (validi: default, arm64, cuda, extras, all, $VALID)" >&2
         fi
         ;;
     esac
   done
-  printf '%s\n' $out | sort -u | tr '\n' ' '
+  if [ "${#out[@]}" -eq 0 ]; then
+    return 0
+  fi
+  printf '%s\n' "${out[@]}" | sort -u | tr '\n' ' '
 }
 
 # The catalogue: what each target builds. `optional` legs never block the release.
@@ -84,8 +91,10 @@ select_targets() {
     echo "::error::nessun target di release valido in: $raw" >&2
     return 1
   fi
+  local -a sel_arr=()
+  read -r -a sel_arr <<<"$sel"
   local ids
-  ids="$(printf '%s\n' $sel | jq -R . | jq -sc .)"
+  ids="$(printf '%s\n' "${sel_arr[@]}" | jq -R . | jq -sc .)"
   local cat
   cat="$(catalogue)"
   local d dm cu vk core
