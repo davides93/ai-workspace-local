@@ -80,7 +80,7 @@ test("a silence leaves the box as it was and says so", async ({ page }) => {
   await expect(stop).toBeVisible();
   await page.waitForTimeout(400);
   await stop.click();
-  await expect(page.getByText("Non ho sentito nulla", { exact: false })).toBeVisible();
+  await expect(page.locator(".toast-text", { hasText: "Non ho sentito nulla" })).toBeVisible();
   await expect(say).toHaveValue("Resta qui.");
   await expect(card.getByRole("button", { name: "Detta l'istruzione" })).toBeEnabled();
   await expect(card.getByRole("list", { name: "Istruzioni date" }).getByText("Resta qui.")).toHaveCount(0);

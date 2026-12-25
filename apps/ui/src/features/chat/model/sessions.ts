@@ -1,6 +1,5 @@
 import type { Session } from "../../../shared/api/types";
 import { t as tr } from "../../../shared/i18n";
-import { matchesQuery } from "../../../shared/lib/text";
 /** Longest title the backend accepts (`MAX_TITLE_CHARS`). */
 export const MAX_TITLE = 200;
 
@@ -164,18 +163,6 @@ export function resolveOpenSession(
     visible?.find((s) => s.id === urlId) ??
     cached?.find((s) => s.id === urlId) ??
     (remembered?.id === urlId ? remembered : null)
-  );
-}
-
-/** Sessions whose title, topic, or agent name contains every word of the query. */
-export function filterSessions(
-  sessions: Session[],
-  query: string,
-  agentName: (agentId: string) => string | undefined,
-): Session[] {
-  if (!query.trim()) return sessions;
-  return sessions.filter((s) =>
-    matchesQuery(`${s.title} ${s.topic ?? ""} ${agentName(s.agent_id) ?? s.agent_id}`, query),
   );
 }
 

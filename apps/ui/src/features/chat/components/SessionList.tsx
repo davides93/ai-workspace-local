@@ -3,7 +3,7 @@ import { type DragEvent, memo, useCallback, useEffect, useMemo, useRef, useState
 import { openPalette } from "../../../app/palette/openPalette";
 import { openMenu } from "../../../app/shell/openMenu";
 import { UpdateDialog } from "../../../app/shell/UpdateDialog";
-import type { AgentProfile, Session, TeamDef } from "../../../shared/api/types";
+import type { AgentProfile, Session, SessionSearchHit, TeamDef } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
@@ -44,11 +44,14 @@ export const SessionList = memo(function SessionList({
   agents,
   teams = [],
   defaultAgent,
+  selectedAgent,
+  onSelectAgent,
   simple = false,
   activeId,
   creating,
   query,
   onQueryChange,
+  searchHits,
   showArchived,
   onToggleArchived,
   onCreate,
@@ -66,18 +69,23 @@ export const SessionList = memo(function SessionList({
   /** Teams are chosen like agents; their session agent id is `team:<id>`. */
   teams?: TeamDef[];
   defaultAgent: string;
-  /** The simple interface: unified left sidebar with brand, «Nuova», Ctrl K, and Menu footer. */
+  /** Controlled selected agent/assistant ID shared with empty state and command palette. */
+  selectedAgent?: string;
+  onSelectAgent?: (agentId: string) => void;
+  /** The simple interface: unified left sidebar with brand, assistant selector, «Nuova», Ctrl K, and Menu footer. */
   simple?: boolean;
   activeId: string | null;
   creating: boolean;
   query: string;
   onQueryChange: (q: string) => void;
+  /** Best matching FTS5 message snippet per session while search is active. */
+  searchHits?: ReadonlyMap<string, SessionSearchHit>;
   showArchived: boolean;
   onToggleArchived: () => void;
   onCreate: (input: NewSessionInput) => void;
-  onCreateTemporary?: () => void;
+  onCreateTemporary?: (agentId: string) => void;
   temporaryActive?: boolean;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, messageId?: string) => void;
   onPin: (session: Session) => void;
   onArchive: (session: Session) => void;
   onBranch: (session: Session) => void;
@@ -85,7 +93,12 @@ export const SessionList = memo(function SessionList({
   /** Present when the list is shown off-canvas. */
   onClose?: () => void;
 }) {
-  const [agent, setAgent] = useState(defaultAgent);
+  const [localAgent, setLocalAgent] = useState(defaultAgent);
+  const agent = selectedAgent ?? localAgent;
+  const setAgent = (next: string) => {
+    setLocalAgent(next);
+    onSelectAgent?.(next);
+  };
   const [isolated, setIsolated] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Session | null>(null);
@@ -107,8 +120,11 @@ export const SessionList = memo(function SessionList({
 
   // The agents arrive after the first render: preselect the default once they are known.
   useEffect(() => {
-    if (!agents.some((a) => a.id === agent) && !teams.some((t) => teamAgentId(t.id) === agent)) setAgent(defaultAgent);
-  }, [agents, teams, agent, defaultAgent]);
+    if (selectedAgent !== undefined) return;
+    if (!agents.some((a) => a.id === localAgent) && (simple || !teams.some((t) => teamAgentId(t.id) === localAgent))) {
+      setLocalAgent(defaultAgent);
+    }
+  }, [agents, teams, localAgent, defaultAgent, selectedAgent, simple]);
 
   const agentNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -169,7 +185,7 @@ export const SessionList = memo(function SessionList({
       .text()
       .then((content) => {
         importSessions.mutate(
-          { content, agent_id: (simple ? defaultAgent : agent) || undefined },
+          { content, agent_id: agent || undefined },
           {
             onSuccess: (rep) => {
               if (rep.imported > 0 && rep.failed === 0) {
@@ -252,6 +268,23 @@ export const SessionList = memo(function SessionList({
       )}
 
       <div className="ws-new">
+        {simple && (
+          <div className="ws-new-agent">
+            <Icon name="agent" size={14} className="ws-new-agent-icon" />
+            <Select
+              aria-label={tr("chat.assistente_della_nuova_sessione")}
+              value={agent}
+              onChange={(e) => setAgent(e.target.value)}
+              disabled={agents.length === 0}
+            >
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        )}
         <div className="ws-new-row">
           {!simple && (
             <Select
@@ -290,14 +323,8 @@ export const SessionList = memo(function SessionList({
             variant="primary"
             icon="plus"
             pending={creating}
-            disabled={!(simple ? defaultAgent : agent)}
-            onClick={() =>
-              onCreate(
-                simple
-                  ? { agent_id: defaultAgent, isolation: "none" }
-                  : { agent_id: agent, isolation: isolated ? "worktree" : "none" },
-              )
-            }
+            disabled={!agent}
+            onClick={() => onCreate({ agent_id: agent, isolation: !simple && isolated ? "worktree" : "none" })}
           >
             {tr("chat.nuova")}
           </Button>
@@ -308,8 +335,8 @@ export const SessionList = memo(function SessionList({
               className={temporaryActive ? "ws-temp-trigger is-on" : "ws-temp-trigger"}
               aria-pressed={temporaryActive}
               title={tr("chat.nuova_chat_temporanea_hint")}
-              disabled={!(simple ? defaultAgent : agent) || creating}
-              onClick={onCreateTemporary}
+              disabled={!agent || creating}
+              onClick={() => onCreateTemporary(agent)}
             >
               {tr("chat.temporanea")}
             </Button>
@@ -401,6 +428,7 @@ export const SessionList = memo(function SessionList({
                           agentName={agentNameMap.get(s.agent_id) ?? s.agent_id}
                           active={s.id === activeId}
                           nested={nested}
+                          searchHit={query.trim() ? searchHits?.get(s.id) : undefined}
                           renaming={renamingId === s.id}
                           reflecting={reflect.isPending && reflect.variables === s.id}
                           onSelect={onSelect}

@@ -233,7 +233,7 @@ export function digitChoice(key: string, q: Question): number | null {
   return i < choiceCount(q) ? i : null;
 }
 
-export type Built = { ok: true; reply: QuestionReply } | { ok: false; error: string };
+export type Built = { ok: true; reply: QuestionReply } | { ok: false; error: string; field?: string };
 
 const answer = (a: Partial<QuestionAnswer>): QuestionReply => ({
   action: "answer",
@@ -249,8 +249,9 @@ export function choiceReply(q: Question, st: ChoiceState): Built {
   const known = st.selected.filter((id) => q.options.some((o) => o.id === id));
   const ids = q.multiple ? known : known.slice(0, 1);
   const other = q.allow_other && st.otherOn ? st.otherText.trim() : "";
-  if (q.allow_other && st.otherOn && other === "") return { ok: false, error: t("ask.scrivi_la_risposta_in_altro") };
-  if (ids.length === 0 && other === "") return { ok: false, error: t("ask.scegli_un_opzione") };
+  if (q.allow_other && st.otherOn && other === "")
+    return { ok: false, error: t("ask.scrivi_la_risposta_in_altro"), field: "other" };
+  if (ids.length === 0 && other === "") return { ok: false, error: t("ask.scegli_un_opzione"), field: "choice" };
   return { ok: true, reply: answer({ selected: ids.length > 0 ? ids : null, other: other || null }) };
 }
 
@@ -282,7 +283,9 @@ export const initialFormValues = (fields: QuestionField[]): FormValues => initia
 /** The reply to a `form` question, or the first problem found (the engine checks the values again). */
 export function formReply(q: Question, values: FormValues): Built {
   const r = toContent(fieldsSchema(q.fields), values);
-  return "error" in r ? { ok: false, error: r.error } : { ok: true, reply: answer({ values: r.content }) };
+  return "error" in r
+    ? { ok: false, error: r.error, field: r.field }
+    : { ok: true, reply: answer({ values: r.content }) };
 }
 
 // ---------------------------------------------------------------- what a closed question says

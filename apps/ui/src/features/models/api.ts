@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useApi } from "../../shared/api/context";
-import type { DownloadProgress, ModelSearchParams, PullRequest } from "../../shared/api/types";
+import type { DownloadProgress, ModelLoadConfig, ModelSearchParams, PullRequest } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
@@ -21,18 +21,24 @@ export function useModels() {
   return useQuery({ queryKey: qk.models.installed(), queryFn: () => api.models() });
 }
 
-export function useCatalog() {
+export function useCatalog(enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: qk.models.catalog(), queryFn: () => api.catalog() });
+  return useQuery({ queryKey: qk.models.catalog(), queryFn: () => api.catalog(), enabled, staleTime: 60_000 });
 }
 
 /**
  * The model adviser. An older server or another transport may not have the endpoint: the query then
  * fails (once, no retries) and callers fall back to what they computed before.
  */
-export function useRecommend() {
+export function useRecommend(enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: qk.models.recommend(), queryFn: () => api.recommend(), retry: false, staleTime: 60_000 });
+  return useQuery({
+    queryKey: qk.models.recommend(),
+    queryFn: () => api.recommend(),
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+  });
 }
 
 /** The runtimes that can run `model` here, best first (the runtime router). Off while there is no model. */
@@ -160,6 +166,30 @@ export function useDeleteModel() {
     onSuccess: () => {
       toast(t("models.modello_eliminato_dal_disco"));
       void qc.invalidateQueries({ queryKey: qk.models.all() });
+    },
+  });
+}
+
+export function useSetModelLoadConfig() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; config: ModelLoadConfig }) => api.setModelLoadConfig(v.id, v.config),
+    onSuccess: () => {
+      toast(t("models.load_config_salvato"));
+      void qc.invalidateQueries({ queryKey: qk.models.installed() });
+    },
+  });
+}
+
+export function useDeleteModelLoadConfig() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteModelLoadConfig(id),
+    onSuccess: () => {
+      toast(t("models.load_config_ripristinato"));
+      void qc.invalidateQueries({ queryKey: qk.models.installed() });
     },
   });
 }

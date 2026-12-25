@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session } from "../../../shared/api/types";
-import { dayGroup, filterSessions, groupSessions, resolveOpenSession, validateTitle } from "./sessions";
+import { dayGroup, groupSessions, resolveOpenSession, validateTitle } from "./sessions";
 
 // Wednesday 4 November 2026, 15:00 local time.
 const now = new Date(2026, 10, 4, 15, 0, 0);
@@ -129,22 +129,6 @@ describe("resolveOpenSession", () => {
   });
   it("returns null when the url has no session", () => {
     expect(resolveOpenSession(null, [parent], [parent], parent)).toBeNull();
-  });
-});
-
-describe("filterSessions", () => {
-  const list = [session("a", "Riordino PDF in Downloads", at(0)), session("b", "Prenotazione sala", at(0), "browser")];
-  const name = (id: string) => ({ operator: "Operatore", browser: "Navigatore" })[id];
-  it("matches title words regardless of case and accents", () => {
-    expect(filterSessions(list, "pdf downloads", name).map((s) => s.id)).toEqual(["a"]);
-    expect(filterSessions(list, "SALA", name).map((s) => s.id)).toEqual(["b"]);
-  });
-  it("also matches the agent name", () => {
-    expect(filterSessions(list, "navigatore", name).map((s) => s.id)).toEqual(["b"]);
-  });
-  it("returns everything for an empty query and nothing for a miss", () => {
-    expect(filterSessions(list, "  ", name)).toBe(list);
-    expect(filterSessions(list, "zzz", name)).toEqual([]);
   });
 });
 

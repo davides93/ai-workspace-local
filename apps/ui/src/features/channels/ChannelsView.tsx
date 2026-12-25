@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useInlineFocus } from "../../shared/lib/useInlineFocus";
 import { Button, EmptyState, Page, PageHeader, QueryState } from "../../shared/ui";
 import { useAgents } from "../agents/api";
 import { useChannels } from "./api";
@@ -18,6 +19,9 @@ export function ChannelsView() {
   const channels = useChannels();
   const agents = useAgents();
   const [adding, setAdding] = useState(false);
+  const { triggerRef: addTriggerRef, targetRef: addPanelRef } = useInlineFocus<HTMLButtonElement, HTMLDivElement>(
+    adding,
+  );
   return (
     <Page>
       <PageHeader
@@ -26,14 +30,14 @@ export function ChannelsView() {
         subtitle={t("channels.parla_con_l_assistente_da")}
         actions={
           !adding && (
-            <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
+            <Button ref={addTriggerRef} variant="primary" icon="plus" onClick={() => setAdding(true)}>
               {t("channels.aggiungi_un_canale")}
             </Button>
           )
         }
       />
       <p className="muted text-sm">{alwaysOnNote()}</p>
-      {adding && <AddChannel onDone={() => setAdding(false)} />}
+      {adding && <AddChannel panelRef={addPanelRef} onDone={() => setAdding(false)} />}
       <QueryState query={channels}>
         {(list) =>
           list.length === 0 && !adding ? (

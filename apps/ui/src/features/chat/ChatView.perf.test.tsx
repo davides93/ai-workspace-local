@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { forwardRef, memo, Profiler, type ReactNode } from "react";
+import { type forwardRef, type memo, Profiler, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../../app/App";
 import { Providers } from "../../app/providers";

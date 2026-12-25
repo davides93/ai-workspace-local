@@ -41,7 +41,11 @@ export function AgentsView() {
           className="agents-ws"
           detailOpen={!!agentId}
           list={<AgentList agents={all} selectedId={selectedId} />}
-          detail={selectedId ? <AgentEditor agentId={selectedId} from={query.from} /> : null}
+          detail={
+            selectedId ? (
+              <AgentEditor key={`${selectedId}|${query.from ?? ""}`} agentId={selectedId} from={query.from} />
+            ) : null
+          }
         />
       )}
     </QueryState>

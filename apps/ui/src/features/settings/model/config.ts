@@ -5,6 +5,7 @@ import { isUiMode, type UiMode } from "../../../shared/lib/uiMode";
 
 export type LayerName = ConfigLayer["name"];
 export type WritableLayer = Exclude<LayerName, "defaults">;
+export type UserWritableLayer = Exclude<WritableLayer, "workspace">;
 
 /** Layers you can write to, lowest priority first (a later one overrides an earlier one). */
 export const WRITABLE: WritableLayer[] = ["global", "device", "workspace"];
@@ -38,9 +39,17 @@ export function ownValue(view: ConfigView, layer: WritableLayer, key: string): u
 
 export const hasOwn = (view: ConfigView, layer: WritableLayer, key: string) => ownValue(view, layer, key) !== undefined;
 
-/** Writable layers that define `key`, lowest priority first. */
+/** True when the engine ignored `key` in the `workspace` layer (e.g. forbidden or loosening security). */
+export function isWorkspaceKeyIgnored(view: ConfigView | undefined, key: string): boolean {
+  return view?.ignored_workspace_keys?.includes(key) ?? false;
+}
+
+const isEffectiveInLayer = (view: ConfigView, layer: WritableLayer, key: string): boolean =>
+  hasOwn(view, layer, key) && !(layer === "workspace" && isWorkspaceKeyIgnored(view, key));
+
+/** Writable layers that define `key`, lowest priority first, excluding ignored workspace keys. */
 export function definingLayers(view: ConfigView, key: string): WritableLayer[] {
-  return WRITABLE.filter((l) => hasOwn(view, l, key));
+  return WRITABLE.filter((l) => isEffectiveInLayer(view, l, key));
 }
 
 /** The layer whose value is the effective one: the highest-priority layer that defines the key, else the default. */
@@ -49,9 +58,9 @@ export function winningLayer(view: ConfigView, key: string): LayerName {
   return defining.length ? defining[defining.length - 1] : "defaults";
 }
 
-/** A layer above `layer` that defines the key, so a value written in `layer` would not show up (the first, by priority). */
+/** A layer above `layer` that defines the key, so a value written in `layer` would not show up (the highest, by priority). */
 export function overriddenBy(view: ConfigView, layer: WritableLayer, key: string): WritableLayer | null {
-  const above = WRITABLE.slice(WRITABLE.indexOf(layer) + 1).filter((l) => hasOwn(view, l, key));
+  const above = WRITABLE.slice(WRITABLE.indexOf(layer) + 1).filter((l) => isEffectiveInLayer(view, l, key));
   return above.length ? above[above.length - 1] : null;
 }
 
@@ -92,7 +101,7 @@ export const SECTIONS: SettingsSection[] = [
     get description() {
       return t("settings.cosa_fa_l_app_quando");
     },
-    prefixes: ["app"],
+    prefixes: ["app", "runtimes"],
   },
   {
     id: "agents",
@@ -238,6 +247,7 @@ export const SIMPLE_SETTINGS_ALLOWLIST: ReadonlySet<string> = new Set([
   "app.close_to_tray",
   "app.notifications",
   "app.start_at_login",
+  "runtimes.idle_ttl_minutes",
   "memory.enabled",
   "proactive.level",
   "proactive.interval_minutes",
@@ -341,6 +351,218 @@ export function groupSettings(
   return [...SECTIONS, OTHER]
     .map((section) => ({ section, entries: all.filter((e) => sectionOf(e.key).id === section.id && matches(e, q)) }))
     .filter((g) => g.entries.length > 0);
+}
+
+// ---------------------------------------------------------------- searchable descriptors
+
+export type TopLevelPanelId = "theme" | "uiMode" | "language" | "privacy" | "updates" | "folders" | "backup";
+
+export type InlineEditorId = "mail" | "voice" | "harness" | "background";
+
+export interface SettingsSearchDescriptor<Id extends string = string> {
+  id: Id;
+  /** Schema section id for inline bespoke editors. */
+  sectionId?: string;
+  readonly title: string;
+  readonly description: string;
+  readonly keys: readonly string[];
+  readonly aliases: string;
+  /** Whether the panel or editor is shown in Simple mode. */
+  simple: boolean;
+}
+
+/** Searchable metadata for the seven top-level panels rendered above schema sections. */
+export const TOP_LEVEL_PANELS: readonly SettingsSearchDescriptor<TopLevelPanelId>[] = [
+  {
+    id: "theme",
+    get title() {
+      return t("settings.tema");
+    },
+    get description() {
+      return t("settings.e_la_stessa_scelta_del");
+    },
+    keys: ["ui.theme"],
+    get aliases() {
+      return t("settings.search_aliases_theme");
+    },
+    simple: true,
+  },
+  {
+    id: "uiMode",
+    get title() {
+      return t("settings.modalita_dell_interfaccia");
+    },
+    get description() {
+      return `${t("settings.semplice_mostra_solo_panoramica_chat")} ${t("settings.la_vista_sviluppatore_mostra_tutte")}`;
+    },
+    keys: ["ui.mode"],
+    get aliases() {
+      return t("settings.search_aliases_mode");
+    },
+    simple: true,
+  },
+  {
+    id: "language",
+    get title() {
+      return t("common.language");
+    },
+    get description() {
+      return t("common.language_hint");
+    },
+    keys: ["ui.language"],
+    get aliases() {
+      return t("settings.search_aliases_language");
+    },
+    simple: true,
+  },
+  {
+    id: "privacy",
+    get title() {
+      return t("settings.privacy_e_controllo");
+    },
+    get description() {
+      return [
+        t("settings.privacy_solo_locale"),
+        t("settings.privacy_solo_locale_dettaglio"),
+        t("settings.privacy_cloud_masking"),
+        t("settings.privacy_cloud_images"),
+      ].join(" ");
+    },
+    keys: ["privacy.allow_cloud_models", "privacy.cloud_masking_mode", "privacy.cloud_image_policy", "routing.mode"],
+    get aliases() {
+      return t("settings.search_aliases_privacy");
+    },
+    simple: true,
+  },
+  {
+    id: "updates",
+    get title() {
+      return t("settings.aggiornamenti");
+    },
+    get description() {
+      return `${t("settings.controlla_quali_versioni_sono_disponibili")} ${t("settings.canale_per_questo_dispositivo")}`;
+    },
+    keys: ["update.channel", "update.auto_check", "update.auto_download"],
+    get aliases() {
+      return t("settings.search_aliases_updates");
+    },
+    simple: true,
+  },
+  {
+    id: "folders",
+    get title() {
+      return t("settings.cartelle_consentite_titolo");
+    },
+    get description() {
+      return t("settings.cartelle_consentite_hint");
+    },
+    keys: ["workspace.root"],
+    get aliases() {
+      return t("settings.search_aliases_folders");
+    },
+    simple: true,
+  },
+  {
+    id: "backup",
+    get title() {
+      return t("settings.backup_titolo");
+    },
+    get description() {
+      return [t("settings.backup_hint"), t("settings.chat_portabili_titolo"), t("settings.diagnostica_scarica")].join(
+        " ",
+      );
+    },
+    keys: [],
+    get aliases() {
+      return t("settings.search_aliases_backup");
+    },
+    simple: true,
+  },
+];
+
+/** Searchable metadata for inline bespoke editors rendered inside schema sections. */
+export const INLINE_EDITORS: readonly (SettingsSearchDescriptor<InlineEditorId> & { sectionId: string })[] = [
+  {
+    id: "mail",
+    sectionId: "connectors",
+    get title() {
+      return t("channels.account_di_posta_imap");
+    },
+    get description() {
+      return t("channels.l_assistente_legge_la_posta");
+    },
+    keys: ["connectors.mail.imap"],
+    get aliases() {
+      return t("settings.search_aliases_mail");
+    },
+    simple: true,
+  },
+  {
+    id: "voice",
+    sectionId: "voice",
+    get title() {
+      return t("settings.voce_che_legge_le_risposte");
+    },
+    get description() {
+      return t("settings.dettatura_e_conversazione_a_voce");
+    },
+    keys: ["voice.tts.voice"],
+    get aliases() {
+      return t("settings.search_aliases_voice");
+    },
+    simple: true,
+  },
+  {
+    id: "harness",
+    sectionId: "proactive",
+    get title() {
+      return `Harness 2 · ${t("settings.assistente_proattivo")}`;
+    },
+    get description() {
+      return t("settings.h_review");
+    },
+    keys: ["routing.mode", "proactive.level"],
+    get aliases() {
+      return t("settings.search_aliases_harness");
+    },
+    simple: false,
+  },
+  {
+    id: "background",
+    sectionId: "proactive",
+    get title() {
+      return t("settings.in_background");
+    },
+    get description() {
+      return t("settings.notifiche");
+    },
+    keys: ["proactive.level"],
+    get aliases() {
+      return t("settings.search_aliases_background");
+    },
+    simple: true,
+  },
+];
+
+export function matchesDescriptor(d: SettingsSearchDescriptor, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [d.title, d.description, d.aliases, ...d.keys].some((s) => s.toLowerCase().includes(q));
+}
+
+export function matchTopLevelPanels(query: string, opts: { simple: boolean; hasFolders: boolean }): TopLevelPanelId[] {
+  return TOP_LEVEL_PANELS.filter(
+    (d) => (!opts.simple || d.simple) && (d.id !== "folders" || opts.hasFolders) && matchesDescriptor(d, query),
+  ).map((d) => d.id);
+}
+
+export function matchInlineEditors(
+  query: string,
+  opts: { simple: boolean; isPhone: boolean },
+): Array<{ id: InlineEditorId; sectionId: string }> {
+  return INLINE_EDITORS.filter(
+    (d) => (!opts.simple || d.simple) && (d.id !== "background" || opts.isPhone) && matchesDescriptor(d, query),
+  ).map((d) => ({ id: d.id, sectionId: d.sectionId }));
 }
 
 // ---------------------------------------------------------------- values
@@ -500,6 +722,16 @@ export function configTheme(view: ConfigView | undefined): Theme | undefined {
 export function configUiMode(view: ConfigView | undefined): UiMode | undefined {
   const v = view?.effective["ui.mode"];
   return isUiMode(v) ? v : undefined;
+}
+
+/**
+ * Resolves the active user-writable layer for Simple-mode and quick controls:
+ * `device` when the `device` layer defines `key`, otherwise `global`.
+ * Never targets `workspace` (repository `.aiw/config.json`) and ignores `ignored_workspace_keys`.
+ */
+export function activeUserLayer(view: ConfigView | undefined, key: string): UserWritableLayer {
+  if (!view) return "global";
+  return hasOwn(view, "device", key) ? "device" : "global";
 }
 
 /**

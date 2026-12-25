@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigView, SettingsSchema } from "../../../shared/api/types";
 import {
+  activeUserLayer,
   configTheme,
   configUiMode,
   definingLayers,
@@ -9,6 +10,9 @@ import {
   hasOwn,
   hintOf,
   isSimpleSetting,
+  isWorkspaceKeyIgnored,
+  matchInlineEditors,
+  matchTopLevelPanels,
   optionLabel,
   overriddenBy,
   parseNumber,
@@ -88,6 +92,31 @@ describe("layers", () => {
     };
     expect(winningLayer(v, "network.allow_domains")).toBe("device");
   });
+  it("ignores workspace keys listed in ignored_workspace_keys for winningLayer and overriddenBy", () => {
+    const v: ConfigView = {
+      ...view,
+      ignored_workspace_keys: ["policy.mode"],
+    };
+    expect(isWorkspaceKeyIgnored(v, "policy.mode")).toBe(true);
+    expect(isWorkspaceKeyIgnored(v, "ui.theme")).toBe(false);
+    expect(definingLayers(v, "policy.mode")).toEqual(["global", "device"]);
+    expect(winningLayer(v, "policy.mode")).toBe("device");
+    expect(overriddenBy(v, "device", "policy.mode")).toBeNull();
+    expect(overriddenBy(v, "global", "policy.mode")).toBe("device");
+  });
+  it("activeUserLayer resolves device when device defines the key, otherwise global, and never targets workspace", () => {
+    expect(activeUserLayer(undefined, "routing.mode")).toBe("global");
+    expect(activeUserLayer(view, "ui.theme")).toBe("global");
+    expect(activeUserLayer(view, "server.port")).toBe("global");
+    // Even when workspace defines policy.mode, device defines it so activeUserLayer targets device.
+    expect(activeUserLayer(view, "policy.mode")).toBe("device");
+    // When only workspace defines a key, activeUserLayer still targets global (never workspace).
+    const workspaceOnly: ConfigView = {
+      ...view,
+      layers: view.layers.map((l) => (l.name === "workspace" ? { ...l, values: { "routing.mode": "local_only" } } : l)),
+    };
+    expect(activeUserLayer(workspaceOnly, "routing.mode")).toBe("global");
+  });
 });
 
 describe("sections", () => {
@@ -105,6 +134,9 @@ describe("sections", () => {
     expect(isSimpleSetting("workspace.root")).toBe(false);
     expect(isSimpleSetting("policy.mode")).toBe(false);
     expect(SIMPLE_SETTINGS_ALLOWLIST.has("memory.enabled")).toBe(true);
+    expect(SIMPLE_SETTINGS_ALLOWLIST.has("runtimes.idle_ttl_minutes")).toBe(true);
+    expect(sectionOf("runtimes.idle_ttl_minutes").id).toBe("app");
+    expect(isSimpleSetting("runtimes.idle_ttl_minutes")).toBe(true);
   });
   it("puts the calendar and mail switches in their own section, visible in the simple view too", () => {
     expect(sectionOf("connectors.mail.enabled").title).toBe("Calendario e posta");
@@ -235,5 +267,42 @@ describe("values", () => {
     expect(uiModeLayer(inDevice)).toBe("device");
     expect(writeLayerFor(view, "policy.mode")).toBe("workspace");
     expect(writeLayerFor(view, "server.port")).toBe("global");
+  });
+});
+
+describe("searchable descriptors", () => {
+  it("matches top-level panels by title, aliases, and stripped schema keys", () => {
+    const all = { simple: false, hasFolders: true };
+    expect(matchTopLevelPanels("", all)).toEqual([
+      "theme",
+      "uiMode",
+      "language",
+      "privacy",
+      "updates",
+      "folders",
+      "backup",
+    ]);
+    expect(matchTopLevelPanels("", { simple: false, hasFolders: false })).not.toContain("folders");
+    expect(matchTopLevelPanels("theme", all)).toContain("theme");
+    expect(matchTopLevelPanels("mode", all)).toContain("uiMode");
+    expect(matchTopLevelPanels("language", all)).toContain("language");
+    expect(matchTopLevelPanels("privacy", all)).toContain("privacy");
+    expect(matchTopLevelPanels("offline", all)).toContain("privacy");
+    expect(matchTopLevelPanels("update.channel", all)).toContain("updates");
+    expect(matchTopLevelPanels("folders", all)).toContain("folders");
+    expect(matchTopLevelPanels("backup", all)).toContain("backup");
+    expect(matchTopLevelPanels("zzzz-no-match", all)).toEqual([]);
+  });
+
+  it("matches inline bespoke editors by aliases and stripped schema keys", () => {
+    const devDesktop = { simple: false, isPhone: false };
+    expect(matchInlineEditors("imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
+    expect(matchInlineEditors("connectors.mail.imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
+    expect(matchInlineEditors("voice.tts.voice", devDesktop).map((e) => e.id)).toEqual(["voice"]);
+    expect(matchInlineEditors("tts", devDesktop).map((e) => e.id)).toEqual(["voice"]);
+    expect(matchInlineEditors("harness", devDesktop).map((e) => e.id)).toEqual(["harness"]);
+    expect(matchInlineEditors("harness", { simple: true, isPhone: false })).toEqual([]);
+    expect(matchInlineEditors("background", devDesktop)).toEqual([]);
+    expect(matchInlineEditors("background", { simple: false, isPhone: true }).map((e) => e.id)).toEqual(["background"]);
   });
 });

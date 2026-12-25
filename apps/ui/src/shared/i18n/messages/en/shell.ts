@@ -19,6 +19,10 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.dispositivo_corrente_2": "Current device: {p}",
   "shell.rilevamento": "Detecting…",
   "shell.ram": "{accel} · RAM {mem}",
+  "shell.vram": "VRAM",
+  "shell.ram_label": "RAM",
+  "shell.vram_usage": "VRAM usage",
+  "shell.ram_usage": "RAM usage",
   "shell.questa_pagina_non_si_e": "This page didn't load",
   "shell.interrompe_run_addestramenti_runtime_gestiti":
     "Stops runs, workflows, training jobs, pending approvals, connected channels, proactive automation, managed runtimes and the browser",
@@ -114,6 +118,9 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
     "The effective mode restricts routing to “{mode}”: looser options are disabled.",
   "shell.routing_privacy_locked":
     "Local only privacy mode is on: cloud routing is locked to Local only across chat, gateway, proactive checks, and workflows. {link}",
+  "shell.routing_cloud_disabled_notice":
+    "Cloud models are disabled in privacy settings, so cloud routing is locked to On-device only.",
+  "shell.routing_allow_cloud_models": "Allow cloud models",
   "shell.routing_remote_unconfigured":
     "No cloud model is connected. Add one in Developer mode to use cloud escalation.",
   "shell.cmd_new_temporary_session": "New temporary chat",
@@ -127,4 +134,12 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.backend_non_raggiungibile": "Backend unreachable",
   "shell.errore_inatteso_workspace": "Something went wrong in the workspace",
   "shell.ricarica": "Reload",
+  "shell.palette_chats": "Chats",
+  "shell.palette_matches_count": "{n} matches",
+  "shell.palette_hint_navigate": "Navigate",
+  "shell.palette_hint_open": "Open",
+  "shell.palette_hint_open_message": "Open at message",
+  "shell.palette_hint_close": "Close",
+  "shell.cerca_chat_sezioni_comandi": "Search chats, sections, or commands…",
+  "shell.parte_non_caricata": "Part of the app didn't load.",
 } as const;

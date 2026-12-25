@@ -488,3 +488,242 @@ async fn save_attachments_cleans_up_all_written_files_on_write_error() {
     let remaining: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|entry| entry.ok()).collect();
     assert!(remaining.is_empty(), "expected cleanup to remove all written files, found: {remaining:?}");
 }
+
+#[tokio::test]
+async fn replay_reloads_text_pdf_and_image_attachments_and_handles_missing_files() {
+    let (e, _b, d, _w) = attach_engine(Some(vec!["chat", "vision"])).await;
+    let backend = ScriptedBackend::new((0..5).map(|i| ScriptedBackend::text_turn(&format!("ok {i}"))).collect());
+    e.register_native_runtime("llama-server", Arc::new(backend.clone()));
+    let s = e.create_session("operator", None).unwrap();
+    let uploads = vec![
+        upload("nota.txt", "text/plain", b"Appunti importanti del turno"),
+        upload("contratto.pdf", "application/pdf", &tiny_pdf("Canone mensile 500 euro")),
+        upload("foto.png", "image/png", PNG),
+    ];
+    let run1 = e.start_run_attach(&s.id, "Analizza tutto".into(), None, None, uploads).await.unwrap();
+    wait_finished(&e, &run1).await;
+
+    let msgs = e.messages(&s.id).unwrap();
+    let user_id = msgs.iter().find(|m| m.role == "user").unwrap().id.clone();
+
+    let assert_user_turn_has_all_attachments = |req_idx: usize, expected_text: &str| {
+        let sent = request_messages(&backend, req_idx);
+        let last = sent.last().expect("expected user message in backend request");
+        assert_eq!(last.role, "user");
+        let text = last.text();
+        assert!(text.contains(expected_text), "req {req_idx} missing prompt text: {text}");
+        assert!(text.contains("Appunti importanti del turno"), "req {req_idx} missing text attachment: {text}");
+        assert!(text.contains("Canone mensile 500 euro"), "req {req_idx} missing PDF attachment: {text}");
+        let has_img = matches!(
+            &last.content,
+            Some(MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, ContentPart::ImageUrl { image_url } if image_url.url.starts_with("data:image/png;base64,")))
+        );
+        assert!(has_img, "req {req_idx} missing reloaded image part: {:?}", last.content);
+    };
+
+    // 1) Initial run has all three attachments.
+    assert_user_turn_has_all_attachments(0, "Analizza tutto");
+
+    // 2) Edit with empty text (attachment-only edit) reloads all three attachments into user_extra.
+    let run2 = e.edit_message(&s.id, &user_id, String::new(), None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run2).await;
+    assert_user_turn_has_all_attachments(1, "[Allegato: nota.txt]");
+
+    // 3) Regenerate assistant reply reloads all three attachments.
+    let asst_id = e.messages(&s.id).unwrap().iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
+    let run3 = e.regenerate_message(&s.id, &asst_id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run3).await;
+    assert_user_turn_has_all_attachments(2, "[Allegato: nota.txt]");
+
+    // 4) Retry run reloads all three attachments.
+    let run4 = e.retry_run(&s.id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run4).await;
+    assert_user_turn_has_all_attachments(3, "[Allegato: nota.txt]");
+
+    // 5) Missing attachment files on disk fall back gracefully without failing the run.
+    std::fs::remove_dir_all(d.path().join("attachments")).unwrap();
+    let run5 = e.retry_run(&s.id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run5).await;
+    let last_missing = request_messages(&backend, 4).pop().unwrap().text();
+    assert!(last_missing.contains("[Allegato: nota.txt] Il file non è più disponibile."), "{last_missing}");
+}
+
+#[tokio::test]
+async fn replay_with_image_attachment_emits_no_vision_warning_when_model_lacks_vision() {
+    let (e, backend, _d, _w) = attach_engine(Some(vec!["chat"])).await;
+    let s = e.create_session("operator", None).unwrap();
+    let run1 = e.start_run_attach(&s.id, "Guarda".into(), None, None, vec![upload("foto.png", "image/png", PNG)]).await.unwrap();
+    wait_finished(&e, &run1).await;
+
+    let asst_id = e.messages(&s.id).unwrap().iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
+    let run2 = e.regenerate_message(&s.id, &asst_id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run2).await;
+
+    let sent = request_messages(&backend, 1);
+    let last = sent.last().unwrap();
+    assert!(matches!(&last.content, Some(MsgContent::Text(t)) if t.contains("non può vedere le immagini")), "{:?}", last.content);
+    let ev = custom(&e, &run2, "aiw.attachments");
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0]["warning"], NO_VISION_WARNING);
+}
+
+#[tokio::test]
+async fn replay_preserves_and_overrides_web_search_and_knowledge_collections() {
+    let (e, _b, _d, _w) = attach_engine(None).await;
+    let backend = ScriptedBackend::new((0..4).map(|i| ScriptedBackend::text_turn(&format!("ok {i}"))).collect());
+    e.register_native_runtime("llama-server", Arc::new(backend.clone()));
+    e.set_config("global", "search.provider", json!("duckduckgo")).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+    let col_a = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "raccolta_alpha".into(), ..Default::default() }).unwrap();
+    let col_b = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "raccolta_beta".into(), ..Default::default() }).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+    let run1 = e
+        .start_run_scoped(&s.id, "Controlla i documenti".into(), None, None, Some(WebSearchMode::Off), vec![], None, vec![col_a.id.clone()])
+        .await
+        .unwrap();
+    wait_finished(&e, &run1).await;
+
+    let msgs = e.messages(&s.id).unwrap();
+    let user_id = msgs.iter().find(|m| m.role == "user").unwrap().id.clone();
+    let asst_id = msgs.iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
+
+    // 1) Regenerate omitting web_search & knowledge_collections preserves Off and col_a.
+    let run2 = e.regenerate_message(&s.id, &asst_id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run2).await;
+
+    // 2) Edit with explicit overrides switches to On and col_b.
+    let run3 = e
+        .edit_message(&s.id, &user_id, "Controlla anche online".into(), None, Some(WebSearchMode::On), vec![col_b.id.clone()], None)
+        .await
+        .unwrap();
+    wait_finished(&e, &run3).await;
+
+    // 3) Retry omitting both preserves the updated On and col_b.
+    let run4 = e.retry_run(&s.id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run4).await;
+
+    let reqs = backend.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 4);
+
+    // Initial + regenerate: web_search off, scoped to raccolta_alpha.
+    for idx in [0, 1] {
+        assert!(!reqs[idx].tools.iter().any(|t| t.function.name == "web_search"), "req {idx} must keep web_search off");
+        let sys = reqs[idx].messages[0].text();
+        assert!(sys.contains("«raccolta_alpha»"), "req {idx} missing col_a scope: {sys}");
+        assert!(!sys.contains("«raccolta_beta»"), "req {idx} must not contain col_b: {sys}");
+    }
+    // Edit + retry: web_search on, scoped to raccolta_beta.
+    for idx in [2, 3] {
+        assert!(reqs[idx].tools.iter().any(|t| t.function.name == "web_search"), "req {idx} must expose web_search when on");
+        let sys = reqs[idx].messages[0].text();
+        assert!(sys.contains("«raccolta_beta»"), "req {idx} missing col_b scope: {sys}");
+        assert!(!sys.contains("«raccolta_alpha»"), "req {idx} must not contain col_a: {sys}");
+    }
+}
+
+#[tokio::test]
+async fn replay_triggers_vision_routing_for_stored_image_attachments() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let embedded = ScriptedBackend::new((0..4).map(|_| ScriptedBackend::text_turn("embedded")).collect());
+    let server = ScriptedBackend::new((0..4).map(|_| ScriptedBackend::text_turn("server")).collect());
+    e.register_native_runtime("llama-embedded", Arc::new(embedded.clone()));
+    e.register_native_runtime("llama-server", Arc::new(server.clone()));
+    *e.0.models.write().unwrap() = vec![LocalModel {
+        id: "scripted".into(),
+        name: "Scripted".into(),
+        format: "gguf".into(),
+        capabilities: vec!["chat".into(), "vision".into()],
+        ..Default::default()
+    }];
+    let mut prof = e.profile("default").unwrap();
+    prof.runtime_id = "auto".into();
+    e.save_profile(prof).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+    let run1 = e.start_run_attach(&s.id, "Cosa vedi?".into(), None, None, vec![upload("foto.png", "image/png", PNG)]).await.unwrap();
+    wait_finished(&e, &run1).await;
+
+    let asst_id = e.messages(&s.id).unwrap().iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
+    let run2 = e.regenerate_message(&s.id, &asst_id, None, None, vec![], None).await.unwrap();
+    wait_finished(&e, &run2).await;
+
+    assert_eq!(embedded.requests.lock().unwrap().len(), 0, "vision turns must not route to non-vision llama-embedded");
+    assert_eq!(server.requests.lock().unwrap().len(), 2, "both initial and replayed image turns must route to vision-capable llama-server");
+}
+
+#[test]
+fn history_replay_window_and_vision_blocked_track_recent_images() {
+    let img = |i: usize| att(&format!("att_{i}"), &format!("foto{i}.png"), "image/png", 10, AttachmentKind::Image);
+    let mut blocked = user("vietato", vec![img(99)]);
+    blocked.name = Some(BLOCKED_PROMPT_MESSAGE.into());
+
+    // Blocked prompts and text-only messages do not force vision.
+    let no_replay = vec![(1, blocked), (2, user("solo testo", vec![]))];
+    assert!(!history_has_replayable_images(&no_replay));
+
+    // Only the last HISTORY_IMAGE_MESSAGES user image messages stay in the replay window.
+    let stored = vec![(1, user("uno", vec![img(1)])), (2, user("due", vec![img(2)])), (3, user("tre", vec![img(3)]))];
+    assert!(history_has_replayable_images(&stored));
+    assert_eq!(recent_image_message_indices(&stored), vec![2, 1]);
+
+    // When vision is false, build_history_with_seqs reports vision_blocked = true.
+    let (_, _, vision_blocked) = build_history_with_seqs(&stored, false, &mut |m, want| {
+        assert!(!want, "images must not be loaded when vision is false");
+        m.attachments.as_ref().unwrap().iter().map(|a| file(a.clone(), None, false)).collect()
+    });
+    assert!(vision_blocked, "stripping replayable history images must set vision_blocked");
+
+    // When vision is true, build_history_with_seqs reports vision_blocked = false.
+    let (_, _, vision_blocked_ok) = build_history_with_seqs(&stored, true, &mut |m, want| {
+        m.attachments.as_ref().unwrap().iter().map(|a| file(a.clone(), None, want)).collect()
+    });
+    assert!(!vision_blocked_ok);
+}
+
+#[tokio::test]
+async fn text_only_model_emits_no_vision_warning_once_on_history_followup_and_combined_turn() {
+    let (e, _backend, _d, _w) = attach_engine(Some(vec!["chat", "vision"])).await;
+    // Provide three scripted turns on llama-server.
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::text_turn("turn1-vision"),
+        ScriptedBackend::text_turn("turn2-text-only"),
+        ScriptedBackend::text_turn("turn3-both-blocked"),
+    ]);
+    e.register_native_runtime("llama-server", Arc::new(backend.clone()));
+
+    let s = e.create_session("operator", None).unwrap();
+
+    // Turn 1: upload an image while the model supports vision -> no warning.
+    let run1 = e.start_run_attach(&s.id, "Guarda".into(), None, None, vec![upload("foto1.png", "", PNG)]).await.unwrap();
+    wait_finished(&e, &run1).await;
+    assert!(custom(&e, &run1, ATTACHMENTS_EVENT).is_empty());
+
+    // Switch the active model to text-only (no "vision" capability).
+    *e.0.models.write().unwrap() = vec![LocalModel {
+        id: "scripted".into(),
+        name: "Scripted Text Only".into(),
+        capabilities: vec!["chat".into()],
+        ..Default::default()
+    }];
+
+    // Turn 2: text-only follow-up strips prior history image and emits NO_VISION_WARNING once.
+    let run2 = e.start_run(&s.id, "Cosa c'era nella foto?".into()).await.unwrap();
+    wait_finished(&e, &run2).await;
+    let ev2 = custom(&e, &run2, ATTACHMENTS_EVENT);
+    assert_eq!(ev2.len(), 1, "expected exactly one NO_VISION_WARNING event on text-only follow-up: {ev2:?}");
+    assert_eq!(ev2[0]["warning"], NO_VISION_WARNING);
+    assert!(
+        request_messages(&backend, 1).iter().all(
+            |m| !matches!(&m.content, Some(MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, ContentPart::ImageUrl { .. })))
+        ),
+        "text-only model must not receive image parts from history"
+    );
+
+    // Turn 3: both history image AND current-turn image are blocked -> still only ONE warning event.
+    let run3 = e.start_run_attach(&s.id, "E questa?".into(), None, None, vec![upload("foto2.png", "", PNG)]).await.unwrap();
+    wait_finished(&e, &run3).await;
+    let ev3 = custom(&e, &run3, ATTACHMENTS_EVENT);
+    assert_eq!(ev3.len(), 1, "must not emit duplicate NO_VISION_WARNING events: {ev3:?}");
+    assert_eq!(ev3[0]["warning"], NO_VISION_WARNING);
+}

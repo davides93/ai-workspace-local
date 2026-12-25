@@ -1,5 +1,15 @@
-import { memo, type ReactNode, type Ref, useImperativeHandle, useRef } from "react";
-import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { ApprovalRequest, CompareGroup, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { isUnauthorized } from "../../../shared/lib/errors";
 import { useConnection } from "../../../shared/query/system";
@@ -9,12 +19,15 @@ import { type Item, itemKey, type KbCitation } from "../model/items";
 import type { RunNoticeInfo } from "../model/runNotice";
 import { coldBefore, tailSignature } from "../model/scroll";
 import type { FeedbackController } from "../useFeedback";
+import { CompareTurnCard } from "./CompareTurnCard";
 import { ItemView } from "./ItemView";
 import { RunNote } from "./RunNote";
 import { useStickToBottom } from "./useStickToBottom";
 export interface ConversationLogHandle {
   scrollToBottom: () => void;
 }
+
+const JUMP_HIGHLIGHT_MS = 2_400;
 
 interface Props {
   items: Item[];
@@ -31,6 +44,8 @@ interface Props {
   empty: ReactNode;
   /** A different conversation: the view starts at its end. */
   sessionKey: string | null;
+  /** Deep-linked message ID (`?message=<id>`) to scroll into view and highlight. */
+  targetMessageId?: string | null;
   /** Thumbs up/down on the final answers. */
   feedback?: FeedbackController;
   /** Fork a new thread starting at this message. */
@@ -45,6 +60,13 @@ interface Props {
   versions?: Record<string, TurnVersionsResponse>;
   /** Switch a turn to a saved version snapshot. */
   onSwitchVersion?: (messageId: string, versionId: string) => void;
+  /** Unresolved multi-model compare groups for this conversation. */
+  compares?: CompareGroup[];
+  /** Currently resolving compare group (promoting a candidate or merging). */
+  compareResolving?: { groupId: string; candidateId?: string; merging?: boolean } | null;
+  onStopCompareCandidate?: (runId: string) => void;
+  onSelectCompareCandidate?: (groupId: string, candidateId: string) => void;
+  onMergeCompare?: (groupId: string) => void;
   /** Something that belongs to the conversation after its last row (a proposal waiting for an answer). */
   footer?: ReactNode;
   ref?: Ref<ConversationLogHandle>;
@@ -66,6 +88,7 @@ export const ConversationLog = memo(function ConversationLog({
   notice,
   empty,
   sessionKey,
+  targetMessageId,
   feedback,
   onBranch,
   onSelectCitation,
@@ -73,25 +96,94 @@ export const ConversationLog = memo(function ConversationLog({
   onRegenerate,
   versions,
   onSwitchVersion,
+  compares,
+  compareResolving,
+  onStopCompareCandidate,
+  onSelectCompareCandidate,
+  onMergeCompare,
   footer,
   ref,
 }: Props) {
   const { lost } = useConnection();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const jumpedRef = useRef<string | null>(null);
+  const unresolvedCompares = useMemo(
+    () => (compares ?? []).filter((g) => g.status !== "selected" && g.status !== "merged"),
+    [compares],
+  );
+  const { byAnchor, trailingCompares } = useMemo(() => {
+    const map = new Map<string, CompareGroup[]>();
+    const trailing: CompareGroup[] = [];
+    const userIds = new Set(items.filter((it) => it.kind === "user").map((it) => it.id));
+    for (const g of unresolvedCompares) {
+      if (userIds.has(g.anchor_message_id)) {
+        const list = map.get(g.anchor_message_id);
+        if (list) list.push(g);
+        else map.set(g.anchor_message_id, [g]);
+      } else {
+        trailing.push(g);
+      }
+    }
+    return { byAnchor: map, trailingCompares: trailing };
+  }, [items, unresolvedCompares]);
   // The rows that are far from the end when the conversation opens (see `coldBefore`); the boundary stays where it was while rows arrive.
   const opened = useRef<{ key: string | null; count: number } | null>(null);
   if (state.status !== "ready") opened.current = null;
   else if (!opened.current || opened.current.key !== sessionKey)
     opened.current = { key: sessionKey, count: items.length };
   const cold = opened.current ? coldBefore(opened.current.count) : 0;
-  const { unseen, scrollToBottom } = useStickToBottom(
+  const { unseen, scrollToBottom, pauseStick } = useStickToBottom(
     scrollRef,
     contentRef,
     sessionKey,
-    tailSignature(items, { notice: !!notice, footer: !!footer }),
+    tailSignature(items, { notice: !!notice, footer: !!footer || unresolvedCompares.length > 0 }),
+    !!targetMessageId,
   );
   useImperativeHandle(ref, () => ({ scrollToBottom }), [scrollToBottom]);
+
+  useEffect(() => {
+    if (!targetMessageId) {
+      jumpedRef.current = null;
+      setHighlightedId(null);
+      return;
+    }
+    if (state.status !== "ready") return;
+    const jumpKey = `${sessionKey ?? ""}::${targetMessageId}`;
+    if (jumpedRef.current === jumpKey) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const selector = `[data-message-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetMessageId) : targetMessageId.replace(/"/g, '\\"')}"]`;
+    const target = container.querySelector<HTMLElement>(selector);
+    if (!target) return;
+
+    jumpedRef.current = jumpKey;
+    pauseStick();
+    const reduceMotion =
+      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+    }
+    setHighlightedId(targetMessageId);
+    const timer = setTimeout(() => {
+      setHighlightedId((cur) => (cur === targetMessageId ? null : cur));
+    }, JUMP_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [sessionKey, targetMessageId, state.status, items.length, pauseStick]);
+
+  const renderCompare = (g: CompareGroup) => (
+    <CompareTurnCard
+      key={g.id}
+      group={g}
+      resolving={compareResolving?.groupId === g.id}
+      selectingId={compareResolving?.groupId === g.id ? (compareResolving.candidateId ?? null) : null}
+      merging={compareResolving?.groupId === g.id && !!compareResolving.merging}
+      onStopCandidate={onStopCompareCandidate}
+      onSelectCandidate={onSelectCompareCandidate}
+      onMerge={onMergeCompare}
+    />
+  );
 
   return (
     <div className="ws-log-wrap">
@@ -115,35 +207,44 @@ export const ConversationLog = memo(function ConversationLog({
                 onRetry={onRetry}
               />
             ))}
-          {state.status === "ready" && items.length === 0 && empty}
+          {state.status === "ready" && items.length === 0 && unresolvedCompares.length === 0 && empty}
           {state.status === "ready" &&
-            items.map((it, i) => (
-              <ItemView
-                key={itemKey(it, i)}
-                it={it}
-                cold={i < cold}
-                sessionId={sessionKey ?? undefined}
-                onRespond={onRespond}
-                onAction={onAction}
-                busy={busy}
-                respondingId={respondingId}
-                onBranch={onBranch}
-                onSelectCitation={onSelectCitation}
-                onEdit={onEdit}
-                onRegenerate={onRegenerate}
-                versions={it.kind === "text" ? versions?.[it.id] : undefined}
-                onSwitchVersion={onSwitchVersion}
-                {...(it.kind === "text" && feedback
-                  ? {
-                      rateable: feedback.rateable.has(it.id),
-                      rating: feedback.ratings.get(it.id),
-                      ratePending: feedback.pendingId === it.id,
-                      onRate: feedback.onRate,
-                      onClear: feedback.onClear,
-                    }
-                  : {})}
-              />
-            ))}
+            items.map((it, i) => {
+              const rowId = it.kind === "user" || it.kind === "text" ? it.id : undefined;
+              const isTarget = !!targetMessageId && rowId === targetMessageId;
+              const isHighlighted = !!highlightedId && rowId === highlightedId;
+              return (
+                <Fragment key={itemKey(it, i)}>
+                  <ItemView
+                    it={it}
+                    cold={i < cold && !isTarget}
+                    highlighted={isHighlighted}
+                    sessionId={sessionKey ?? undefined}
+                    onRespond={onRespond}
+                    onAction={onAction}
+                    busy={busy}
+                    respondingId={respondingId}
+                    onBranch={onBranch}
+                    onSelectCitation={onSelectCitation}
+                    onEdit={onEdit}
+                    onRegenerate={onRegenerate}
+                    versions={it.kind === "text" ? versions?.[it.id] : undefined}
+                    onSwitchVersion={onSwitchVersion}
+                    {...(it.kind === "text" && feedback
+                      ? {
+                          rateable: feedback.rateable.has(it.id),
+                          rating: feedback.ratings.get(it.id),
+                          ratePending: feedback.pendingId === it.id,
+                          onRate: feedback.onRate,
+                          onClear: feedback.onClear,
+                        }
+                      : {})}
+                  />
+                  {it.kind === "user" && byAnchor.get(it.id)?.map(renderCompare)}
+                </Fragment>
+              );
+            })}
+          {state.status === "ready" && trailingCompares.map(renderCompare)}
           {state.status === "ready" && notice && <RunNote info={notice} busy={busy} />}
           {state.status === "ready" && footer}
         </div>
