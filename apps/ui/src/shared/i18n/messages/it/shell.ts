@@ -133,4 +133,11 @@ export const shellIt = {
   "shell.backend_non_raggiungibile": "Backend non raggiungibile",
   "shell.errore_inatteso_workspace": "Si è verificato un errore nel workspace",
   "shell.ricarica": "Ricarica",
+  "shell.palette_chats": "Chat",
+  "shell.palette_matches_count": "{n} corrispondenze",
+  "shell.palette_hint_navigate": "Naviga",
+  "shell.palette_hint_open": "Apri",
+  "shell.palette_hint_open_message": "Apri al messaggio",
+  "shell.palette_hint_close": "Chiudi",
+  "shell.cerca_chat_sezioni_comandi": "Cerca chat, sezioni o comandi…",
 } as const;

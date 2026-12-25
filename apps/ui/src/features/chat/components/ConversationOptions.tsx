@@ -1,15 +1,17 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { openMenu } from "../../../app/shell/openMenu";
-import type {
-  AgentProfile,
-  InferenceProfile,
-  PolicyMode,
-  RoutingMode,
-  RunState,
-  Session,
-  SessionPatchInput,
-  ThinkingMode,
-  WebSearchMode,
+import {
+  type AgentProfile,
+  type InferenceProfile,
+  type PolicyMode,
+  type RoutingMode,
+  type RunState,
+  type RuntimeInfo,
+  type Session,
+  type SessionPatchInput,
+  TEAM_PREFIX,
+  type ThinkingMode,
+  type WebSearchMode,
 } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
@@ -22,15 +24,18 @@ import {
 } from "../../../shared/lib/routing";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
+import { useSystem } from "../../../shared/query/system";
 import { Button, Icon, IconButton, Input, Meter, Select, Sheet } from "../../../shared/ui";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
+import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { ExportChatMenu } from "./ExportChatMenu";
+import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
 import { SessionOverridesFields } from "./SessionOverridesFields";
 
 const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
@@ -42,6 +47,7 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
 export function ConversationOptions({
   session,
   profile,
+  runtime = null,
   role,
   memoryFit,
   agent,
@@ -57,12 +63,14 @@ export function ConversationOptions({
   onChooseMode,
   routing,
   running = false,
+  preparingChat = false,
   onPatchSession,
   onDeleted,
   onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
+  runtime?: RuntimeInfo | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
   /** Set when the model will not run comfortably on this device (not enough free memory). */
@@ -97,6 +105,8 @@ export function ConversationOptions({
     onChange: (mode: RoutingMode | null) => void;
   };
   running?: boolean;
+  /** A message is opening a new chat: what that chat takes from these choices stays as it is meanwhile. */
+  preparingChat?: boolean;
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
@@ -109,6 +119,11 @@ export function ConversationOptions({
   const [title, setTitle] = useState(session?.title ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [resetCount, setResetCount] = useState(0);
+  const [savingAssistant, setSavingAssistant] = useState(false);
+  const { data: system } = useSystem();
+  const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
+  const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
   const renameErrorId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
   const restoreRenameFocusRef = useRef(false);
@@ -248,6 +263,7 @@ export function ConversationOptions({
                   </label>
                   <Select
                     id="ws-opt-model"
+                    disabled={preparingChat}
                     value={chosenProfile ?? ""}
                     onChange={(e) => onChooseProfile(e.target.value || null)}
                   >
@@ -291,6 +307,7 @@ export function ConversationOptions({
               </label>
               <Select
                 id="ws-opt-routing"
+                disabled={preparingChat}
                 value={routingPrivacyLocked ? "" : (routing.override ?? "")}
                 onChange={(e) => {
                   const v = e.target.value;
@@ -349,6 +366,7 @@ export function ConversationOptions({
                 </label>
                 <Select
                   id="ws-opt-mode"
+                  disabled={preparingChat}
                   value={chosenMode ?? ""}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -477,20 +495,39 @@ export function ConversationOptions({
               <div className="ws-advanced-body">
                 {hasAdvancedOverrides(session) && (
                   <div className="ws-advanced-actions">
+                    {showSaveAssistant && (
+                      <button
+                        type="button"
+                        className="ws-save-assistant-btn"
+                        disabled={running}
+                        onClick={() => setSavingAssistant(true)}
+                      >
+                        <Icon name="bookmarkPlus" size={14} />
+                        {t("chat.salva_come_assistente")}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="ws-reset-btn"
                       disabled={running}
-                      onClick={() => void onPatchSession({ inference_overrides: null, system_prompt: null })}
+                      // Once it is done the fields start over: nothing typed before survives a reset.
+                      onClick={() =>
+                        void Promise.resolve(onPatchSession({ inference_overrides: null, system_prompt: null })).then(
+                          () => setResetCount((n) => n + 1),
+                          () => {},
+                        )
+                      }
                     >
                       {t("chat.ripristina_predefiniti")}
                     </button>
                   </div>
                 )}
                 <SessionOverridesFields
+                  key={resetCount}
                   session={session}
                   profile={profile}
                   agent={agent}
+                  runtime={runtime}
                   running={running}
                   idPrefix="ws-opt"
                   onPatch={onPatchSession}
@@ -500,6 +537,9 @@ export function ConversationOptions({
           )}
         </div>
       </Sheet>
+      {savingAssistant && session && agent && (
+        <SaveAsAssistantDialog agent={agent} session={session} onClose={() => setSavingAssistant(false)} />
+      )}
       {deleting && session && !isEphemeral && onDeleted && (
         <DeleteSessionDialog
           session={session}

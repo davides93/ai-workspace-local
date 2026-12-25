@@ -1071,7 +1071,12 @@ le email non partono da sole, la persona rivede la bozza nell'app e decide se in
             p
         };
         let backend = self
-            .open_backend(&p.runtime_id, (!p.model.is_empty()).then_some(p.model.as_str()), p.params.context, &p.params.adapters, None)
+            .open_backend(
+                &p.runtime_id,
+                (!p.model.is_empty()).then_some(p.model.as_str()),
+                aiw_runtimes::LoadOverrides::from_inference_params(&p.params),
+                &p.params.adapters,
+            )
             .await?;
         let req = ChatRequest {
             model: p.model.clone(),

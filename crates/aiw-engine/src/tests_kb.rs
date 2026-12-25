@@ -52,13 +52,13 @@ fn col(e: &Engine, name: &str) -> aiw_core::api::KbCollection {
 }
 
 async fn add_files(e: &Engine, c: &str, files: Vec<AttachmentUpload>) -> aiw_core::api::KbJob {
-    let r = e.kb_add(c, KbAddBody { files: Some(files), path: None }, true).await.unwrap();
+    let r = e.kb_add(c, KbAddBody { files: Some(files), path: None, urls: None }, true).await.unwrap();
     e.kb_wait_idle().await;
     e.kb_job(&r.job.id).unwrap()
 }
 
 async fn add_path(e: &Engine, c: &str, path: &std::path::Path) -> aiw_core::api::KbJob {
-    let r = e.kb_add(c, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()) }, true).await.unwrap();
+    let r = e.kb_add(c, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()), urls: None }, true).await.unwrap();
     e.kb_wait_idle().await;
     e.kb_job(&r.job.id).unwrap()
 }
@@ -270,7 +270,7 @@ async fn unsupported_empty_damaged_and_scanned_files_are_reported_and_the_rest_g
 async fn upload_limits_are_the_chat_attachment_limits_with_their_own_words() {
     let (e, _d, _w) = engine(vec![]).await;
     let c = col(&e, "Limiti");
-    let add = |files: Vec<AttachmentUpload>| e.kb_add(&c.id, KbAddBody { files: Some(files), path: None }, true);
+    let add = |files: Vec<AttachmentUpload>| e.kb_add(&c.id, KbAddBody { files: Some(files), path: None, urls: None }, true);
     let many: Vec<_> = (0..9).map(|i| up(&format!("{i}.txt"), b"x y z")).collect();
     let err = add(many).await.unwrap_err();
     assert!(matches!(&err, Error::Invalid(m) if m.contains("al massimo 8 file per volta")), "{err}");
@@ -282,10 +282,10 @@ async fn upload_limits_are_the_chat_attachment_limits_with_their_own_words() {
     assert!(matches!(add(vec![]).await, Err(Error::Invalid(_))));
     assert!(matches!(e.kb_add(&c.id, KbAddBody::default(), true).await, Err(Error::Invalid(_))));
     assert!(matches!(
-        e.kb_add("nessuna", KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: None }, true).await,
+        e.kb_add("nessuna", KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: None, urls: None }, true).await,
         Err(Error::NotFound(_))
     ));
-    let both = KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: Some("/tmp".into()) };
+    let both = KbAddBody { files: Some(vec![up("a.txt", b"ciao")]), path: Some("/tmp".into()), urls: None };
     assert!(matches!(e.kb_add(&c.id, both, true).await, Err(Error::Invalid(_))));
 }
 
@@ -330,13 +330,21 @@ async fn a_folder_is_walked_a_changed_file_replaces_its_document_and_skips_are_r
 
     // A path that is not there or is not absolute is a clear error.
     let err = e
-        .kb_add(&c.id, KbAddBody { files: None, path: Some(root.join("non-esiste-proprio").to_string_lossy().into_owned()) }, true)
+        .kb_add(
+            &c.id,
+            KbAddBody { files: None, path: Some(root.join("non-esiste-proprio").to_string_lossy().into_owned()), urls: None },
+            true,
+        )
         .await
         .unwrap_err();
     assert!(matches!(&err, Error::NotFound(m) if m.contains("non esiste")), "{err}");
-    assert!(matches!(e.kb_add(&c.id, KbAddBody { files: None, path: Some("relativo/x".into()) }, true).await, Err(Error::Invalid(_))));
+    assert!(matches!(
+        e.kb_add(&c.id, KbAddBody { files: None, path: Some("relativo/x".into()), urls: None }, true).await,
+        Err(Error::Invalid(_))
+    ));
     // A caller that must not read this computer's files is refused.
-    let denied = e.kb_add(&c.id, KbAddBody { files: None, path: Some(root.to_string_lossy().into_owned()) }, false).await.unwrap_err();
+    let denied =
+        e.kb_add(&c.id, KbAddBody { files: None, path: Some(root.to_string_lossy().into_owned()), urls: None }, false).await.unwrap_err();
     assert!(matches!(denied, Error::Denied(_)));
 
     // Reindex reads the files again: the changed ones are replaced, a missing one is reported.
@@ -368,7 +376,7 @@ async fn a_job_can_be_cancelled_and_nothing_is_left_half_done() {
     let (e, _d, _w) = engine(vec![]).await;
     let c = col(&e, "Annulla");
     let files: Vec<_> = (0..8).map(|i| up(&format!("n{i}.txt"), format!("nota numero {i}").as_bytes())).collect();
-    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None }, true).await.unwrap();
+    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None, urls: None }, true).await.unwrap();
     assert_eq!((r.job.state.as_str(), r.job.total), ("running", 8));
     e.kb_cancel(&r.job.id).unwrap();
     e.kb_wait_idle().await;
@@ -387,7 +395,7 @@ async fn an_upload_job_can_be_cancelled_while_it_is_running() {
     let (e, _d, _w) = engine(vec![]).await;
     let c = col(&e, "Annulla in corso");
     let files: Vec<_> = (0..8).map(|i| up(&format!("n{i}.txt"), format!("nota numero {i}").as_bytes())).collect();
-    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None }, true).await.unwrap();
+    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None, urls: None }, true).await.unwrap();
     while e.kb_job(&r.job.id).is_some_and(|j| j.state == "running" && j.current.is_none()) {
         tokio::task::yield_now().await;
     }
@@ -399,76 +407,93 @@ async fn an_upload_job_can_be_cancelled_while_it_is_running() {
     assert_eq!(e.kb_documents(&c.id).unwrap().len(), job.added);
 }
 
-#[tokio::test]
-async fn multi_document_batch_ingestion_preserves_counters_and_flushes_on_cancel() {
-    let (e, _d, _w) = engine(vec![]).await;
-    let c = col(&e, "Lotto");
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+#[test]
+fn multi_document_batch_ingestion_preserves_counters_and_flushes_on_cancel() {
+    // One blocking thread, so that the test decides when the job may read a file.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
+    runtime.block_on(async {
+        let (e, _d, _w) = engine(vec![]).await;
+        let c = col(&e, "Lotto");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
 
-    // 50 files span multiple 32-doc batches (32 + 18 = 2 transactions).
-    for i in 0..50 {
-        std::fs::write(root.join(format!("doc_{i:02}.md")), format!("# Doc {i}\n\nContenuto univoco scheda{i:02}x.")).unwrap();
-    }
-    let commits_before = e.0.store.kb_batch_commits();
-    let first = add_path(&e, &c.id, root).await;
-    let commits_used = e.0.store.kb_batch_commits() - commits_before;
-    assert_eq!(commits_used, 2, "50 documents should commit in 2 SQLite transactions (32 + 18)");
-    assert_eq!(
-        (first.state.as_str(), first.total, first.done, first.added, first.replaced, first.unchanged, first.failed),
-        ("done", 50, 50, 50, 0, 0, 0),
-        "{first:?}"
-    );
-    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 50);
-    // Spot-check searchability across both batches (first batch and second batch).
-    assert_eq!(e.kb_search("scheda00x", None, 5).await.unwrap().hits[0].document_name, "doc_00.md");
-    assert_eq!(e.kb_search("scheda49x", None, 5).await.unwrap().hits[0].document_name, "doc_49.md");
-
-    // Re-ingest with a mix of unchanged, replaced, added, failed, and skipped files.
-    std::fs::write(root.join("doc_05.md"), "# Doc 5\n\nTesto aggiornato novitacinque.").unwrap();
-    std::fs::write(root.join("doc_40.md"), "# Doc 40\n\nTesto aggiornato novitaquaranta.").unwrap();
-    std::fs::write(root.join("doc_50.md"), "# Doc 50\n\nNuovo documento schedacinquanta.").unwrap();
-    std::fs::write(root.join("rotto.pdf"), b"%PDF-1.4 non valido").unwrap();
-    std::fs::write(root.join("vuoto.txt"), b"").unwrap();
-    std::fs::write(root.join("foto.png"), [0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
-
-    let mixed = add_path(&e, &c.id, root).await;
-    assert_eq!(mixed.state, "done", "{mixed:?}");
-    assert_eq!(mixed.added, 1, "doc_50.md added: {mixed:?}");
-    assert_eq!(mixed.replaced, 2, "doc_05 and doc_40 replaced: {mixed:?}");
-    assert_eq!(mixed.unchanged, 48, "48 unchanged docs: {mixed:?}");
-    assert_eq!(mixed.failed, 1, "rotto.pdf failed: {mixed:?}");
-    assert_eq!(mixed.skipped_total, 2, "vuoto.txt and foto.png skipped: {mixed:?}");
-    assert_eq!(mixed.done, mixed.total, "{mixed:?}");
-    assert_eq!(e.kb_search("novitaquaranta", None, 5).await.unwrap().hits[0].document_name, "doc_40.md");
-    assert!(e.kb_search("scheda40x", None, 5).await.unwrap().hits.is_empty());
-
-    // Cancellation mid-job flushes already-prepared documents so they remain ready and searchable.
-    let c2 = col(&e, "AnnullaLotto");
-    let dir2 = tempfile::tempdir().unwrap();
-    for i in 0..40 {
-        std::fs::write(dir2.path().join(format!("f_{i:02}.txt")), format!("documento annullabile foglio{i:02}z")).unwrap();
-    }
-    let r = e.kb_add(&c2.id, KbAddBody { files: None, path: Some(dir2.path().to_string_lossy().into_owned()) }, true).await.unwrap();
-    // Wait until at least one file has started preparing, then cancel.
-    for _ in 0..100 {
-        if e.kb_job(&r.job.id).is_some_and(|j| j.current.is_some()) {
-            break;
+        // 50 files span multiple 32-doc batches (32 + 18 = 2 transactions).
+        for i in 0..50 {
+            std::fs::write(root.join(format!("doc_{i:02}.md")), format!("# Doc {i}\n\nContenuto univoco scheda{i:02}x.")).unwrap();
         }
-        tokio::task::yield_now().await;
-    }
-    e.kb_cancel(&r.job.id).unwrap();
-    e.kb_wait_idle().await;
-    let job = e.kb_job(&r.job.id).unwrap();
-    assert_eq!(job.state, "cancelled", "{job:?}");
-    let docs = e.kb_documents(&c2.id).unwrap();
-    assert_eq!(docs.len(), job.added, "every committed doc matches job.added");
-    assert!(docs.iter().all(|d| d.status == "ready"), "no half-done docs left indexing");
-    if let Some(first_doc) = docs.first() {
-        let token = first_doc.name.trim_start_matches("f_").trim_end_matches(".txt");
+        let commits_before = e.0.store.kb_batch_commits();
+        let first = add_path(&e, &c.id, root).await;
+        let commits_used = e.0.store.kb_batch_commits() - commits_before;
+        assert_eq!(commits_used, 2, "50 documents should commit in 2 SQLite transactions (32 + 18)");
+        assert_eq!(
+            (first.state.as_str(), first.total, first.done, first.added, first.replaced, first.unchanged, first.failed),
+            ("done", 50, 50, 50, 0, 0, 0),
+            "{first:?}"
+        );
+        assert_eq!(e.kb_documents(&c.id).unwrap().len(), 50);
+        // Spot-check searchability across both batches (first batch and second batch).
+        assert_eq!(e.kb_search("scheda00x", None, 5).await.unwrap().hits[0].document_name, "doc_00.md");
+        assert_eq!(e.kb_search("scheda49x", None, 5).await.unwrap().hits[0].document_name, "doc_49.md");
+
+        // Re-ingest with a mix of unchanged, replaced, added, failed, and skipped files.
+        std::fs::write(root.join("doc_05.md"), "# Doc 5\n\nTesto aggiornato novitacinque.").unwrap();
+        std::fs::write(root.join("doc_40.md"), "# Doc 40\n\nTesto aggiornato novitaquaranta.").unwrap();
+        std::fs::write(root.join("doc_50.md"), "# Doc 50\n\nNuovo documento schedacinquanta.").unwrap();
+        std::fs::write(root.join("rotto.pdf"), b"%PDF-1.4 non valido").unwrap();
+        std::fs::write(root.join("vuoto.txt"), b"").unwrap();
+        std::fs::write(root.join("foto.png"), [0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
+
+        let mixed = add_path(&e, &c.id, root).await;
+        assert_eq!(mixed.state, "done", "{mixed:?}");
+        assert_eq!(mixed.added, 1, "doc_50.md added: {mixed:?}");
+        assert_eq!(mixed.replaced, 2, "doc_05 and doc_40 replaced: {mixed:?}");
+        assert_eq!(mixed.unchanged, 48, "48 unchanged docs: {mixed:?}");
+        assert_eq!(mixed.failed, 1, "rotto.pdf failed: {mixed:?}");
+        assert_eq!(mixed.skipped_total, 2, "vuoto.txt and foto.png skipped: {mixed:?}");
+        assert_eq!(mixed.done, mixed.total, "{mixed:?}");
+        assert_eq!(e.kb_search("novitaquaranta", None, 5).await.unwrap().hits[0].document_name, "doc_40.md");
+        assert!(e.kb_search("scheda40x", None, 5).await.unwrap().hits.is_empty());
+
+        // Cancellation mid-job flushes already-prepared documents so they remain ready and searchable.
+        let c2 = col(&e, "AnnullaLotto");
+        let dir2 = tempfile::tempdir().unwrap();
+        for i in 0..40 {
+            std::fs::write(dir2.path().join(format!("f_{i:02}.txt")), format!("documento annullabile foglio{i:02}z")).unwrap();
+        }
+        let r = e
+            .kb_add(&c2.id, KbAddBody { files: None, path: Some(dir2.path().to_string_lossy().into_owned()), urls: None }, true)
+            .await
+            .unwrap();
+        // Hold the only blocking thread: the job has not run yet, so its first file read queues behind
+        // this task and the job stays on that file until the cancellation is in.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let blocker = tokio::task::spawn_blocking(move || held.recv());
+        // Bounded: a job that never names its file must fail the test, not hang it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let first_name = loop {
+            let job = e.kb_job(&r.job.id).unwrap();
+            if let Some(name) = job.current {
+                break name;
+            }
+            assert!(std::time::Instant::now() < deadline, "the job never started on a file: {job:?}");
+            tokio::task::yield_now().await;
+        };
+        e.kb_cancel(&r.job.id).unwrap();
+        release.send(()).unwrap();
+        blocker.await.unwrap().unwrap();
+        e.kb_wait_idle().await;
+        let job = e.kb_job(&r.job.id).unwrap();
+        assert_eq!(job.state, "cancelled", "{job:?}");
+        // The file being read is finished and flushed, no other one is started.
+        assert_eq!((job.done, job.added), (1, 1), "{job:?}");
+        let docs = e.kb_documents(&c2.id).unwrap();
+        assert_eq!(docs.len(), job.added, "every committed doc matches job.added");
+        assert!(docs.iter().all(|d| d.status == "ready"), "no half-done docs left indexing");
+        assert_eq!(docs[0].name, first_name);
+        let token = first_name.trim_start_matches("f_").trim_end_matches(".txt");
         let hits = e.kb_search(&format!("foglio{token}z"), Some(&c2.id), 5).await.unwrap().hits;
         assert!(!hits.is_empty(), "flushed document must be searchable after cancellation");
-    }
+    });
 }
 
 // ------------------------------------------------------------------ search
@@ -845,7 +870,7 @@ async fn multi_word_search_uses_and_only_when_candidates_are_satisfied() {
         std::fs::write(dir.path().join(format!("both_{i:02}.txt")), format!("alpha beta documento numero {i}")).unwrap();
     }
     std::fs::write(dir.path().join("only_alpha.txt"), "alpha alpha alpha alpha alpha").unwrap();
-    e.kb_add(&c.id, KbAddBody { files: None, path: Some(dir.path().to_string_lossy().into_owned()) }, true).await.unwrap();
+    e.kb_add(&c.id, KbAddBody { files: None, path: Some(dir.path().to_string_lossy().into_owned()), urls: None }, true).await.unwrap();
     e.kb_wait_idle().await;
 
     let found = e.kb_search_scoped("alpha beta", None, 10, &[], Embedder::Off).await.unwrap();
@@ -1124,4 +1149,496 @@ async fn scoped_run_keeps_clean_title_and_topic_and_propagates_allowlist_to_suba
         sub_after_scoped.contains("alfa.txt") && sub_after_scoped.contains("beta.txt") && !sub_after_scoped.contains("gamma.txt"),
         "{sub_after_scoped}"
     );
+}
+
+#[tokio::test]
+async fn watched_folder_persists_across_restart_and_delta_syncs_add_modify_delete() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("contract.txt"), "Monthly rent is 750 euros.").unwrap();
+    std::fs::write(folder.path().join("obsolete.txt"), "Obsolete draft about dinosaur budgets.").unwrap();
+
+    let opts = || EngineOptions {
+        data_dir: Some(data.path().to_path_buf()),
+        workspace_root: Some(ws.path().to_path_buf()),
+        offline: true,
+        no_tasks: true,
+        ..Default::default()
+    };
+
+    let (col_id, folder_id) = {
+        let e = Engine::new(opts()).await.unwrap();
+        let col = e.kb_create_collection(KbCollectionCreate { name: "Living".into(), description: None }).unwrap();
+        // Also upload a regular document (UPLOADED_SOURCE) to prove folder pruning never touches uploads.
+        e.kb_add(
+            &col.id,
+            KbAddBody { files: Some(vec![up("uploaded.txt", b"Uploaded note about solar panels.")]), path: None, urls: None },
+            true,
+        )
+        .await
+        .unwrap();
+        e.kb_wait_idle().await;
+
+        let res = e
+            .kb_add_watched_folder(
+                &col.id,
+                KbWatchedFolderCreate {
+                    path: folder.path().to_string_lossy().into_owned(),
+                    auto_sync: Some(true),
+                    interval_secs: Some(300),
+                },
+                true,
+            )
+            .await
+            .unwrap();
+        e.kb_wait_idle().await;
+
+        assert!(res.folder.auto_sync);
+        assert_eq!(res.folder.interval_secs, 300);
+        let folders = e.kb_watched_folders(&col.id).unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].file_count, 2);
+        assert_eq!(folders[0].last_status.as_deref(), Some("ok"));
+        (col.id, res.folder.id)
+    };
+
+    // Restart engine on the same data_dir: watched folder survives restart.
+    let e = Engine::new(opts()).await.unwrap();
+    let folders = e.kb_watched_folders(&col_id).unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].id, folder_id);
+    assert_eq!(folders[0].file_count, 2);
+
+    // Modify contract.txt, add memo.md, delete obsolete.txt.
+    std::fs::write(folder.path().join("contract.txt"), "Monthly rent is now 820 euros.").unwrap();
+    std::fs::write(folder.path().join("memo.md"), "# Memo\n\nNew roof inspection scheduled.").unwrap();
+    std::fs::remove_file(folder.path().join("obsolete.txt")).unwrap();
+
+    // Mark folder as due by setting last_synced_at in the past, then run due-folder pass.
+    e.0.store.kb_watched_folder_record_sync(&folder_id, "2020-01-01T00:00:00Z", "ok", None).unwrap();
+    let started = e.kb_sync_due_folders().await.unwrap();
+    assert_eq!(started, 1);
+    e.kb_wait_idle().await;
+
+    // Newly added memo is searchable, updated contract has new text, deleted draft is gone from docs/chunks/FTS,
+    // and uploaded.txt is untouched.
+    let docs = e.kb_documents(&col_id).unwrap();
+    let names: Vec<String> = docs.iter().map(|d| d.name.clone()).collect();
+    assert!(names.contains(&"uploaded.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"contract.txt".to_string()), "{names:?}");
+    assert!(names.contains(&"memo.md".to_string()), "{names:?}");
+    assert!(!names.contains(&"obsolete.txt".to_string()), "{names:?}");
+
+    let deleted_hits = e.kb_search("dinosaur", Some(&col_id), 5).await.unwrap();
+    assert!(deleted_hits.hits.is_empty(), "deleted file must be removed from FTS: {:?}", deleted_hits.hits);
+    let updated_hits = e.kb_search("820 euros", Some(&col_id), 5).await.unwrap();
+    assert_eq!(updated_hits.hits.len(), 1);
+    let memo_hits = e.kb_search("roof inspection", Some(&col_id), 5).await.unwrap();
+    assert_eq!(memo_hits.hits.len(), 1);
+    let upload_hits = e.kb_search("solar panels", Some(&col_id), 5).await.unwrap();
+    assert_eq!(upload_hits.hits.len(), 1);
+
+    // Calling due-folder sync again immediately starts 0 jobs because last_synced_at was just updated.
+    assert_eq!(e.kb_sync_due_folders().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn watched_folder_sync_preserves_embeddings_for_unchanged_documents() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingEmbedder {
+        embedded_texts: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl aiw_runtimes::ChatBackend for CountingEmbedder {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(aiw_core::Error::Unsupported("embed only".into()))
+        }
+        async fn embed(&self, _model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            self.embedded_texts.fetch_add(texts.len(), Ordering::SeqCst);
+            Ok(texts.iter().map(|t| vec![t.len() as f32, 1.0, 0.5]).collect())
+        }
+    }
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let embedded_texts = Arc::new(AtomicUsize::new(0));
+    e.use_embedder(Some(Arc::new(CountingEmbedder { embedded_texts: embedded_texts.clone() })), "test-embed");
+
+    let folder = tempfile::tempdir().unwrap();
+    for i in 0..100 {
+        std::fs::write(folder.path().join(format!("doc_{i:03}.txt")), format!("Unique content for document number {i}.")).unwrap();
+    }
+
+    let col = e.kb_create_collection(KbCollectionCreate { name: "Hundred".into(), description: None }).unwrap();
+    let res = e
+        .kb_add_watched_folder(
+            &col.id,
+            KbWatchedFolderCreate { path: folder.path().to_string_lossy().into_owned(), auto_sync: Some(false), interval_secs: Some(0) },
+            true,
+        )
+        .await
+        .unwrap();
+    e.kb_wait_idle().await;
+    e.kb_embed_now().await.unwrap();
+    assert_eq!(e.kb_collection(&col.id).unwrap().embedded_chunks, 100);
+    embedded_texts.store(0, Ordering::SeqCst);
+
+    // Modify exactly 1 file out of 100.
+    std::fs::write(folder.path().join("doc_042.txt"), "Updated content for document number 42 with extra details.").unwrap();
+
+    let sync_res = e.kb_sync_watched_folder(&res.folder.id, true).unwrap();
+    e.kb_wait_idle().await;
+    let job = e.kb_job(&sync_res.job.id).unwrap();
+    assert_eq!(job.unchanged, 99, "{job:?}");
+    assert_eq!(job.replaced, 1, "{job:?}");
+    assert_eq!(job.added, 0, "{job:?}");
+
+    // Ensure any pending embedding pass finishes, then verify ONLY the 1 replaced document was embedded
+    // (preserving all 99 existing embedding vectors untouched).
+    e.kb_embed_now().await.unwrap();
+    let col_after = e.kb_collection(&col.id).unwrap();
+    assert_eq!(col_after.documents, 100);
+    assert_eq!(col_after.chunks, 100);
+    assert_eq!(col_after.embedded_chunks, 100);
+    assert_eq!(embedded_texts.load(Ordering::SeqCst), 1, "only the 1 modified document should be re-embedded");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn watched_folder_does_not_follow_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("inside.txt"), "Safe inside document.").unwrap();
+    let secret = outside.path().join("secret.txt");
+    std::fs::write(&secret, "Top secret outside file.").unwrap();
+    symlink(&secret, folder.path().join("link.txt")).unwrap();
+    symlink(outside.path(), folder.path().join("link_dir")).unwrap();
+
+    let col = e.kb_create_collection(KbCollectionCreate { name: "Symlinks".into(), description: None }).unwrap();
+    let res = e
+        .kb_add_watched_folder(
+            &col.id,
+            KbWatchedFolderCreate { path: folder.path().to_string_lossy().into_owned(), auto_sync: Some(false), interval_secs: Some(0) },
+            true,
+        )
+        .await
+        .unwrap();
+    e.kb_wait_idle().await;
+
+    let docs = e.kb_documents(&col.id).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].name, "inside.txt");
+
+    // Triggering another sync still ignores symlinks.
+    e.kb_sync_watched_folder(&res.folder.id, true).unwrap();
+    e.kb_wait_idle().await;
+    let docs2 = e.kb_documents(&col.id).unwrap();
+    assert_eq!(docs2.len(), 1);
+    assert_eq!(docs2[0].name, "inside.txt");
+}
+
+/// A collection with one manually synced folder, already indexed.
+async fn watched(e: &Engine, folder: &std::path::Path) -> (String, String) {
+    let col = e.kb_create_collection(KbCollectionCreate { name: "Watched".into(), description: None }).unwrap();
+    let body = KbWatchedFolderCreate { path: folder.to_string_lossy().into_owned(), auto_sync: Some(false), interval_secs: Some(0) };
+    let res = e.kb_add_watched_folder(&col.id, body, true).await.unwrap();
+    e.kb_wait_idle().await;
+    (col.id, res.folder.id)
+}
+
+async fn resync(e: &Engine, col: &str, folder_id: &str) -> (Vec<String>, String) {
+    e.kb_sync_watched_folder(folder_id, true).unwrap();
+    e.kb_wait_idle().await;
+    let mut names: Vec<String> = e.kb_documents(col).unwrap().into_iter().map(|d| d.name).collect();
+    names.sort();
+    (names, e.kb_watched_folders(col).unwrap()[0].last_status.clone().unwrap())
+}
+
+#[tokio::test]
+async fn a_renamed_or_moved_file_keeps_its_document() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("lease.txt"), "Monthly rent is 750 euros.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+    let id = e.kb_documents(&col).unwrap()[0].id.clone();
+
+    std::fs::create_dir(folder.path().join("archive")).unwrap();
+    std::fs::rename(folder.path().join("lease.txt"), folder.path().join("archive/lease-2026.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await, (vec!["archive/lease-2026.txt".to_string()], "ok".to_string()));
+    assert_eq!(e.kb_documents(&col).unwrap()[0].id, id);
+    assert_eq!(e.kb_search("750 euros", Some(&col), 5).await.unwrap().hits.len(), 1);
+}
+
+#[tokio::test]
+async fn deleting_the_indexed_one_of_two_equal_files_keeps_the_content() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("a.txt"), "Same text in two files.").unwrap();
+    std::fs::write(folder.path().join("b.txt"), "Same text in two files.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::remove_file(folder.path().join("a.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await.0, vec!["b.txt".to_string()]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nothing_is_removed_when_part_of_the_folder_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    let private = folder.path().join("private");
+    std::fs::create_dir(&private).unwrap();
+    std::fs::write(private.join("secret.txt"), "Kept in the locked folder.").unwrap();
+    std::fs::write(folder.path().join("open.txt"), "An ordinary note.").unwrap();
+    std::fs::write(folder.path().join("gone.txt"), "To be deleted.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::remove_file(folder.path().join("gone.txt")).unwrap();
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Permissions do not stop root.
+    if std::fs::read_dir(&private).is_ok() {
+        return;
+    }
+    let result = resync(&e, &col, &folder_id).await;
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let all = ["gone.txt", "open.txt", "private/secret.txt"].map(String::from).to_vec();
+    assert_eq!(result, (all, "error".to_string()));
+
+    // Once readable again, the deletion goes through.
+    let now = ["open.txt", "private/secret.txt"].map(String::from).to_vec();
+    assert_eq!(resync(&e, &col, &folder_id).await, (now, "ok".to_string()));
+}
+
+#[tokio::test]
+async fn nothing_is_removed_when_the_folder_shows_no_file_at_all() {
+    // An empty mount point looks exactly like this.
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("only.txt"), "The only document.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::remove_file(folder.path().join("only.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await, (vec!["only.txt".to_string()], "error".to_string()));
+}
+
+#[tokio::test]
+async fn a_file_renamed_over_another_takes_its_place() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("current.txt"), "The old rent is 700 euros.").unwrap();
+    std::fs::write(folder.path().join("draft.txt"), "The new rent is 800 euros.").unwrap();
+    let (col, folder_id) = watched(&e, folder.path()).await;
+
+    std::fs::rename(folder.path().join("draft.txt"), folder.path().join("current.txt")).unwrap();
+    assert_eq!(resync(&e, &col, &folder_id).await, (vec!["current.txt".to_string()], "ok".to_string()));
+    assert_eq!(e.kb_search("800", Some(&col), 5).await.unwrap().hits.len(), 1);
+    assert!(e.kb_search("700", Some(&col), 5).await.unwrap().hits.is_empty());
+}
+
+#[tokio::test]
+async fn url_ingestion_blocks_ssrf_schemes_allowlist_and_local_only_privacy() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "WebSecurity");
+
+    // Local listener to prove zero unauthorized HTTP requests reach loopback targets.
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = hits.clone();
+    let app = axum::Router::new().route(
+        "/secret",
+        axum::routing::get(move || {
+            let h = hits_srv.clone();
+            async move {
+                h.fetch_add(1, Ordering::SeqCst);
+                "secret"
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    // Validation: empty, >8 URLs, and mixing urls with files/path fail with Error::Invalid.
+    assert!(matches!(e.kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec![]) }, true).await, Err(Error::Invalid(_))));
+    let too_many: Vec<String> = (0..9).map(|i| format!("https://docs.example.com/{i}")).collect();
+    assert!(matches!(e.kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(too_many) }, true).await, Err(Error::Invalid(_))));
+    let mixed = KbAddBody { files: Some(vec![up("a.txt", b"hi")]), path: None, urls: Some(vec!["https://docs.example.com/".into()]) };
+    assert!(matches!(e.kb_add(&c.id, mixed, true).await, Err(Error::Invalid(_))));
+
+    // SSRF & scheme blocking on both kb_add and kb_fetch_url: zero requests sent.
+    for blocked in [
+        format!("http://127.0.0.1:{port}/secret"),
+        "http://192.168.1.10/admin".into(),
+        "http://169.254.169.254/latest/meta-data/".into(),
+        "http://[::1]:7777/api/kill".into(),
+        "file:///etc/passwd".into(),
+        "ftp://example.com/file.txt".into(),
+    ] {
+        let err = e.kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec![blocked.clone()]) }, true).await.unwrap_err();
+        assert!(matches!(err, Error::Denied(_)), "expected Denied for {blocked}, got {err:?}");
+        let err2 = e.kb_fetch_url(&blocked).await.unwrap_err();
+        assert!(matches!(err2, Error::Denied(_)), "expected Denied from kb_fetch_url for {blocked}, got {err2:?}");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "blocked loopback URL must never receive a request");
+
+    // Domain allowlist enforcement (`network.allow_domains`).
+    e.set_config("global", "network.allow_domains", json!(["allowed.example.org"])).unwrap();
+    let err = e
+        .kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec!["https://other.example.com/doc".into()]) }, true)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "domain outside network.allow_domains must be Denied: {err:?}");
+    let err2 = e.kb_fetch_url("https://other.example.com/doc").await.unwrap_err();
+    assert!(matches!(err2, Error::Denied(_)), "kb_fetch_url outside network.allow_domains must be Denied: {err2:?}");
+
+    // Strict local-only privacy (`privacy.allow_cloud_models = false`) blocks outbound URL fetches.
+    e.set_config("global", "network.allow_domains", json!([])).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+    let err = e
+        .kb_add(&c.id, KbAddBody { files: None, path: None, urls: Some(vec!["https://docs.example.com/guide".into()]) }, true)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "Local only must block kb_add urls: {err:?}");
+    let err2 = e.kb_fetch_url("https://docs.example.com/guide").await.unwrap_err();
+    assert!(matches!(err2, Error::Denied(_)), "Local only must block kb_fetch_url: {err2:?}");
+
+    srv.abort();
+}
+
+#[tokio::test]
+async fn url_ingestion_extracts_html_markdown_deduplicates_replaces_and_skips_reindex() {
+    use crate::store::KbIngestOutcome;
+    use aiw_tools::web::Vetted;
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "Docs");
+
+    let version = Arc::new(AtomicUsize::new(1));
+    let v_srv = version.clone();
+    let app = axum::Router::new()
+        .route("/start", axum::routing::get(|| async { (StatusCode::FOUND, [(header::LOCATION, "/guide")]) }))
+        .route(
+            "/guide",
+            axum::routing::get(move || {
+                let v = v_srv.load(Ordering::SeqCst);
+                async move {
+                    let body = if v == 1 {
+                        "<html><head><title>Authentication &amp; Tokens</title><style>body{}</style></head>\
+                         <body><h1>OAuth Guide</h1><p>Use bearer tokens for API authentication.</p>\
+                         <script>alert('xss')</script></body></html>"
+                    } else {
+                        "<html><head><title>Authentication &amp; Tokens</title></head>\
+                         <body><h1>OAuth Guide</h1><p>Use mTLS certificates for API authentication.</p></body></html>"
+                    };
+                    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+                }
+            }),
+        )
+        .route(
+            "/notes.md",
+            axum::routing::get(|| async {
+                ([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], "# Release Notes\n\nAdded single-page URL ingestion.")
+            }),
+        )
+        .route("/bounce-local", axum::routing::get(|| async { (StatusCode::FOUND, [(header::LOCATION, "http://127.0.0.1:9/internal")]) }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let allow_test_srv = move |u: String| async move {
+        let parsed = reqwest::Url::parse(&u).map_err(|err| Error::Invalid(err.to_string()))?;
+        Ok(Vetted { url: parsed, addrs: vec![] })
+    };
+
+    // 1. HTML ingestion via redirect -> canonical final URL as source, extracted title as name.
+    let start_url = format!("http://127.0.0.1:{port}/start");
+    let final_url = format!("http://127.0.0.1:{port}/guide");
+    let out1 = e.kb_ingest_url_with(&c.id, &start_url, allow_test_srv).await.unwrap();
+    assert_eq!(out1, KbIngestOutcome::Added);
+
+    let docs = e.kb_documents(&c.id).unwrap();
+    assert_eq!(docs.len(), 1);
+    assert_eq!(docs[0].name, "Authentication & Tokens");
+    assert_eq!(docs[0].source, final_url);
+    assert_eq!(docs[0].mime, "text/html");
+    assert_eq!(docs[0].status, "ready");
+    let found = e.kb_search_scoped("bearer tokens", Some(&c.id), 5, &[], Embedder::Off).await.unwrap();
+    assert_eq!(found.hits.len(), 1);
+    assert!(!found.hits[0].text.contains("alert"), "script tags must be stripped");
+
+    // 2. Re-submitting unchanged URL reports Unchanged without creating duplicates.
+    let out2 = e.kb_ingest_url_with(&c.id, &final_url, allow_test_srv).await.unwrap();
+    assert_eq!(out2, KbIngestOutcome::Unchanged);
+    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 1);
+
+    // 3. Re-submitting modified page at the same URL reports Replaced and updates searchable passages.
+    version.store(2, Ordering::SeqCst);
+    let out3 = e.kb_ingest_url_with(&c.id, &final_url, allow_test_srv).await.unwrap();
+    assert_eq!(out3, KbIngestOutcome::Replaced);
+    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 1);
+    assert!(e.kb_search_scoped("bearer tokens", Some(&c.id), 5, &[], Embedder::Off).await.unwrap().hits.is_empty());
+    assert_eq!(e.kb_search_scoped("mTLS certificates", Some(&c.id), 5, &[], Embedder::Off).await.unwrap().hits.len(), 1);
+
+    // 4. Markdown page uses host + path fallback name.
+    let md_url = format!("http://127.0.0.1:{port}/notes.md");
+    let out4 = e.kb_ingest_url_with(&c.id, &md_url, allow_test_srv).await.unwrap();
+    assert_eq!(out4, KbIngestOutcome::Added);
+    let docs = e.kb_documents(&c.id).unwrap();
+    assert_eq!(docs.len(), 2);
+    assert_eq!(docs[1].name, "127.0.0.1/notes.md");
+    assert_eq!(docs[1].source, md_url);
+
+    // 5. kb_reindex skips http(s) sources so web snapshots keep their passages with zero skipped errors.
+    let re = e.kb_reindex(&c.id).unwrap();
+    e.kb_wait_idle().await;
+    let job = e.kb_job(&re.job.id).unwrap();
+    assert_eq!((job.total, job.skipped_total), (0, 0), "web sources must be skipped cleanly during local reindex: {job:?}");
+    assert_eq!(e.kb_documents(&c.id).unwrap().len(), 2);
+
+    // 6. kb_fetch_url_with returns extracted readable text for inline chat #url attachment.
+    let fetched = e.kb_fetch_url_with(&start_url, allow_test_srv).await.unwrap();
+    assert_eq!(fetched.url, final_url);
+    assert_eq!(fetched.title, "Authentication & Tokens");
+    assert!(fetched.text.contains("mTLS certificates"));
+
+    // 7. Redirect hop to loopback is blocked when vetted by vet_url_policy_with.
+    let bounce_url = format!("http://127.0.0.1:{port}/bounce-local");
+    let bounce_expected = bounce_url.clone();
+    let err = e
+        .kb_fetch_url_with(&bounce_url, move |u| {
+            let expected = bounce_expected.clone();
+            async move {
+                if u == expected {
+                    Ok(Vetted { url: reqwest::Url::parse(&u).unwrap(), addrs: vec![] })
+                } else {
+                    aiw_tools::web::vet_url_with_domains(&u, &[]).await
+                }
+            }
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Denied(_)), "redirect hop to loopback must be Denied: {err:?}");
+
+    srv.abort();
 }
