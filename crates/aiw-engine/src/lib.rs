@@ -867,6 +867,23 @@ impl Engine {
                 let _ = e.connect_mcp(cfg).await;
             }
         });
+        // Idle local model reaper: checks every 30 s against `runtimes.idle_ttl_minutes`.
+        let e_reaper = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let mins = e_reaper.0.config.get("runtimes.idle_ttl_minutes").and_then(|v| v.as_u64()).unwrap_or(60);
+                if mins == 0 {
+                    continue;
+                }
+                let unloaded = e_reaper.0.runtimes.reap_idle(Duration::from_secs(mins.saturating_mul(60))).await;
+                if !unloaded.is_empty() {
+                    e_reaper.notify(WorkspaceTopic::System);
+                }
+            }
+        });
         // Workflow scheduler + periodic runtime detection.
         let e = self.clone();
         tokio::spawn(async move {
@@ -1215,6 +1232,9 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ runtimes
+    pub fn runtime_registry(&self) -> &RuntimeRegistry {
+        &self.0.runtimes
+    }
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
         self.runtimes_for(Locale::It)
     }
@@ -1245,6 +1265,7 @@ impl Engine {
                 self.0.runtimes.start_for(id, model, ctx, &adapters).await
             }
             "stop" => self.0.runtimes.stop(id).await,
+            "unload" => self.0.runtimes.unload(id).await,
             "refresh" => self.0.runtimes.refresh_one(id).await,
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;
@@ -1614,6 +1635,9 @@ impl Engine {
         if let Some(schema) = &a.output_schema {
             aiw_agent::schema::check_schema(schema).map_err(|e| Error::Invalid(format!("output_schema non valido: {e}")))?;
         }
+        if let Some(ov) = &a.inference_overrides {
+            ov.validate().map_err(Error::Invalid)?;
+        }
         // `auto:<task>` is resolved when a run starts: nothing to look up (or to be installed) yet.
         if adviser::parse_auto_profile(&a.inference_profile).is_none()
             && self.0.store.get_doc::<InferenceProfile>("profile", &a.inference_profile)?.is_none()
@@ -1642,6 +1666,9 @@ impl Engine {
             return Err(Error::Invalid(format!("documenti: la raccolta «{missing}» non esiste")));
         }
         let mut a = a;
+        if a.inference_overrides.as_ref().is_some_and(InferenceOverrides::is_empty) {
+            a.inference_overrides = None;
+        }
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
         let explicit_harness = a.harness.is_some();
@@ -1775,6 +1802,7 @@ impl Engine {
                     delegate_tools: vec![],
                     isolation: None,
                     harness: None,
+                    inference_overrides: None,
                 }
             }
         };
@@ -3593,6 +3621,7 @@ impl Engine {
             roles,
             hybrid,
             knowledge_collections: None,
+            response_format: None,
         }
     }
 
@@ -3918,12 +3947,23 @@ impl Engine {
                 .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
                 .map_err(|e| gone("il profilo", e))?,
         };
-        // Apply inference parameter override precedence: RunBody > Session > InferenceProfile.
+        // Apply inference parameter override precedence: RunBody > Session > AgentProfile > InferenceProfile.
+        let mut effective_response_format = None;
+        if let Some(agent_ov) = &agent.inference_overrides {
+            agent_ov.apply_to(&mut profile.params);
+            effective_response_format = agent_ov.response_format.clone();
+        }
         if let Some(sess_ov) = self.session_inference_overrides(session_id) {
             sess_ov.apply_to(&mut profile.params);
+            if sess_ov.response_format.is_some() {
+                effective_response_format = sess_ov.response_format;
+            }
         }
         if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
             run_ov.apply_to(&mut profile.params);
+            if run_ov.response_format.is_some() {
+                effective_response_format = run_ov.response_format.clone();
+            }
         }
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -4114,6 +4154,7 @@ impl Engine {
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
         run_input.web_search = self.effective_web_search(session_id, web_search);
+        run_input.response_format = effective_response_format;
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections

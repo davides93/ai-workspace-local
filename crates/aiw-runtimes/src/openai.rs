@@ -90,6 +90,9 @@ impl OpenAiBackend {
         if let Some(t) = &req.thinking {
             thinking::apply_to_body(&self.thinking, t, &mut b);
         }
+        if let Some(rf) = &req.response_format {
+            b["response_format"] = serde_json::to_value(rf).unwrap_or(Value::Null);
+        }
         b
     }
 }
@@ -414,5 +417,43 @@ mod tests {
             "timings": {"prompt_n": 5, "predicted_n": 2, "prompt_ms": -10.0}
         }));
         assert_eq!(negative[0], ChatDelta::Usage(TokenUsage { prompt_tokens: 5, completion_tokens: 2, tokens_per_s: None, ttft_ms: None }));
+    }
+
+    #[test]
+    fn serializes_response_format_in_body() {
+        let b = backend(ThinkingStyle::None, None);
+        let none_body = b.body(&request("qwen3-4b", None));
+        assert!(none_body.get("response_format").is_none());
+
+        let obj_req = ChatRequest { response_format: Some(ResponseFormat::JsonObject), ..request("qwen3-4b", None) };
+        assert_eq!(b.body(&obj_req)["response_format"], json!({"type": "json_object"}));
+
+        let text_req = ChatRequest { response_format: Some(ResponseFormat::Text), ..request("qwen3-4b", None) };
+        assert_eq!(b.body(&text_req)["response_format"], json!({"type": "text"}));
+
+        let schema = json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]});
+        let schema_req = ChatRequest {
+            response_format: Some(ResponseFormat::JsonSchema {
+                json_schema: JsonSchemaFormat {
+                    name: "result".into(),
+                    description: Some("Result payload".into()),
+                    schema: schema.clone(),
+                    strict: Some(true),
+                },
+            }),
+            ..request("qwen3-4b", None)
+        };
+        assert_eq!(
+            b.body(&schema_req)["response_format"],
+            json!({
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "result",
+                    "description": "Result payload",
+                    "schema": schema,
+                    "strict": true
+                }
+            })
+        );
     }
 }

@@ -339,6 +339,8 @@ export interface RuntimeInfo {
   status_detail?: string;
   endpoint?: string;
   loaded_models: string[];
+  /** AIW holds the model itself (a process it started or an in-process engine): `unload` frees it. */
+  managed?: boolean;
   settings_schema: SettingsSchema;
   settings: Record<string, unknown>;
   install_hint?: string;
@@ -754,6 +756,8 @@ export interface AgentProfile {
   delegate_tools?: string[];
   /** How the agent takes its working method from a harness (`own` or `inherit`); absent when unbound. */
   harness?: AgentHarnessBinding;
+  /** Optional sampling & context overrides applied over `InferenceProfile.params` (precedence: RunBody > Session > AgentProfile > InferenceProfile). */
+  inference_overrides?: InferenceOverrides;
 }
 
 /** The four jobs a model can have inside one run (plan, act, check, summarize). */
@@ -847,11 +851,22 @@ export interface SessionsQuery {
   include_archived?: boolean;
 }
 
+export interface JsonSchemaFormat {
+  name: string;
+  description?: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type ResponseFormat =
+  { type: "text" } | { type: "json_object" } | { type: "json_schema"; json_schema: JsonSchemaFormat };
+
 export interface InferenceOverrides {
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
   context?: number;
+  response_format?: ResponseFormat;
 }
 
 export interface RunOverrides {

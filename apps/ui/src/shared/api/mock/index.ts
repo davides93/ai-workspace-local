@@ -482,7 +482,7 @@ export class MockTransport implements Transport {
     });
     return runtimes.map(localizeMockRuntime);
   }
-  async runtimeAction(id: string, action: "start" | "stop" | "refresh", opts?: { model?: string }) {
+  async runtimeAction(id: string, action: "start" | "stop" | "refresh" | "unload", opts?: { model?: string }) {
     const r = runtimes.find((x) => x.id === id);
     if (!r) throw new Error(`runtime ${id} non trovato`);
     if (action === "start") {
@@ -493,12 +493,21 @@ export class MockTransport implements Transport {
       r.status = "starting";
       await sleep(900);
       r.status = "running";
+      r.managed = true;
       r.status_detail = r.accelerators[0]?.toUpperCase() + " · pronto";
       if (opts?.model) r.loaded_models = [opts.model];
     } else if (action === "stop") {
       r.status = "stopped";
       r.status_detail = undefined;
       r.loaded_models = [];
+      r.managed = false;
+    } else if (action === "unload") {
+      r.loaded_models = [];
+      if (r.kind === "sidecar") {
+        r.status = "available";
+        r.status_detail = undefined;
+        r.managed = false;
+      }
     }
     audit.unshift({ id: nid("a"), ts: now(), actor: "user", action: `runtime.${action}`, detail: r.name });
     return localizeMockRuntime(r);
@@ -936,6 +945,30 @@ export class MockTransport implements Transport {
     if (!["read-only", "workspace-write", "off"].includes(a.sandbox))
       throw new ApiError(400, `sandbox non valida: ${a.sandbox}`);
     if (a.max_turns < 1) throw new ApiError(400, "max_turns deve essere almeno 1");
+    if (a.harness && a.harness.mode !== "none") {
+      const h = this.savedHarnesses.find((item) => item.id === a.harness?.harness_id);
+      if (!h) throw new ApiError(404, `harness ${a.harness.harness_id} non trovato`);
+      const fits = a.harness.mode === "own" ? h.scope === "agent" && h.agent_id === a.id : h.scope === "domain";
+      if (!fits) throw new ApiError(422, `l'harness ${h.id} non è adatto alla modalità scelta per l'agente ${a.id}`);
+      if (h.active === null) throw new ApiError(422, `l'harness ${h.id} non ha una versione attiva`);
+    }
+    if (a.inference_overrides) {
+      const ov = a.inference_overrides;
+      if (
+        ov.temperature !== undefined &&
+        (!Number.isFinite(ov.temperature) || ov.temperature < 0 || ov.temperature > 2)
+      )
+        throw new ApiError(400, "temperature deve essere compreso tra 0.0 e 2.0");
+      if (ov.top_p !== undefined && (!Number.isFinite(ov.top_p) || ov.top_p < 0 || ov.top_p > 1))
+        throw new ApiError(400, "top_p deve essere compreso tra 0.0 e 1.0");
+      if (
+        ov.max_tokens !== undefined &&
+        (!Number.isInteger(ov.max_tokens) || ov.max_tokens < 1 || ov.max_tokens > 131_072)
+      )
+        throw new ApiError(400, "max_tokens deve essere un intero tra 1 e 131072");
+      if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context < 1 || ov.context > 262_144))
+        throw new ApiError(400, "context deve essere un intero tra 1 e 262144");
+    }
     if (!profiles.some((p) => p.id === a.inference_profile))
       throw new ApiError(400, `il profilo di inferenza \`${a.inference_profile}\` non esiste`);
     const unknown = a.tools.filter((t) => t !== "*" && !t.startsWith("mcp__") && !tools.some((x) => x.name === t));
@@ -1143,6 +1176,8 @@ export class MockTransport implements Transport {
         if (patch.inference_overrides.max_tokens !== undefined)
           cleaned.max_tokens = patch.inference_overrides.max_tokens;
         if (patch.inference_overrides.context !== undefined) cleaned.context = patch.inference_overrides.context;
+        if (patch.inference_overrides.response_format !== undefined)
+          cleaned.response_format = structuredClone(patch.inference_overrides.response_format);
         if (Object.keys(cleaned).length === 0) delete s.inference_overrides;
         else s.inference_overrides = cleaned;
       }
@@ -1189,6 +1224,15 @@ export class MockTransport implements Transport {
     }
     if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context <= 0)) {
       throw new ApiError(400, "context deve essere un intero positivo (> 0)");
+    }
+    if (ov.response_format !== undefined && ov.response_format.type === "json_schema") {
+      if (!ov.response_format.json_schema?.name?.trim()) {
+        throw new ApiError(400, "json_schema.name non può essere vuoto");
+      }
+      const schema = ov.response_format.json_schema.schema;
+      if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+        throw new ApiError(400, "$: lo schema deve essere un oggetto JSON");
+      }
     }
   }
   async branchSession(id: string, input: BranchSessionInput = {}) {

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 static BACKEND: OnceLock<LlamaBackend> = OnceLock::new();
@@ -66,12 +66,20 @@ struct Inner {
     resolver: ModelResolver,
     settings: Mutex<EmbeddedSettings>,
     models: Mutex<HashMap<(PathBuf, u32), Arc<LlamaModel>>>,
+    loaded_model_id: Mutex<Option<String>>,
+    last_used: Mutex<Option<Instant>>,
 }
 
 impl EmbeddedLlama {
     pub fn new(resolver: ModelResolver, settings: EmbeddedSettings) -> Self {
         Self {
-            inner: Arc::new(Inner { resolver, settings: Mutex::new(settings), models: Mutex::new(HashMap::new()) }),
+            inner: Arc::new(Inner {
+                resolver,
+                settings: Mutex::new(settings),
+                models: Mutex::new(HashMap::new()),
+                loaded_model_id: Mutex::new(None),
+                last_used: Mutex::new(None),
+            }),
             ctx_override: None,
             gpu_layers_override: None,
         }
@@ -79,6 +87,24 @@ impl EmbeddedLlama {
 
     pub fn set_settings(&self, s: EmbeddedSettings) {
         *self.inner.settings.lock().unwrap() = s;
+    }
+
+    /// Drops the resident in-process model (if any) so RAM/VRAM is released.
+    pub fn unload(&self) -> bool {
+        let mut models = self.inner.models.lock().unwrap();
+        let had_model = !models.is_empty();
+        models.clear();
+        *self.inner.loaded_model_id.lock().unwrap() = None;
+        *self.inner.last_used.lock().unwrap() = None;
+        had_model
+    }
+
+    /// How long the resident model has been idle (`None` if no model is loaded).
+    pub fn idle_duration(&self) -> Option<Duration> {
+        if self.inner.models.lock().unwrap().is_empty() {
+            return None;
+        }
+        self.inner.last_used.lock().unwrap().map(|t| t.elapsed())
     }
 }
 
@@ -181,15 +207,22 @@ fn format_context_load_error(n_ctx: u32, gpu_layers: u32, detail: &str) -> Error
 }
 
 impl Inner {
+    fn touch(&self) {
+        *self.last_used.lock().unwrap() = Some(Instant::now());
+    }
+
     fn load(&self, model_id: &str, gpu_layers: u32) -> Result<Arc<LlamaModel>> {
         let path =
             (self.resolver)(model_id).ok_or_else(|| Error::NotFound(format!("modello `{model_id}` non trovato: scaricalo da Modelli")))?;
-        cached_or_load(&self.models, path, gpu_layers, |path, gpu_layers| {
+        let model = cached_or_load(&self.models, path, gpu_layers, |path, gpu_layers| {
             let params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
             let model = LlamaModel::load_from_file(backend()?, path, &params)
                 .map_err(|e| format_model_load_error(path, gpu_layers, &e.to_string()))?;
             Ok(Arc::new(model))
-        })
+        })?;
+        *self.loaded_model_id.lock().unwrap() = Some(model_id.to_string());
+        self.touch();
+        Ok(model)
     }
 }
 
@@ -207,6 +240,20 @@ pub fn render_prompt(model: &LlamaModel, req: &ChatRequest) -> Result<String> {
         .or_else(|_| LlamaChatTemplate::new("chatml").map_err(|e| Error::Runtime(e.to_string())))
         .map_err(|e| Error::Runtime(format!("{e}")))?;
     model.apply_chat_template(&template, &chat, true).map_err(|e| Error::Runtime(format!("chat template: {e}")))
+}
+
+/// The grammar for the requested answer format. A schema the compiler cannot express leaves decoding
+/// unconstrained; one over its limits is refused, so the caller learns why.
+fn grammar_text(format: Option<&ResponseFormat>) -> Result<Option<String>> {
+    let Some(format) = format else { return Ok(None) };
+    match crate::grammar::response_format_to_gbnf(format) {
+        Ok(grammar) => Ok(grammar),
+        Err(e) if e.starts_with("minItems ") => Err(Error::Invalid(format!("response_format: {e}"))),
+        Err(e) => {
+            tracing::warn!("embedded llama grammar compilation failed, falling back to unconstrained decoding: {e}");
+            Ok(None)
+        }
+    }
 }
 
 fn generate(
@@ -248,17 +295,31 @@ fn generate(
             return Err(Error::Cancelled);
         }
     }
-    let temp = req.temperature.unwrap_or(0.7) as f32;
-    let mut sampler = if temp <= 0.0 {
-        LlamaSampler::greedy()
+    let grammar_sampler = if req.tools.is_empty() {
+        grammar_text(req.response_format.as_ref())?.and_then(|gbnf| match LlamaSampler::grammar(&model, &gbnf, "root") {
+            Ok(s) => Some(s),
+            Err(e) => {
+                tracing::warn!("embedded llama grammar sampler failed, falling back to unconstrained decoding: {e}");
+                None
+            }
+        })
     } else {
-        LlamaSampler::chain_simple([
-            LlamaSampler::top_k(40),
-            LlamaSampler::top_p(req.top_p.unwrap_or(0.95) as f32, 1),
-            LlamaSampler::temp(temp),
-            LlamaSampler::dist(rand_seed()),
-        ])
+        None
     };
+    let temp = req.temperature.unwrap_or(0.7) as f32;
+    let mut samplers: Vec<LlamaSampler> = Vec::new();
+    if let Some(g) = grammar_sampler {
+        samplers.push(g);
+    }
+    if temp <= 0.0 {
+        samplers.push(LlamaSampler::greedy());
+    } else {
+        samplers.push(LlamaSampler::top_k(40));
+        samplers.push(LlamaSampler::top_p(req.top_p.unwrap_or(0.95) as f32, 1));
+        samplers.push(LlamaSampler::temp(temp));
+        samplers.push(LlamaSampler::dist(rand_seed()));
+    }
+    let mut sampler = LlamaSampler::chain_simple(samplers);
     let max_new = req.max_tokens.unwrap_or(2048).min(n_ctx.saturating_sub(n_prompt as u32 + 1));
     let started = Instant::now();
     let mut n_cur = n_prompt;
@@ -271,8 +332,8 @@ fn generate(
             finish = "cancelled";
             break;
         }
+        // `sample` also accepts the token: accepting it again would move the grammar twice.
         let token = sampler.sample(&ctx, batch.n_tokens() - 1);
-        sampler.accept(token);
         if vocab.is_eog(token) {
             finish = "stop";
             break;
@@ -331,13 +392,30 @@ impl ChatBackend for EmbeddedLlama {
         }))
     }
 
+    fn unload(&self) -> bool {
+        EmbeddedLlama::unload(self)
+    }
+
+    fn idle_duration(&self) -> Option<Duration> {
+        EmbeddedLlama::idle_duration(self)
+    }
+
+    fn loaded_models(&self) -> Vec<String> {
+        if self.inner.models.lock().unwrap().is_empty() {
+            return Vec::new();
+        }
+        self.inner.loaded_model_id.lock().unwrap().iter().cloned().collect()
+    }
+
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
         crate::textproto::reject_embedded_images(&req)?;
         let inner = self.inner.clone();
         let settings = effective_settings(&inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
         // Model loading and generation run on a dedicated thread (blocking FFI).
         crate::textproto::spawn_delta_stream("aiw-llama", move |tx| {
-            inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx, cancel))
+            let result = inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx, cancel));
+            inner.touch();
+            result
         })
     }
 }
@@ -466,5 +544,48 @@ mod tests {
         println!("output: {text:?} usage: {usage:?}");
         assert!(text.to_lowercase().contains("parigi"), "{text}");
         assert!(usage.unwrap().completion_tokens > 0);
+    }
+
+    #[test]
+    fn a_schema_over_the_grammar_limits_is_refused_not_ignored() {
+        let format = |schema| ResponseFormat::JsonSchema {
+            json_schema: JsonSchemaFormat { name: "answer".into(), description: None, schema, strict: None },
+        };
+        let over = format(serde_json::json!({ "type": "array", "minItems": 100000 }));
+        let err = grammar_text(Some(&over)).unwrap_err();
+        assert!(matches!(&err, Error::Invalid(m) if m.contains("minItems 100000")), "{err:?}");
+        // What the compiler cannot express still runs unconstrained, as before.
+        let unsupported = format(serde_json::json!({ "type": "object", "properties": { "a": true } }));
+        assert_eq!(grammar_text(Some(&unsupported)).unwrap(), None);
+    }
+
+    /// Real model test: the sampler accepts the token it returns, so the grammar must see it only once.
+    /// Any small GGUF is enough, the grammar decides what can be written.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn constrained_generation_follows_the_grammar_with_a_real_gguf() {
+        let Ok(path) = std::env::var("AIW_TEST_GGUF") else { return };
+        let p = PathBuf::from(path);
+        let engine =
+            EmbeddedLlama::new(Arc::new(move |_| Some(p.clone())), EmbeddedSettings { ctx_size: 512, gpu_layers: 0, threads: None });
+        let schema = serde_json::json!({ "enum": ["yes"] });
+        let req = ChatRequest {
+            model: "test".into(),
+            messages: vec![Msg::user("?")],
+            temperature: Some(0.0),
+            max_tokens: Some(64),
+            response_format: Some(ResponseFormat::JsonSchema {
+                json_schema: JsonSchemaFormat { name: "answer".into(), description: None, schema, strict: Some(true) },
+            }),
+            ..Default::default()
+        };
+        let mut s = engine.chat(req, CancellationToken::new()).await.unwrap();
+        let mut text = String::new();
+        while let Some(d) = s.next().await {
+            if let ChatDelta::Text(t) = d.unwrap() {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(text.trim(), "\"yes\"", "{text:?}");
     }
 }

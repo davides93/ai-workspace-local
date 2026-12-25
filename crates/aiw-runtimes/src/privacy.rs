@@ -1463,6 +1463,10 @@ fn wrap_delta_stream(inner: DeltaStream, vault: PrivacyVault) -> DeltaStream {
 
 #[async_trait]
 impl ChatBackend for PrivacyMaskingBackend {
+    fn lease(&self) -> Option<crate::types::Lease> {
+        self.inner.lease()
+    }
+
     async fn list_models(&self) -> Result<Vec<String>> {
         self.inner.list_models().await
     }
