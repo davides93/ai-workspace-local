@@ -60,13 +60,24 @@ jobs:
   ios:
     if: github.event_name == 'push' || inputs.ios
     needs: version
+    # Serialize real iOS store uploads while letting upload=false dry-runs run concurrently.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 uploads for this platform overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-ios-${{ (github.event_name == 'push' || inputs.upload) && 'publish' || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 60
     environment: app-store
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with: { node-version: 22 }
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/ui/package-lock.json
+            apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { targets: "aarch64-apple-ios" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -113,13 +124,24 @@ jobs:
   macos:
     if: github.event_name == 'push' || inputs.macos
     needs: version
+    # Serialize real macOS store uploads while letting upload=false dry-runs run concurrently.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 uploads for this platform overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-macos-${{ (github.event_name == 'push' || inputs.upload) && 'publish' || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 90
     environment: app-store
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with: { node-version: 22 }
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/ui/package-lock.json
+            apps/desktop/package-lock.json
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -221,6 +243,12 @@ jobs:
       fail-fast: false
       matrix:
         platform: [IOS, MAC_OS]
+    # Serialize per TestFlight platform while keeping IOS and MAC_OS matrix legs in parallel.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 runs for the same platform overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-testflight-ready-${{ matrix.platform }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -243,13 +271,24 @@ jobs:
   android:
     if: github.event_name == 'push' || inputs.android
     needs: version  # su un tag controlla anche qui che versione e tag coincidano
+    # Serialize real Google Play uploads while letting upload=false dry-runs run concurrently.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 uploads overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-android-${{ (github.event_name == 'push' || inputs.upload) && 'publish' || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: google-play
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with: { node-version: 22 }
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/ui/package-lock.json
+            apps/desktop/package-lock.json
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with: { distribution: temurin, java-version: 17 }
       - name: Android SDK platform
