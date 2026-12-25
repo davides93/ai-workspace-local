@@ -372,7 +372,8 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/models/downloads/{id}/cancel", post(cancel_download))
         .route("/api/models/downloads/{id}", delete(clear_download))
         // Model ids can contain `/` (`hf-cache:org/repo/file`): a catch-all keeps them whole.
-        .route("/api/models/{*id}", delete(delete_model))
+        // Also dispatches `PUT`/`DELETE /api/models/{*id}/load-config` for per-model load defaults.
+        .route("/api/models/{*id}", put(put_model_route).delete(delete_model_route))
         .route("/api/profiles", get(profiles))
         .route("/api/profiles/{id}", put(save_profile).delete(delete_profile))
         .route("/api/agents", get(agents))
@@ -390,6 +391,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/policy/analyze", post(analyze_policy_command))
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
+        .route("/api/sessions/search", get(search_sessions))
         .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/export", get(export_all_sessions))
         .route("/api/sessions/import", post(import_sessions).layer(DefaultBodyLimit::max(CHAT_IMPORT_BODY_LIMIT)))
@@ -420,10 +422,14 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
             "/api/kb/collections/{id}/documents",
             get(kb_api::documents).post(kb_api::add_documents).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)),
         )
+        .route("/api/kb/collections/{id}/folders", get(kb_api::watched_folders).post(kb_api::add_watched_folder))
         .route("/api/kb/collections/{id}/reindex", post(kb_api::reindex))
+        .route("/api/kb/folders/{id}", patch(kb_api::patch_watched_folder).delete(kb_api::delete_watched_folder))
+        .route("/api/kb/folders/{id}/sync", post(kb_api::sync_watched_folder))
         .route("/api/kb/documents/{id}", delete(kb_api::delete_document))
         .route("/api/kb/jobs/{id}/cancel", post(kb_api::cancel_job))
         .route("/api/kb/search", post(kb_api::search))
+        .route("/api/kb/fetch-url", post(kb_api::fetch_url))
         .route("/api/memories", get(memories).post(create_memory).delete(delete_all_memories))
         .route("/api/memories/{id}", patch(patch_memory).delete(delete_memory))
         .route("/api/memories/{id}/forget", post(forget_memory))
@@ -434,6 +440,9 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/images", get(session_images))
         .route("/api/sessions/{id}/runs", post(start_run).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}/runs/retry", post(retry_run))
+        .route("/api/sessions/{id}/compare", get(session_compares).post(start_compare).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
+        .route("/api/sessions/{id}/compare/{group_id}/select", post(select_compare_candidate))
+        .route("/api/sessions/{id}/compare/{group_id}/merge", post(merge_compare_responses))
         .route("/api/sessions/{id}/checkpoints", get(session_checkpoints))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/checkpoint", get(run_checkpoint))
@@ -916,9 +925,23 @@ async fn clear_download(State(s): State<AppState>, Path(id): Path<String>) -> Re
     s.engine.clear_download(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn delete_model(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn put_model_route(
+    State(s): State<AppState>,
+    Path(path): Path<String>,
+    Json(cfg): Json<ModelLoadConfig>,
+) -> ApiResult<ModelLoadConfig> {
+    let Some(id) = path.strip_suffix("/load-config") else {
+        return Err(Error::NotFound(format!("route /api/models/{path} non trovata")).into());
+    };
+    ok(s.engine.set_model_load_config(id, cfg)?)
+}
+async fn delete_model_route(State(s): State<AppState>, Path(path): Path<String>) -> Result<StatusCode, ApiError> {
+    if let Some(id) = path.strip_suffix("/load-config") {
+        s.engine.delete_model_load_config(id)?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let e = s.engine.clone();
-    tokio::task::spawn_blocking(move || e.delete_model(&id)).await.map_err(Error::other)??;
+    tokio::task::spawn_blocking(move || e.delete_model(&path)).await.map_err(Error::other)??;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn profiles(State(s): State<AppState>) -> ApiResult<Vec<InferenceProfile>> {
@@ -1010,6 +1033,16 @@ struct SessionsQuery {
 }
 async fn sessions(State(s): State<AppState>, Query(q): Query<SessionsQuery>) -> ApiResult<Vec<Session>> {
     ok(s.engine.sessions_filtered(q.q.as_deref(), q.include_archived.unwrap_or(false))?)
+}
+#[derive(Deserialize, Default)]
+struct SessionSearchQuery {
+    q: Option<String>,
+    limit: Option<usize>,
+    include_archived: Option<bool>,
+}
+async fn search_sessions(State(s): State<AppState>, Query(q): Query<SessionSearchQuery>) -> ApiResult<Vec<SessionSearchHit>> {
+    let query = q.q.as_deref().unwrap_or("");
+    ok(s.engine.search_messages(query, q.limit, q.include_archived.unwrap_or(false))?)
 }
 #[derive(Deserialize)]
 struct NewSession {
@@ -1635,6 +1668,50 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
     ok(json!({
         "run_id": s.engine.start_run_with_overrides(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), None, b.knowledge_collections, overrides).await?
     }))
+}
+#[derive(Deserialize)]
+struct CompareBody {
+    #[serde(default)]
+    input: String,
+    #[serde(default)]
+    profile_ids: Vec<String>,
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    attachments: Vec<aiw_core::api::AttachmentUpload>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
+}
+async fn session_compares(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::CompareGroup>> {
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_compares(&id)).await.map_err(Error::other)??;
+    ok(out)
+}
+async fn start_compare(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<CompareBody>,
+) -> ApiResult<aiw_core::api::CompareGroup> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine
+        .start_compare(&id, b.input, b.profile_ids, b.thinking, b.web_search, b.attachments, Some(origin), b.knowledge_collections)
+        .await?)
+}
+async fn select_compare_candidate(
+    State(s): State<AppState>,
+    Path((id, group_id)): Path<(String, String)>,
+    Json(b): Json<aiw_core::api::SelectCompareRequest>,
+) -> ApiResult<aiw_core::api::CompareResolveResponse> {
+    ok(s.engine.select_compare_candidate(&id, &group_id, &b.candidate_id).await?)
+}
+async fn merge_compare_responses(
+    State(s): State<AppState>,
+    Path((id, group_id)): Path<(String, String)>,
+) -> ApiResult<aiw_core::api::CompareResolveResponse> {
+    ok(s.engine.merge_compare_responses(&id, &group_id).await?)
 }
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
     let e = s.engine.clone();
@@ -2664,6 +2741,8 @@ mod tests_browser;
 mod tests_channels;
 #[cfg(test)]
 mod tests_chat_io;
+#[cfg(test)]
+mod tests_compare;
 #[cfg(test)]
 mod tests_errors;
 #[cfg(test)]

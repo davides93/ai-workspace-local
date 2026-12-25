@@ -247,14 +247,67 @@ CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_me
 ";
 
 const STAGE_16: &str = "
+CREATE TABLE kb_watched_folders (
+    id TEXT PRIMARY KEY,
+    collection_id TEXT NOT NULL REFERENCES kb_collections(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    auto_sync INTEGER NOT NULL DEFAULT 1,
+    interval_secs INTEGER NOT NULL DEFAULT 300,
+    last_synced_at TEXT,
+    last_status TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(collection_id, path)
+);
+CREATE INDEX kb_watched_folders_collection ON kb_watched_folders(collection_id, created_at);
+ALTER TABLE kb_documents ADD COLUMN folder_id TEXT REFERENCES kb_watched_folders(id) ON DELETE SET NULL;
+ALTER TABLE kb_documents ADD COLUMN mtime_ns INTEGER;
+CREATE INDEX kb_documents_folder ON kb_documents(folder_id, source);
+";
+
+const STAGE_17: &str = "
+CREATE TABLE compare_groups (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    selected_candidate_id TEXT,
+    merged_message_id TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX compare_groups_session_anchor ON compare_groups(session_id, anchor_message_id, created_at);
+CREATE TABLE compare_candidates (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES compare_groups(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    slot_index INTEGER NOT NULL,
+    profile_id TEXT NOT NULL,
+    profile_name TEXT NOT NULL,
+    model TEXT,
+    runtime_id TEXT NOT NULL,
+    routing TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning TEXT,
+    stats_json TEXT,
+    error_text TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX compare_candidates_group ON compare_candidates(group_id, slot_index);
+";
+
+const STAGE_18: &str = "
 ALTER TABLE turn_versions ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
 CREATE INDEX turn_versions_session_anchor_hash ON turn_versions(session_id, anchor_message_id, content_hash);
 CREATE INDEX turn_versions_session_meta ON turn_versions(session_id, anchor_message_id, version_index, id, created_at, content_hash);
 ";
 
-const STAGES: [&str; 16] = [
+const STAGES: [&str; 18] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15, STAGE_16,
+    STAGE_15, STAGE_16, STAGE_17, STAGE_18,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
@@ -301,6 +354,14 @@ fn data_for(stage: usize) -> &'static str {
         }
         15 => {
             "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
+        }
+        16 => {
+            "INSERT INTO kb_watched_folders (id, collection_id, path, auto_sync, interval_secs, last_synced_at, last_status, last_error, created_at)
+             VALUES ('kbf_1', 'col_1', '/tmp/casa', 1, 300, '2026-11-12T10:40:00Z', 'ok', NULL, '2026-11-12T10:36:00Z');"
+        }
+        17 => {
+            "INSERT INTO compare_groups (id, session_id, anchor_message_id, status, created_at) VALUES ('cmp_1', 'ses_1', 'msg_1', 'completed', '2026-11-12T10:40:00Z');
+             INSERT INTO compare_candidates (id, group_id, session_id, slot_index, profile_id, profile_name, model, runtime_id, routing, run_id, status, content, created_at) VALUES ('cand_1', 'cmp_1', 'ses_1', 0, 'fast', 'Fast', 'qwen2.5:14b', 'ollama', 'local', 'run_c1', 'succeeded', 'Risposta A', '2026-11-12T10:40:00Z');"
         }
         _ => "",
     }
@@ -457,11 +518,22 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
             }
-            if stage == 15 {
+            if stage >= 16 {
+                let folders = s.kb_watched_folders("col_1").unwrap();
+                assert_eq!(folders.len(), 1, "{ctx}");
+                assert_eq!(folders[0].path, "/tmp/casa", "{ctx}");
+            }
+            if stage >= 17 {
+                let groups = s.compare_groups("ses_1").unwrap();
+                assert_eq!(groups.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates[0].content, "Risposta A", "{ctx}");
+            }
+            if (15..18).contains(&stage) {
                 let metas = s.session_turn_version_metas("ses_1").unwrap();
-                assert_eq!(metas.len(), 1, "{ctx}: stage 15 turn_versions row kept");
+                assert_eq!(metas.len(), 1, "{ctx}: turn_versions row kept");
                 assert_eq!(metas[0].id, "ver_1", "{ctx}");
-                assert_eq!(metas[0].content_hash, turn_messages_content_hash(&[]).unwrap(), "{ctx}: stage 15 content_hash backfilled");
+                assert_eq!(metas[0].content_hash, turn_messages_content_hash(&[]).unwrap(), "{ctx}: content_hash backfilled");
             }
 
             // The tables the stage did not have exist now and work.
@@ -656,7 +728,7 @@ fn deleting_a_session_cascades_to_session_image_events_and_migration_skips_orpha
 }
 
 #[test]
-fn migration_v15_to_v16_backfills_turn_version_content_hashes_and_creates_index() {
+fn migration_backfills_turn_version_content_hashes_and_creates_index() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("v15_turn_versions.db");
     build(&path, 15, 15);

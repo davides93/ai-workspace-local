@@ -339,6 +339,8 @@ export interface RuntimeInfo {
   status_detail?: string;
   endpoint?: string;
   loaded_models: string[];
+  /** AIW holds the model itself (a process it started or an in-process engine): `unload` frees it. */
+  managed?: boolean;
   settings_schema: SettingsSchema;
   settings: Record<string, unknown>;
   install_hint?: string;
@@ -462,6 +464,15 @@ export interface RuntimeCompat {
 
 export type ModelOrigin = "aiw" | "ollama" | "lmstudio" | "hf-cache" | "manual" | "system";
 
+/** Per-model hardware load defaults that override global runtime settings. */
+export interface ModelLoadConfig {
+  ctx_size?: number;
+  gpu_layers?: number;
+  flash_attn?: boolean;
+  cache_type?: string;
+  threads?: number;
+}
+
 export interface LocalModel {
   id: string;
   name: string;
@@ -483,6 +494,8 @@ export interface LocalModel {
   runtime_compat: RuntimeCompat[];
   fit: Fit | "";
   fit_detail: string;
+  /** Saved per-model hardware load overrides (overrides global runtime defaults). */
+  load_config?: ModelLoadConfig;
 }
 
 export interface CatalogModel {
@@ -715,6 +728,14 @@ export interface InferenceParams {
   adapters?: AdapterRef[];
   /** With the runtime `auto`: the router may also pick a paired device or a remote server. */
   allow_remote?: boolean;
+  /** Per-profile GPU offload layers override (`0` = CPU only, `-1` = all). */
+  gpu_layers?: number;
+  /** Per-profile Flash Attention override. */
+  flash_attn?: boolean;
+  /** Per-profile KV cache quantization override (`f16`, `q8_0`, `q4_0`). */
+  cache_type?: string;
+  /** Per-profile CPU thread count override. */
+  threads?: number;
 }
 
 /** A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT. */
@@ -754,6 +775,8 @@ export interface AgentProfile {
   delegate_tools?: string[];
   /** How the agent takes its working method from a harness (`own` or `inherit`); absent when unbound. */
   harness?: AgentHarnessBinding;
+  /** Optional sampling & context overrides applied over `InferenceProfile.params` (precedence: RunBody > Session > AgentProfile > InferenceProfile). */
+  inference_overrides?: InferenceOverrides;
 }
 
 /** The four jobs a model can have inside one run (plan, act, check, summarize). */
@@ -847,11 +870,38 @@ export interface SessionsQuery {
   include_archived?: boolean;
 }
 
+export interface JsonSchemaFormat {
+  name: string;
+  description?: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type ResponseFormat =
+  { type: "text" } | { type: "json_object" } | { type: "json_schema"; json_schema: JsonSchemaFormat };
+
+export interface SessionSearchQuery {
+  q: string;
+  limit?: number;
+  include_archived?: boolean;
+}
+
+export interface SessionSearchHit {
+  session_id: string;
+  session_title: string;
+  agent_id: string;
+  message_id: string;
+  snippet: string;
+  updated_at: string;
+  match_count: number;
+}
+
 export interface InferenceOverrides {
   temperature?: number;
   top_p?: number;
   max_tokens?: number;
   context?: number;
+  response_format?: ResponseFormat;
 }
 
 export interface RunOverrides {
@@ -1135,6 +1185,7 @@ export type KbJobState = "running" | "done" | "cancelled";
 export interface KbJob {
   id: string;
   collection_id: string;
+  folder_id?: string;
   state: KbJobState;
   total: number;
   done: number;
@@ -1154,11 +1205,52 @@ export interface KbAddResult {
   job: KbJob;
 }
 
+export type KbWatchedFolderStatus = "ok" | "error" | "cancelled";
+
+export interface KbWatchedFolder {
+  id: string;
+  collection_id: string;
+  path: string;
+  auto_sync: boolean;
+  interval_secs: number;
+  last_synced_at?: string;
+  last_status?: KbWatchedFolderStatus;
+  last_error?: string;
+  file_count: number;
+  created_at: string;
+}
+
+export interface KbWatchedFolderCreate {
+  path: string;
+  auto_sync?: boolean;
+  interval_secs?: number;
+}
+
+export interface KbWatchedFolderPatch {
+  auto_sync?: boolean;
+  interval_secs?: number;
+}
+
+export interface KbWatchedFolderAddResult {
+  folder: KbWatchedFolder;
+  job: KbJob;
+}
+
+export interface KbFetchUrlResult {
+  url: string;
+  title: string;
+  mime: string;
+  text: string;
+  size: number;
+}
+
 export interface KbStatus {
   /** The embedding model that gives search by meaning; absent = keywords only. */
   embedding_model?: string;
   /** Running jobs and the latest finished ones, newest first. */
   jobs: KbJob[];
+  /** Whether the caller is on the local host computer and allowed to link or manage folders. */
+  local?: boolean;
 }
 
 export interface KbSearchBody {
@@ -1397,6 +1489,55 @@ export interface TurnVersionsResponse {
   active_index: number;
   total: number;
   versions: TurnVersionSummary[];
+}
+
+/** Inference telemetry captured for one candidate in a compare turn. */
+export interface CompareStats {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  tokens_per_s?: number;
+  ttft_ms?: number;
+  finish_reason?: string;
+}
+
+/** One model's candidate response within a multi-model compare turn. */
+export interface CompareCandidate {
+  id: string;
+  group_id: string;
+  slot_index: number;
+  profile_id: string;
+  profile_name: string;
+  model?: string;
+  runtime_id: string;
+  routing: "local" | "cloud" | "cloud_masked" | string;
+  run_id: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | string;
+  content: string;
+  reasoning?: string;
+  stats?: CompareStats;
+  error?: string;
+  created_at: string;
+  finished_at?: string;
+}
+
+/** One multi-model compare turn anchored at a persisted user message. */
+export interface CompareGroup {
+  id: string;
+  session_id: string;
+  anchor_message_id: string;
+  status: "running" | "completed" | "selected" | "merged" | "cancelled" | string;
+  selected_candidate_id?: string;
+  merged_message_id?: string;
+  created_at: string;
+  resolved_at?: string;
+  candidates: CompareCandidate[];
+}
+
+/** Result of promoting a compare candidate or merging sibling responses into linear history. */
+export interface CompareResolveResponse {
+  group: CompareGroup;
+  message: ChatMessage;
+  versions: TurnVersionsResponse;
 }
 
 /** What an attachment is, decided by the server (crates/aiw-core `AttachmentKind`). */

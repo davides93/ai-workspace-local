@@ -47,6 +47,8 @@ export const qk = {
       query && (query.q?.trim() || query.include_archived)
         ? (["sessions", "list", query.q?.trim() ?? "", !!query.include_archived] as const)
         : (["sessions", "list"] as const),
+    search: (q: string, opts?: { limit?: number; include_archived?: boolean }) =>
+      ["sessions", "search", q.trim(), opts?.limit ?? 20, !!opts?.include_archived] as const,
     detail: (id: string) => ["sessions", "detail", id] as const,
     messages: (id: string) => ["sessions", "messages", id] as const,
     versions: (id: string) => ["sessions", "versions", id] as const,
@@ -103,6 +105,7 @@ export const qk = {
     all: () => ["kb"] as const,
     collections: () => ["kb", "collections"] as const,
     documents: (collectionId: string) => ["kb", "documents", collectionId] as const,
+    folders: (collectionId: string) => ["kb", "folders", collectionId] as const,
     status: () => ["kb", "status"] as const,
   },
 

@@ -1,4 +1,4 @@
-import type { SavedPrompt } from "../../../shared/api/types";
+import type { AgentProfile, SavedPrompt } from "../../../shared/api/types";
 import { t, tList } from "../../../shared/i18n";
 import { Icon } from "../../../shared/ui";
 
@@ -50,6 +50,7 @@ const TASKS = [
 
 /** A session with no messages yet: what the agent does and a few prompts to start from (`simple`: tasks of everyday life as cards). */
 export function ChatEmpty({
+  agent,
   onPick,
   pinnedPrompts = [],
   onPickPrompt,
@@ -58,6 +59,8 @@ export function ChatEmpty({
   onOpenDocuments,
   onPickDocuments,
 }: {
+  /** Active or selected assistant for this empty state. */
+  agent?: AgentProfile | null;
   onPick: (text: string) => void;
   pinnedPrompts?: SavedPrompt[];
   onPickPrompt?: (prompt: SavedPrompt) => void;
@@ -77,6 +80,12 @@ export function ChatEmpty({
     return (
       <div className="ws-hero">
         <h2>{t("chat.compiti_cosa_vuoi_fare")}</h2>
+        {agent && agent.id !== "assistant" && (
+          <p className="muted text-sm" data-testid="chat-empty-agent">
+            {agent.name}
+            {agent.description ? ` · ${agent.description}` : ""}
+          </p>
+        )}
         {pinnedPrompts.length > 0 && (
           <div className="ws-pinned-section">
             <h3 className="ws-pinned-heading">{t("chat.prompts_pinned_heading")}</h3>

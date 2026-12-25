@@ -88,7 +88,10 @@ fn write_corpus(dir: &std::path::Path, rng: &mut Rng, vocab: &[String], docs: us
 
 /// Indexes a folder the way the "add a folder" button does, and waits for the job to finish.
 async fn add_folder(engine: &Engine, collection: &str, dir: &std::path::Path) {
-    let r = engine.kb_add(collection, KbAddBody { files: None, path: Some(dir.to_string_lossy().into_owned()) }, true).await.unwrap();
+    let r = engine
+        .kb_add(collection, KbAddBody { files: None, path: Some(dir.to_string_lossy().into_owned()), urls: None }, true)
+        .await
+        .unwrap();
     engine.kb_wait_idle().await;
     let job = engine.kb_job(&r.job.id).unwrap();
     assert_eq!(job.state, "done", "indexing the synthetic corpus failed: {job:?}");
@@ -995,65 +998,6 @@ fn run_lifecycle(c: &mut Criterion) {
     g.finish();
 }
 
-// ----------------------------------------------------------------------------- turn_versions
-
-fn turn_versions(c: &mut Criterion) {
-    let rt = runtime();
-    let mut g = c.benchmark_group("turn_versions");
-    g.sample_size(20);
-
-    // Measure `Engine::session_versions` across growing message counts `M` and edited anchor counts `K`
-    // with 3 saved snapshots per edited anchor.
-    for (msg_count, anchor_count) in [(100usize, 10usize), (400usize, 40usize)] {
-        let data = tempfile::tempdir().unwrap();
-        let ws = tempfile::tempdir().unwrap();
-        let dirs = DataDirs::at(data.path());
-        dirs.ensure().unwrap();
-        let session_id = "ses_000001";
-        {
-            let st = Store::open(&dirs.db_file()).unwrap();
-            st.upsert_session(&session(1)).unwrap();
-            let msgs: Vec<ChatMessage> = (0..msg_count).map(message).collect();
-            st.append_messages(session_id, &msgs).unwrap();
-
-            // Even indices are user messages; space `anchor_count` edited anchors across the conversation.
-            let step = (msg_count / anchor_count).max(2);
-            for (created, idx) in (0..msg_count).step_by(step).take(anchor_count).enumerate() {
-                let anchor_idx = idx & !1;
-                let anchor_id = &msgs[anchor_idx].id;
-                for v in 0..3usize {
-                    let mut snap: Vec<ChatMessage> = msgs[anchor_idx..].to_vec();
-                    if v < 2 {
-                        // Two archived alternative tails + one matching the current live tail on every other anchor.
-                        snap[0].content = format!("Versione archiviata {v} per {anchor_id}: {}", snap[0].content);
-                    } else if created % 2 == 1 {
-                        // Leave half the anchors with an unarchived live tail (`"current"`).
-                        snap[0].content = format!("Versione archiviata 2 per {anchor_id}: {}", snap[0].content);
-                    }
-                    st.save_turn_version(session_id, anchor_id, &snap).unwrap();
-                }
-            }
-        }
-        let engine = rt.block_on(async {
-            Engine::new(EngineOptions {
-                data_dir: Some(data.path().to_path_buf()),
-                workspace_root: Some(ws.path().to_path_buf()),
-                mode: "embedded".into(),
-                offline: true,
-                ..Default::default()
-            })
-            .await
-            .unwrap()
-        });
-        g.bench_with_input(
-            BenchmarkId::new("session_versions", format!("{msg_count}_msgs_{anchor_count}_anchors")),
-            &session_id,
-            |b, sid| b.iter(|| black_box(engine.session_versions(black_box(sid)).unwrap())),
-        );
-    }
-    g.finish();
-}
-
 // ------------------------------------------------------------------------------ chat_io_bulk
 
 fn chat_io_bulk(c: &mut Criterion) {
@@ -1143,6 +1087,65 @@ fn chat_io_bulk(c: &mut Criterion) {
             BatchSize::PerIteration,
         )
     });
+    g.finish();
+}
+
+// ----------------------------------------------------------------------------- turn_versions
+
+fn turn_versions(c: &mut Criterion) {
+    let rt = runtime();
+    let mut g = c.benchmark_group("turn_versions");
+    g.sample_size(20);
+
+    // Measure `Engine::session_versions` across growing message counts `M` and edited anchor counts `K`
+    // with 3 saved snapshots per edited anchor.
+    for (msg_count, anchor_count) in [(100usize, 10usize), (400usize, 40usize)] {
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let dirs = DataDirs::at(data.path());
+        dirs.ensure().unwrap();
+        let session_id = "ses_000001";
+        {
+            let st = Store::open(&dirs.db_file()).unwrap();
+            st.upsert_session(&session(1)).unwrap();
+            let msgs: Vec<ChatMessage> = (0..msg_count).map(message).collect();
+            st.append_messages(session_id, &msgs).unwrap();
+
+            // Even indices are user messages; space `anchor_count` edited anchors across the conversation.
+            let step = (msg_count / anchor_count).max(2);
+            for (created, idx) in (0..msg_count).step_by(step).take(anchor_count).enumerate() {
+                let anchor_idx = idx & !1;
+                let anchor_id = &msgs[anchor_idx].id;
+                for v in 0..3usize {
+                    let mut snap: Vec<ChatMessage> = msgs[anchor_idx..].to_vec();
+                    if v < 2 {
+                        // Two archived alternative tails + one matching the current live tail on every other anchor.
+                        snap[0].content = format!("Versione archiviata {v} per {anchor_id}: {}", snap[0].content);
+                    } else if created % 2 == 1 {
+                        // Leave half the anchors with an unarchived live tail (`"current"`).
+                        snap[0].content = format!("Versione archiviata 2 per {anchor_id}: {}", snap[0].content);
+                    }
+                    st.save_turn_version(session_id, anchor_id, &snap).unwrap();
+                }
+            }
+        }
+        let engine = rt.block_on(async {
+            Engine::new(EngineOptions {
+                data_dir: Some(data.path().to_path_buf()),
+                workspace_root: Some(ws.path().to_path_buf()),
+                mode: "embedded".into(),
+                offline: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        });
+        g.bench_with_input(
+            BenchmarkId::new("session_versions", format!("{msg_count}_msgs_{anchor_count}_anchors")),
+            &session_id,
+            |b, sid| b.iter(|| black_box(engine.session_versions(black_box(sid)).unwrap())),
+        );
+    }
     g.finish();
 }
 
