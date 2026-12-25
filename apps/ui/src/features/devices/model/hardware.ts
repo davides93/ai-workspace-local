@@ -85,15 +85,4 @@ export function budgetRule(d: Pick<DeviceProfile, "os" | "arch" | "accelerators"
   return vram >= d.memory_mb / 2 ? t("devices.la_memoria_della_gpu_e") : t("devices.poca_memoria_sulla_gpu_i");
 }
 
-export type MemoryTone = "ok" | "warn" | "crit";
-
-/** RAM in use as a ratio and the tone of its meter (amber above 70 %, red above 85 %). */
-export function memoryUsage(d: Pick<DeviceProfile, "memory_mb" | "available_memory_mb">): {
-  used: number;
-  ratio: number;
-  tone: MemoryTone;
-} {
-  const used = Math.max(0, d.memory_mb - d.available_memory_mb);
-  const ratio = d.memory_mb > 0 ? used / d.memory_mb : 0;
-  return { used, ratio, tone: ratio > 0.85 ? "crit" : ratio > 0.7 ? "warn" : "ok" };
-}
+export { type MemoryTone, memoryUsage } from "../../../shared/lib/memory";

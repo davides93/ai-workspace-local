@@ -312,6 +312,8 @@ mod tests {
             name: "cpu".into(),
             vendor: None,
             memory_mb: None,
+            memory_used_mb: None,
+            memory_free_mb: None,
             driver: None,
             details: None,
         }];
@@ -321,6 +323,8 @@ mod tests {
                 name: "gpu".into(),
                 vendor: None,
                 memory_mb: Some(v * 1024),
+                memory_used_mb: None,
+                memory_free_mb: None,
                 driver: None,
                 details: None,
             });
@@ -395,6 +399,8 @@ mod tests {
             name: "gpu".into(),
             vendor: None,
             memory_mb: None,
+            memory_used_mb: None,
+            memory_free_mb: None,
             driver: None,
             details: None,
         });

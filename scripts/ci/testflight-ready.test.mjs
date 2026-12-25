@@ -7,6 +7,7 @@ import {
   JWT_TTL_SECONDS,
   createApiClient,
   createTokenProvider,
+  resolveBuildNumber,
 } from './testflight-ready.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -189,4 +190,81 @@ test('api() returns empty object on empty 204 response', async () => {
 
   const res = await api('/betaGroups/g1/relationships/builds', 'POST', { data: [] });
   assert.deepEqual(res, {});
+});
+
+test('resolveBuildNumber reads bundle.iOS.bundleVersion for IOS', () => {
+  const conf = {
+    bundle: {
+      android: { versionCode: 5017 },
+      iOS: { bundleVersion: '5018' },
+      macOS: { bundleVersion: '5019' },
+    },
+  };
+  assert.equal(resolveBuildNumber('IOS', undefined, conf), '5018');
+  assert.equal(resolveBuildNumber('IOS', '', conf), '5018');
+});
+
+test('resolveBuildNumber reads bundle.macOS.bundleVersion for MAC_OS with distinct config values', () => {
+  const conf = {
+    bundle: {
+      android: { versionCode: 5017 },
+      iOS: { bundleVersion: '5018' },
+      macOS: { bundleVersion: '5019' },
+    },
+  };
+  assert.equal(resolveBuildNumber('MAC_OS', undefined, conf), '5019');
+  assert.equal(resolveBuildNumber('MAC_OS', '', conf), '5019');
+});
+
+test('resolveBuildNumber respects explicit CLI build override', () => {
+  const conf = {
+    bundle: {
+      android: { versionCode: 5017 },
+      iOS: { bundleVersion: '5018' },
+      macOS: { bundleVersion: '5019' },
+    },
+  };
+  assert.equal(resolveBuildNumber('IOS', '6001', conf), '6001');
+  assert.equal(resolveBuildNumber('MAC_OS', '6002', conf), '6002');
+});
+
+test('resolveBuildNumber does not fall back to bundle.android.versionCode when Apple field is missing', () => {
+  const conf = {
+    bundle: {
+      android: { versionCode: 5019 },
+      iOS: {},
+      macOS: {},
+    },
+  };
+  assert.throws(() => resolveBuildNumber('IOS', undefined, conf), /bundle\.iOS\.bundleVersion/);
+  assert.throws(() => resolveBuildNumber('MAC_OS', undefined, conf), /bundle\.macOS\.bundleVersion/);
+});
+
+test('resolveBuildNumber rejects invalid platforms, non-string config values, and invalid build strings', () => {
+  const validConf = {
+    bundle: {
+      iOS: { bundleVersion: '5019' },
+      macOS: { bundleVersion: '5019' },
+    },
+  };
+  assert.throws(() => resolveBuildNumber('ANDROID', undefined, validConf), /Uso: testflight-ready\.mjs/);
+  assert.throws(() => resolveBuildNumber(undefined, undefined, validConf), /Uso: testflight-ready\.mjs/);
+
+  // Non-string config value (e.g., number instead of string)
+  assert.throws(
+    () => resolveBuildNumber('MAC_OS', undefined, { bundle: { macOS: { bundleVersion: 5019 } } }),
+    /bundle\.macOS\.bundleVersion/,
+  );
+
+  // Invalid strings in config or CLI override (non-numeric, zero, leading zero, whitespace)
+  for (const invalid of ['abc', '0', '-5', '05019', ' 5019', '5019 ']) {
+    assert.throws(
+      () => resolveBuildNumber('IOS', undefined, { bundle: { iOS: { bundleVersion: invalid } } }),
+      /numerica/,
+    );
+    assert.throws(
+      () => resolveBuildNumber('MAC_OS', invalid, validConf),
+      /numerica/,
+    );
+  }
 });

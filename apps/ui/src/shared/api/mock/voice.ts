@@ -19,12 +19,16 @@ const SERVER_VOICES: TtsVoice[] = [
   { id: "am_michael", name: "Michael (Kokoro)", language: "en", engine: "openai" },
 ];
 
+const isLoopback = (u: string) =>
+  /^https?:\/\/([^/]*\.)?(localhost|127\.\d+\.\d+\.\d+|\[::1\])(?::\d+)?(?:\/|$)/i.test(u);
+
 /** What the engine would report with Piper installed (the demo has no server unless an address is set). */
 export function mockTtsStatus(eff: Record<string, unknown>): TtsStatus {
   const setting = (
     ["auto", "system", "piper", "openai"].includes(String(eff["voice.tts.engine"])) ? eff["voice.tts.engine"] : "auto"
   ) as TtsStatus["setting"];
-  const server = String(eff["voice.tts.server_url"] ?? "").trim() !== "";
+  const serverUrl = String(eff["voice.tts.server_url"] ?? "").trim();
+  const server = serverUrl !== "";
   const engine: TtsStatus["engine"] =
     setting === "system"
       ? "system"
@@ -47,6 +51,7 @@ export function mockTtsStatus(eff: Record<string, unknown>): TtsStatus {
     setting,
     engine,
     neural: engine !== "system",
+    remote: engine === "openai" && !isLoopback(serverUrl),
     backend:
       engine === "piper"
         ? `Piper · ${picks.it ?? "it_it-paola-medium"}`
