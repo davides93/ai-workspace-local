@@ -1,3 +1,4 @@
+pub use aiw_core::api::{JsonSchemaFormat, ResponseFormat};
 use aiw_core::Result;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -127,6 +128,9 @@ pub struct ChatRequest {
     /// backend translates it as its manifest says ([`crate::thinking`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingRequest>,
+    /// Optional structured output constraint (`text`, `json_object`, or `json_schema`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_format: Option<ResponseFormat>,
 }
 
 /// Reasoning asked for one model call, already resolved from the profile and the run

@@ -6,6 +6,7 @@ import type {
   PolicyMode,
   RoutingMode,
   RunState,
+  RuntimeInfo,
   Session,
   SessionPatchInput,
   ThinkingMode,
@@ -42,6 +43,7 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
 export function ConversationOptions({
   session,
   profile,
+  runtime = null,
   role,
   memoryFit,
   agent,
@@ -57,12 +59,14 @@ export function ConversationOptions({
   onChooseMode,
   routing,
   running = false,
+  preparingChat = false,
   onPatchSession,
   onDeleted,
   onClose,
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
+  runtime?: RuntimeInfo | null;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
   /** Set when the model will not run comfortably on this device (not enough free memory). */
@@ -92,6 +96,8 @@ export function ConversationOptions({
     onChange: (mode: RoutingMode | null) => void;
   };
   running?: boolean;
+  /** A message is opening a new chat: what that chat takes from these choices stays as it is meanwhile. */
+  preparingChat?: boolean;
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
@@ -104,6 +110,7 @@ export function ConversationOptions({
   const [title, setTitle] = useState(session?.title ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [resetCount, setResetCount] = useState(0);
   const renameErrorId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
   const restoreRenameFocusRef = useRef(false);
@@ -243,6 +250,7 @@ export function ConversationOptions({
                   </label>
                   <Select
                     id="ws-opt-model"
+                    disabled={preparingChat}
                     value={chosenProfile ?? ""}
                     onChange={(e) => onChooseProfile(e.target.value || null)}
                   >
@@ -286,6 +294,7 @@ export function ConversationOptions({
               </label>
               <Select
                 id="ws-opt-routing"
+                disabled={preparingChat}
                 value={routingPrivacyLocked ? "" : (routing.override ?? "")}
                 onChange={(e) => {
                   const v = e.target.value;
@@ -344,6 +353,7 @@ export function ConversationOptions({
                 </label>
                 <Select
                   id="ws-opt-mode"
+                  disabled={preparingChat}
                   value={chosenMode ?? ""}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -469,16 +479,24 @@ export function ConversationOptions({
                       type="button"
                       className="ws-reset-btn"
                       disabled={running}
-                      onClick={() => void onPatchSession({ inference_overrides: null, system_prompt: null })}
+                      // Once it is done the fields start over: nothing typed before survives a reset.
+                      onClick={() =>
+                        void Promise.resolve(onPatchSession({ inference_overrides: null, system_prompt: null })).then(
+                          () => setResetCount((n) => n + 1),
+                          () => {},
+                        )
+                      }
                     >
                       {t("chat.ripristina_predefiniti")}
                     </button>
                   </div>
                 )}
                 <SessionOverridesFields
+                  key={resetCount}
                   session={session}
                   profile={profile}
                   agent={agent}
+                  runtime={runtime}
                   running={running}
                   idPrefix="ws-opt"
                   onPatch={onPatchSession}

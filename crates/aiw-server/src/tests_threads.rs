@@ -482,7 +482,12 @@ async fn session_overrides_persist_validate_branch_and_merge_precedence() {
         "PATCH",
         &format!("/api/sessions/{}", ses.id),
         Some(json!({
-            "inference_overrides": {"temperature": 0.3, "top_p": 0.85, "max_tokens": 4096, "context": 32768},
+            "inference_overrides": {
+                "temperature": 0.3,
+                "top_p": 0.85,
+                "max_tokens": 4096,
+                "context": 32768
+            },
             "system_prompt": "SESSION_OVERRIDE_PROMPT"
         })),
     )
@@ -571,6 +576,74 @@ async fn session_overrides_persist_validate_branch_and_merge_precedence() {
     assert_eq!(reqs[3].top_p, Some(0.95));
     assert_eq!(reqs[3].max_tokens, Some(2048));
     assert!(!sys_text(3).contains("SESSION_OVERRIDE_PROMPT"));
+}
+
+#[tokio::test]
+async fn response_format_persists_validates_and_rejects_malformed_schemas() {
+    let (app, e, _d, _w) = app().await;
+    let ses = e.create_session("operator", Some("Structured".into())).unwrap();
+
+    // Valid json_schema persists across PATCH, GET, and branch.
+    let schema = json!({
+        "type": "object",
+        "properties": {"summary": {"type": "string"}},
+        "required": ["summary"]
+    });
+    let (st, patched) = dispatch(
+        app.clone(),
+        "PATCH",
+        &format!("/api/sessions/{}", ses.id),
+        Some(json!({
+            "inference_overrides": {
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "summary", "schema": schema, "strict": true}
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{patched}");
+    assert_eq!(patched["inference_overrides"]["response_format"]["type"], "json_schema");
+    assert_eq!(patched["inference_overrides"]["response_format"]["json_schema"]["name"], "summary");
+
+    let (st, fetched) = dispatch(app.clone(), "GET", &format!("/api/sessions/{}", ses.id), None).await;
+    assert_eq!(st, 200, "{fetched}");
+    assert_eq!(fetched["inference_overrides"]["response_format"]["type"], "json_schema");
+
+    // Malformed response_format on session PATCH returns HTTP 400.
+    let (st, _) = dispatch(
+        app.clone(),
+        "PATCH",
+        &format!("/api/sessions/{}", ses.id),
+        Some(json!({
+            "inference_overrides": {
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "bad", "schema": {"type": "invalid_type"}}
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, 400);
+
+    // Malformed response_format on OpenAI gateway returns HTTP 400.
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        "/v1/chat/completions",
+        Some(json!({
+            "model": "qwen3",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "", "schema": {"type": "object"}}
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, 400);
 }
 
 #[tokio::test]

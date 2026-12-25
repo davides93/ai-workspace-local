@@ -1152,6 +1152,8 @@ export class MockTransport implements Transport {
         if (patch.inference_overrides.max_tokens !== undefined)
           cleaned.max_tokens = patch.inference_overrides.max_tokens;
         if (patch.inference_overrides.context !== undefined) cleaned.context = patch.inference_overrides.context;
+        if (patch.inference_overrides.response_format !== undefined)
+          cleaned.response_format = structuredClone(patch.inference_overrides.response_format);
         if (Object.keys(cleaned).length === 0) delete s.inference_overrides;
         else s.inference_overrides = cleaned;
       }
@@ -1198,6 +1200,15 @@ export class MockTransport implements Transport {
     }
     if (ov.context !== undefined && (!Number.isInteger(ov.context) || ov.context <= 0)) {
       throw new ApiError(400, "context deve essere un intero positivo (> 0)");
+    }
+    if (ov.response_format !== undefined && ov.response_format.type === "json_schema") {
+      if (!ov.response_format.json_schema?.name?.trim()) {
+        throw new ApiError(400, "json_schema.name non può essere vuoto");
+      }
+      const schema = ov.response_format.json_schema.schema;
+      if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+        throw new ApiError(400, "$: lo schema deve essere un oggetto JSON");
+      }
     }
   }
   async branchSession(id: string, input: BranchSessionInput = {}) {
