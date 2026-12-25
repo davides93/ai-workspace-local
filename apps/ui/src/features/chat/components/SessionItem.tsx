@@ -1,8 +1,9 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { Session } from "../../../shared/api/types";
+import type { Session, SessionSearchHit } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
 import { relTime } from "../../../shared/lib/format";
+import { HighlightedSnippet } from "../../../shared/lib/snippet";
 import { FieldError, Icon, IconButton, Input, Led, type LedTone } from "../../../shared/ui";
 import { useRenameSession } from "../api";
 import { RUN_STATUS_LABEL } from "../model/labels";
@@ -94,6 +95,7 @@ export function SessionItem({
   agentName,
   active,
   nested = false,
+  searchHit,
   renaming,
   reflecting,
   onSelect,
@@ -110,6 +112,8 @@ export function SessionItem({
   active: boolean;
   /** Rendered indented directly beneath its parent thread. */
   nested?: boolean;
+  /** Best matching message excerpt when sidebar search is active. */
+  searchHit?: SessionSearchHit;
   renaming: boolean;
   /** The agent is writing a lesson on this conversation. */
   reflecting: boolean;
@@ -163,7 +167,17 @@ export function SessionItem({
               <span className="ws-session-title" id={titleId}>
                 {session.title}
               </span>
+              {searchHit && searchHit.match_count > 1 && (
+                <span className="ws-session-match-count">
+                  {t("chat.corrispondenze_ricerca", { n: searchHit.match_count })}
+                </span>
+              )}
             </span>
+            {searchHit?.snippet && (
+              <span className="ws-session-snippet">
+                <HighlightedSnippet text={searchHit.snippet} />
+              </span>
+            )}
             {!nested && (
               <span className="ws-session-meta">
                 <Led tone={ledTone(session)} small label={status} />

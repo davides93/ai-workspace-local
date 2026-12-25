@@ -10,7 +10,7 @@ import "./documents.css";
 
 /**
  * `#/documents` — "Documenti": the local knowledge base. Collections of files the assistant can search, with
- * what is indexed, linked folders, and a box to try the search.
+ * what is indexed, a box to try the search and (developer mode) a folder added by path.
  */
 export function DocumentsView() {
   const { collections, jobs, local, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
@@ -42,6 +42,7 @@ export function DocumentsView() {
             <section className="kb-main">
               {selected ? (
                 <CollectionDetailPanel
+                  key={selected.id}
                   collection={selected}
                   jobs={jobs}
                   local={local}

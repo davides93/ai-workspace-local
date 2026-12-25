@@ -269,6 +269,84 @@ impl RuntimeManifest {
         settings.insert(key, Value::from(v));
         Some(v)
     }
+
+    /// The setting that toggles Flash Attention for a sidecar launch, if declared in `settings_args`.
+    pub fn flash_attn_setting(&self) -> Option<String> {
+        let launch = self.launch.as_ref()?;
+        launch.settings_args.contains_key("flash_attn").then(|| "flash_attn".to_string())
+    }
+
+    /// Applies a Flash Attention override over `settings`. Returns the value stored, or `None` when
+    /// the runtime has no `flash_attn` launch setting.
+    pub fn apply_flash_attn(&self, settings: &mut Map<String, Value>, flash_attn: bool) -> Option<bool> {
+        let key = self.flash_attn_setting()?;
+        settings.insert(key, Value::Bool(flash_attn));
+        Some(flash_attn)
+    }
+
+    /// The setting that configures KV cache quantization for a sidecar launch, if declared in `settings_args`.
+    pub fn cache_type_setting(&self) -> Option<String> {
+        let launch = self.launch.as_ref()?;
+        launch.settings_args.contains_key("cache_type").then(|| "cache_type".to_string())
+    }
+
+    /// Validates a KV cache type against the manifest's `enum` choices (when declared). Returns
+    /// `None` when the runtime has no `cache_type` launch setting or the value is not allowed.
+    pub fn resolve_cache_type(&self, cache_type: &str) -> Option<String> {
+        let key = self.cache_type_setting()?;
+        let trimmed = cache_type.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(prop) = self.settings.properties.get(&key) {
+            if let Some(vals) = &prop.enum_values {
+                if !vals.is_empty() && !vals.iter().any(|c| c.as_str() == Some(trimmed)) {
+                    return None;
+                }
+            }
+        }
+        Some(trimmed.to_string())
+    }
+
+    /// Applies a KV cache quantization override over `settings`. Returns the value stored, or `None`
+    /// when the runtime has no `cache_type` launch setting or the value is invalid.
+    pub fn apply_cache_type(&self, settings: &mut Map<String, Value>, cache_type: &str) -> Option<String> {
+        let key = self.cache_type_setting()?;
+        let v = self.resolve_cache_type(cache_type)?;
+        settings.insert(key, Value::String(v.clone()));
+        Some(v)
+    }
+
+    /// The setting that configures CPU thread count for a sidecar launch, if declared in `settings_args`.
+    pub fn threads_setting(&self) -> Option<String> {
+        let launch = self.launch.as_ref()?;
+        launch.settings_args.contains_key("threads").then(|| "threads".to_string())
+    }
+
+    /// Clamps a CPU thread count to the manifest's schema range (`minimum`..=`maximum`). Returns
+    /// `None` when the runtime has no `threads` launch setting.
+    pub fn resolve_threads(&self, threads: u32) -> Option<u32> {
+        let key = self.threads_setting()?;
+        let mut v = threads as f64;
+        if let Some(prop) = self.settings.properties.get(&key) {
+            if let Some(min) = prop.minimum {
+                v = v.max(min);
+            }
+            if let Some(max) = prop.maximum {
+                v = v.min(max);
+            }
+        }
+        Some(v.max(1.0) as u32)
+    }
+
+    /// Applies a CPU thread count override over `settings`, clamped to schema bounds. Returns the
+    /// value stored, or `None` when the runtime has no `threads` launch setting.
+    pub fn apply_threads(&self, settings: &mut Map<String, Value>, threads: u32) -> Option<u32> {
+        let key = self.threads_setting()?;
+        let v = self.resolve_threads(threads)?;
+        settings.insert(key, Value::from(v));
+        Some(v)
+    }
     pub fn installer_for(&self, os: &str) -> Option<&Installer> {
         self.installer.get(os).or_else(|| self.installer.get("any"))
     }

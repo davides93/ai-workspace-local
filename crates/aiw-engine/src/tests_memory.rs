@@ -626,6 +626,7 @@ async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_emb
         runtime_compat: vec![],
         fit: "great".into(),
         fit_detail: String::new(),
+        load_config: None,
     });
 
     let cat = create(&e, "Ha un micio che si chiama Tom", "about_you");
@@ -902,4 +903,147 @@ async fn semantic_search_skips_embedding_scan_when_embedder_fails_or_times_out()
         let scans = stmts.iter().filter(|s| s.contains("embedding FROM memories")).count();
         assert_eq!(scans, 0, "embedder timeout must execute zero embedding scan queries: {stmts:?}");
     }
+}
+
+#[tokio::test]
+async fn embed_loop_uses_keyset_pagination_and_batched_commits_for_memories_and_kb() {
+    use aiw_core::api::{KbCollection, KbDocument};
+    use std::sync::Mutex;
+
+    let (e, _d, _w) = engine(vec![]).await;
+    // Seed 64 memories (4 batches of 16).
+    for i in 0..64usize {
+        e.0.store
+            .memory_insert(&mem(&format!("mem_batch_{i:02}"), &format!("ricordo sul gatto numero {i}"), "2026-01-01T00:00:00Z"))
+            .unwrap();
+    }
+    // Seed 64 KB chunks in a ready document (4 batches of 16).
+    e.0.store
+        .kb_collection_insert(&KbCollection {
+            id: "col_batch".into(),
+            name: "Batch".into(),
+            description: String::new(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            documents: 0,
+            chunks: 0,
+            embedded_chunks: 0,
+        })
+        .unwrap();
+    e.0.store
+        .kb_document_insert(&KbDocument {
+            id: "doc_batch".into(),
+            collection_id: "col_batch".into(),
+            name: "batch.txt".into(),
+            source: "caricato".into(),
+            mime: "text/plain".into(),
+            size: 100,
+            sha256: "sha-batch".into(),
+            status: "indexing".into(),
+            error: None,
+            chunks: 0,
+            embedded_chunks: 0,
+            created_at: "2026-01-01T00:00:00Z".into(),
+        })
+        .unwrap();
+    let chunks: Vec<(String, String)> = (0..64usize).map(|i| (format!("chk_batch_{i:02}"), format!("passaggio espresso {i}"))).collect();
+    e.0.store.kb_document_ready("doc_batch", &chunks).unwrap();
+
+    let log = Arc::new(Mutex::new(Vec::new()));
+    e.0.store.trace_sql(Some(log.clone()));
+    let done = e.embed_pending(themes()).await.unwrap();
+    e.0.store.trace_sql(None);
+    assert_eq!(done, 128, "expected all 64 memories + 64 KB chunks to be embedded");
+
+    {
+        let stmts = log.lock().unwrap();
+        let commits = stmts.iter().filter(|s| s.eq_ignore_ascii_case("COMMIT")).count();
+        assert!(commits <= 8, "64 memories + 64 KB chunks must take at most 4 COMMITs per table (8 total), got {commits}: {stmts:?}");
+        assert_eq!(commits, 8, "expected exactly 4 memory batch COMMITs + 4 KB batch COMMITs, got {commits}");
+        let mem_keyset = stmts.iter().filter(|s| s.contains("FROM memories") && s.contains("AND seq > ?2")).count();
+        let kb_keyset = stmts.iter().filter(|s| s.contains("FROM kb_chunks") && s.contains("AND c.rid > ?2")).count();
+        assert!(mem_keyset >= 4, "expected keyset memory queries, got {mem_keyset}");
+        assert!(kb_keyset >= 4, "expected keyset KB queries, got {kb_keyset}");
+        assert!(
+            !stmts.iter().any(|s| s.contains("ORDER BY updated_at DESC")),
+            "embed_loop must not run uncursorized ORDER BY updated_at DESC scan: {stmts:?}"
+        );
+    }
+
+    assert!(e.0.store.memory_missing_embeddings_after("temi", 0, 10).unwrap().is_empty());
+    assert!(e.0.store.kb_missing_embeddings_after("temi", 0, 10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn concurrent_edit_to_already_visited_memory_is_reembedded_before_embed_pending_returns() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    struct PausingThemes {
+        calls: AtomicUsize,
+        reached_second_batch: Arc<Notify>,
+        resume_second_batch: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for PausingThemes {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(vec![])
+        }
+        async fn chat(
+            &self,
+            _: aiw_runtimes::ChatRequest,
+            _: tokio_util::sync::CancellationToken,
+        ) -> aiw_core::Result<aiw_runtimes::DeltaStream> {
+            Err(Error::Unsupported("solo embedding".into()))
+        }
+        async fn embed(&self, model: &str, texts: &[String]) -> aiw_core::Result<Vec<Vec<f32>>> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 2 {
+                self.reached_second_batch.notify_one();
+                self.resume_second_batch.notified().await;
+            }
+            Themes.embed(model, texts).await
+        }
+    }
+
+    let (e, _d, _w) = engine(vec![]).await;
+    // Seed 20 memories (batch 1 = 16 rows including `first`, batch 2 = 4 rows).
+    let first = create(&e, "Lavora in ufficio al mattino", "fact");
+    for i in 1..20usize {
+        e.0.store.memory_insert(&mem(&format!("mem_conc_{i:02}"), &format!("nota ufficio {i}"), "2026-01-01T00:00:00Z")).unwrap();
+    }
+
+    let reached = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let backend =
+        Arc::new(PausingThemes { calls: AtomicUsize::new(0), reached_second_batch: reached.clone(), resume_second_batch: resume.clone() });
+
+    let e_bg = e.clone();
+    let task = tokio::spawn(async move { e_bg.embed_pending(Embedder::Fixed(backend, "temi".into())).await });
+
+    // Wait until batch 1 (including `first`) is committed and batch 2 is in flight.
+    reached.notified().await;
+    assert!(e.memory(&first.id).unwrap().has_embedding, "first memory should already be embedded by batch 1");
+
+    // Edit the already-visited first memory while embed_pending is active; memory_update clears its
+    // embedding and calls schedule_embedding(), which marks embedding_dirty.
+    e.memory_update(&first.id, MemoryPatch { text: Some("Ha un micio nuovo".into()), ..Default::default() }).unwrap();
+    assert!(!e.memory(&first.id).unwrap().has_embedding, "text edit clears existing embedding");
+
+    // Let batch 2 finish; embed_pending must detect embedding_dirty, reset cursor to 0, and re-embed `first`.
+    resume.notify_one();
+    let done = task.await.unwrap().unwrap();
+    assert_eq!(done, 21, "expected 20 initial embeddings + 1 re-embedding for the edited row");
+    assert!(e.memory(&first.id).unwrap().has_embedding, "edited row must be re-embedded before embed_pending returns");
+
+    // Verify the stored vector reflects the NEW text ("micio" -> cat axis [1.0, 0.0, 0.0, 0.05]).
+    let mut first_vec = Vec::new();
+    e.0.store
+        .memory_scan_embeddings(&crate::store::MemoryFilter::default(), "temi", |id, v| {
+            if id == first.id {
+                first_vec = v.to_vec();
+            }
+        })
+        .unwrap();
+    assert_eq!(first_vec, vec![1.0, 0.0, 0.0, 0.05], "re-embedded vector must match updated text");
 }

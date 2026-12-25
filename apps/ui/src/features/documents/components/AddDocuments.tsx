@@ -23,6 +23,13 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
   const [notes, setNotes] = useState<string[]>([]);
   const live = useLiveAnnouncement();
   const { announce } = live;
+  const activeCollectionRef = useRef<string | null>(collectionId);
+  useEffect(() => {
+    activeCollectionRef.current = collectionId;
+    return () => {
+      activeCollectionRef.current = null;
+    };
+  }, [collectionId]);
 
   const prevJobsRef = useRef<{ collectionId: string; states: Map<string, KbJob["state"]> } | null>(null);
   useEffect(() => {
@@ -48,10 +55,12 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
 
   const send = (files: File[]) => {
     if (files.length === 0) return;
+    const targetCollectionId = collectionId;
     add.mutate(
-      { collectionId, files },
+      { collectionId: targetCollectionId, files },
       {
         onSuccess: (r) => {
+          if (activeCollectionRef.current !== targetCollectionId) return;
           setNotes(r.errors);
           if (r.errors.length > 0) {
             announce(`${t("documents.file_lasciati_fuori_n", { n: r.errors.length })}: ${r.errors.join(" ")}`);

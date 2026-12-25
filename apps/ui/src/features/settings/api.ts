@@ -5,7 +5,47 @@ import { t } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import { LAYER_LABEL, type WritableLayer } from "./model/config";
+import { LAYER_LABEL, overriddenBy, type WritableLayer } from "./model/config";
+
+export interface SetConfigInput {
+  layer: WritableLayer;
+  key: string;
+  value: unknown;
+  title: string;
+  simple?: boolean;
+  /** Suppresses the per-key toast (e.g. when orchestrated by a caller with its own feedback). */
+  silent?: boolean;
+}
+
+export interface ConfigBatchEntry {
+  layer: WritableLayer;
+  key: string;
+  value: unknown;
+}
+
+export interface SetConfigBatchInput {
+  entries: ReadonlyArray<ConfigBatchEntry>;
+  title: string;
+  simple?: boolean;
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+function shadowingLayer(view: ConfigView, layer: WritableLayer, key: string, value: unknown): WritableLayer | null {
+  if (value === null) return null;
+  const above = overriddenBy(view, layer, key);
+  if (!above) return null;
+  return valuesEqual(view.effective[key], value) ? null : above;
+}
+
 export function useConfig() {
   const api = useApi();
   return useQuery({ queryKey: qk.config(), queryFn: () => api.config() });
@@ -19,13 +59,24 @@ export function useSetConfig() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { layer: WritableLayer; key: string; value: unknown; title: string; simple?: boolean }) =>
-      api.setConfig(v.layer, v.key, v.value),
+    mutationFn: (v: SetConfigInput) => api.setConfig(v.layer, v.key, v.value),
     onSuccess: (view: ConfigView, v) => {
       qc.setQueryData(qk.config(), view);
       // The voice settings (language, engine, model) change what the chat's microphone uses.
       if (v.key.startsWith("voice.")) void qc.invalidateQueries({ queryKey: qk.voice() });
       if (v.key.startsWith("proactive.")) void qc.invalidateQueries({ queryKey: qk.proactive() });
+      if (v.silent) return;
+      const shadowed = shadowingLayer(view, v.layer, v.key, v.value);
+      if (shadowed) {
+        toast(
+          t("settings.salvato_ma_sovrascritto", {
+            title: v.title,
+            layer: LAYER_LABEL[v.layer],
+            overriddenBy: LAYER_LABEL[shadowed],
+          }),
+        );
+        return;
+      }
       if (v.simple) {
         toast(
           v.value === null
@@ -39,6 +90,59 @@ export function useSetConfig() {
             : t("settings.salvato_nello_strato", { title: v.title, layer: LAYER_LABEL[v.layer] }),
         );
       }
+    },
+  });
+}
+
+/**
+ * Writes multiple settings sequentially, stopping on the first error and emitting a single summary toast.
+ */
+export function useSetConfigBatch() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: SetConfigBatchInput) => {
+      let lastView: ConfigView | undefined;
+      let touchVoice = false;
+      let touchProactive = false;
+      try {
+        for (const entry of v.entries) {
+          lastView = await api.setConfig(entry.layer, entry.key, entry.value);
+          qc.setQueryData(qk.config(), lastView);
+          if (entry.key.startsWith("voice.")) touchVoice = true;
+          if (entry.key.startsWith("proactive.")) touchProactive = true;
+        }
+      } finally {
+        if (touchVoice) void qc.invalidateQueries({ queryKey: qk.voice() });
+        if (touchProactive) void qc.invalidateQueries({ queryKey: qk.proactive() });
+      }
+      return lastView;
+    },
+    onSuccess: (view: ConfigView | undefined, v) => {
+      if (!view || v.entries.length === 0) return;
+      for (const entry of v.entries) {
+        const shadowed = shadowingLayer(view, entry.layer, entry.key, entry.value);
+        if (shadowed) {
+          toast(
+            t("settings.salvato_ma_sovrascritto", {
+              title: v.title,
+              layer: LAYER_LABEL[entry.layer],
+              overriddenBy: LAYER_LABEL[shadowed],
+            }),
+          );
+          return;
+        }
+      }
+      const layers = new Set(v.entries.map((entry) => entry.layer));
+      if (v.simple || layers.size !== 1) {
+        toast(t("settings.salvato_semplice", { title: v.title }));
+      } else {
+        const [onlyLayer] = layers;
+        toast(t("settings.salvato_nello_strato", { title: v.title, layer: LAYER_LABEL[onlyLayer] }));
+      }
+    },
+    onError: (err) => {
+      toast(errorMessage(err), "crit");
     },
   });
 }

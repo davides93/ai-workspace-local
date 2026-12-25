@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { Link, useParams, useQueryParams } from "../../app/router";
 import { EmptyState, Icon, MasterDetail, Page, PageHeader, QueryState } from "../../shared/ui";
 import { useSaveWorkflow, useWorkflowRuns, useWorkflows } from "./api";
-import { NEW_WORKFLOW, WorkflowEditor } from "./components/WorkflowEditor";
+import { NEW_WORKFLOW, type RevealedWebhookSecret, WorkflowEditor } from "./components/WorkflowEditor";
 import { WorkflowList } from "./components/WorkflowList";
 import "./workflows.css";
 
@@ -13,6 +14,7 @@ export function WorkflowsView() {
   const wfs = useWorkflows();
   const runs = useWorkflowRuns();
   const toggle = useSaveWorkflow({ silent: true });
+  const [revealedSecret, setRevealedSecret] = useState<RevealedWebhookSecret | null>(null);
   const list = wfs.data ?? [];
   // Wide screens show the first workflow while the URL names none; on phones the list is the page.
   const selectedId = workflowId ?? list[0]?.id;
@@ -59,7 +61,17 @@ export function WorkflowsView() {
                 onToggle={(w, enabled) => toggle.mutate({ ...w, enabled })}
               />
             }
-            detail={selectedId ? <WorkflowEditor workflowId={selectedId} from={query.from} /> : null}
+            detail={
+              selectedId ? (
+                <WorkflowEditor
+                  key={`${selectedId}|${query.from ?? ""}`}
+                  workflowId={selectedId}
+                  from={query.from}
+                  revealedSecret={revealedSecret}
+                  onRevealSecret={setRevealedSecret}
+                />
+              ) : null
+            }
           />
         )}
       </QueryState>

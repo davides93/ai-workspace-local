@@ -27,6 +27,7 @@ export const approvalsEn: Record<keyof typeof approvalsIt, string> = {
   "approvals.deny": "Deny",
   "approvals.run_label": "Run",
   "approvals.pending_count": "{n, plural, one {# approval pending} other {# approvals pending}}",
+  "approvals.selected_announcement": "Request {pos} of {total}: {title}, {risk}. {pending}.",
   "approvals.cloud_eyebrow": "Confirmation needed",
   "approvals.cloud_title": "Send this request to cloud model?",
   "approvals.cloud_model": "Model",

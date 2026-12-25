@@ -164,6 +164,14 @@ impl TemporaryStore {
         self.sessions.values().find_map(|s| s.run_events.get(run_id).cloned())
     }
 
+    pub(crate) fn run_events_from(&self, run_id: &str, from_seq: u64) -> Option<Vec<SeqEvent>> {
+        self.sessions.values().find_map(|s| {
+            let evs = s.run_events.get(run_id)?;
+            let start = evs.partition_point(|e| e.seq < from_seq);
+            Some(evs[start..].to_vec())
+        })
+    }
+
     /// Evicts temporary sessions whose `last_activity` is older than `self.ttl` and that do not
     /// have an active run in `active_sessions`. Returns the evicted session IDs.
     pub(crate) fn evict_expired(&mut self, active_sessions: &HashSet<String>) -> Vec<String> {

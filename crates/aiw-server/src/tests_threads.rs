@@ -482,7 +482,12 @@ async fn session_overrides_persist_validate_branch_and_merge_precedence() {
         "PATCH",
         &format!("/api/sessions/{}", ses.id),
         Some(json!({
-            "inference_overrides": {"temperature": 0.3, "top_p": 0.85, "max_tokens": 4096, "context": 32768},
+            "inference_overrides": {
+                "temperature": 0.3,
+                "top_p": 0.85,
+                "max_tokens": 4096,
+                "context": 32768
+            },
             "system_prompt": "SESSION_OVERRIDE_PROMPT"
         })),
     )
@@ -571,6 +576,74 @@ async fn session_overrides_persist_validate_branch_and_merge_precedence() {
     assert_eq!(reqs[3].top_p, Some(0.95));
     assert_eq!(reqs[3].max_tokens, Some(2048));
     assert!(!sys_text(3).contains("SESSION_OVERRIDE_PROMPT"));
+}
+
+#[tokio::test]
+async fn response_format_persists_validates_and_rejects_malformed_schemas() {
+    let (app, e, _d, _w) = app().await;
+    let ses = e.create_session("operator", Some("Structured".into())).unwrap();
+
+    // Valid json_schema persists across PATCH, GET, and branch.
+    let schema = json!({
+        "type": "object",
+        "properties": {"summary": {"type": "string"}},
+        "required": ["summary"]
+    });
+    let (st, patched) = dispatch(
+        app.clone(),
+        "PATCH",
+        &format!("/api/sessions/{}", ses.id),
+        Some(json!({
+            "inference_overrides": {
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "summary", "schema": schema, "strict": true}
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{patched}");
+    assert_eq!(patched["inference_overrides"]["response_format"]["type"], "json_schema");
+    assert_eq!(patched["inference_overrides"]["response_format"]["json_schema"]["name"], "summary");
+
+    let (st, fetched) = dispatch(app.clone(), "GET", &format!("/api/sessions/{}", ses.id), None).await;
+    assert_eq!(st, 200, "{fetched}");
+    assert_eq!(fetched["inference_overrides"]["response_format"]["type"], "json_schema");
+
+    // Malformed response_format on session PATCH returns HTTP 400.
+    let (st, _) = dispatch(
+        app.clone(),
+        "PATCH",
+        &format!("/api/sessions/{}", ses.id),
+        Some(json!({
+            "inference_overrides": {
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "bad", "schema": {"type": "invalid_type"}}
+                }
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, 400);
+
+    // Malformed response_format on OpenAI gateway returns HTTP 400.
+    let (st, _) = dispatch(
+        app.clone(),
+        "POST",
+        "/v1/chat/completions",
+        Some(json!({
+            "model": "qwen3",
+            "messages": [{"role": "user", "content": "hi"}],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "", "schema": {"type": "object"}}
+            }
+        })),
+    )
+    .await;
+    assert_eq!(st, 400);
 }
 
 #[tokio::test]
@@ -849,4 +922,171 @@ async fn a_device_token_cannot_suffix_extract_but_can_branch_and_the_child_keeps
     assert_eq!(st, StatusCode::OK, "{body}");
     let child_id = body["id"].as_str().unwrap().to_string();
     assert_eq!(e.session(&child_id).unwrap().routing_mode.as_deref(), Some("local_only"));
+}
+
+#[tokio::test]
+async fn rest_replay_reloads_attachments_and_preserves_or_overrides_scoping() {
+    use aiw_runtimes::{ContentPart, MsgContent, ScriptedBackend};
+    use base64::Engine as _;
+
+    let (app, e, _d, _w) = app().await;
+    let backend = ScriptedBackend::new((0..4).map(|i| ScriptedBackend::text_turn(&format!("risposta {i}"))).collect());
+    e.register_native_runtime("llama-server", Arc::new(backend.clone()));
+    let mut prof = e.profile("default").unwrap();
+    prof.runtime_id = "llama-server".into();
+    e.save_profile(prof).unwrap();
+    e.set_config("global", "search.provider", json!("duckduckgo")).unwrap();
+    e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+
+    let col_a = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "rest_alpha".into(), description: None }).unwrap();
+    let col_b = e.kb_create_collection(aiw_core::api::KbCollectionCreate { name: "rest_beta".into(), description: None }).unwrap();
+    let ses = e.create_session("operator", Some("Replay REST".into())).unwrap();
+
+    let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    let (st, started) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/runs", ses.id),
+        Some(json!({
+            "input": "Controlla allegati",
+            "web_search": "off",
+            "knowledge_collections": [col_a.id],
+            "attachments": [
+                {
+                    "name": "nota.txt",
+                    "mime": "text/plain",
+                    "data": base64::engine::general_purpose::STANDARD.encode(b"Contenuto nota REST"),
+                },
+                {
+                    "name": "foto.png",
+                    "mime": "image/png",
+                    "data": base64::engine::general_purpose::STANDARD.encode(png),
+                },
+            ],
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{started}");
+    wait_idle(&e, &ses.id).await;
+
+    let msgs = e.messages(&ses.id).unwrap();
+    let u_id = msgs.iter().find(|m| m.role == "user").unwrap().id.clone();
+
+    // 1) Edit omitting web_search & knowledge_collections preserves original scoping and reloads attachments.
+    let (st, edited) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/messages/{u_id}/edit", ses.id),
+        Some(json!({"content": "Controlla allegati modificato"})),
+    )
+    .await;
+    assert_eq!(st, 200, "{edited}");
+    wait_idle(&e, &ses.id).await;
+
+    let a_id = e.messages(&ses.id).unwrap().iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
+
+    // 2) Regenerate overriding web_search & knowledge_collections forwards new scoping and reloads attachments.
+    let (st, regen) = dispatch(
+        app.clone(),
+        "POST",
+        &format!("/api/sessions/{}/messages/{a_id}/regenerate", ses.id),
+        Some(json!({"web_search": "on", "knowledge_collections": [col_b.id]})),
+    )
+    .await;
+    assert_eq!(st, 200, "{regen}");
+    wait_idle(&e, &ses.id).await;
+
+    // 3) Retry omitting overrides keeps the latest scoping (on + col_b) and reloads attachments.
+    let (st, retried) = dispatch(app.clone(), "POST", &format!("/api/sessions/{}/runs/retry", ses.id), Some(json!({}))).await;
+    assert_eq!(st, 200, "{retried}");
+    wait_idle(&e, &ses.id).await;
+
+    let reqs = backend.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 4);
+    for (idx, req) in reqs.iter().enumerate() {
+        let last = req.messages.last().unwrap();
+        assert_eq!(last.role, "user");
+        assert!(last.text().contains("Contenuto nota REST"), "req {idx} missing reloaded text attachment");
+        let has_img = matches!(
+            &last.content,
+            Some(MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, ContentPart::ImageUrl { image_url } if image_url.url.starts_with("data:image/png;base64,")))
+        );
+        assert!(has_img, "req {idx} missing reloaded image attachment");
+    }
+
+    // Initial + edit: web_search off, rest_alpha.
+    for idx in [0, 1] {
+        assert!(!reqs[idx].tools.iter().any(|t| t.function.name == "web_search"), "req {idx} should keep web_search off");
+        let sys = reqs[idx].messages[0].text();
+        assert!(sys.contains("«rest_alpha»"), "req {idx} should keep rest_alpha: {sys}");
+        assert!(!sys.contains("«rest_beta»"), "req {idx} should not include rest_beta: {sys}");
+    }
+    // Regenerate + retry: web_search on, rest_beta.
+    for idx in [2, 3] {
+        assert!(reqs[idx].tools.iter().any(|t| t.function.name == "web_search"), "req {idx} should expose web_search");
+        let sys = reqs[idx].messages[0].text();
+        assert!(sys.contains("«rest_beta»"), "req {idx} should use rest_beta: {sys}");
+        assert!(!sys.contains("«rest_alpha»"), "req {idx} should not include rest_alpha: {sys}");
+    }
+}
+
+#[tokio::test]
+async fn dedicated_sessions_search_endpoint_returns_snippets_and_message_ids() {
+    let (app, e, _d, _w) = app().await;
+    let s1 = e.create_session("operator", Some("Riordino PDF".into())).unwrap();
+    let s_arch = e.create_session("operator", Some("Vecchio archivio".into())).unwrap();
+    let s_int = e.create_session("proactive:operator", Some("Controllo proattivo".into())).unwrap();
+    let msg = |id: &str, role: &str, content: &str| ChatMessage {
+        id: id.into(),
+        role: role.into(),
+        content: content.into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        created_at: aiw_core::now_rfc3339(),
+        error_code: None,
+        error_params: None,
+    };
+    e.append_test_messages(
+        &s1.id,
+        &[
+            msg("msg_u1", "user", "Trova il file progetto-casa-2026.pdf"),
+            msg("msg_a1", "assistant", "Il file più grande è progetto-casa-2026.pdf (12,8 MB)"),
+        ],
+    );
+    e.append_test_messages(&s_arch.id, &[msg("msg_arch1", "user", "Archivio progetto-casa")]);
+    e.append_test_messages(&s_int.id, &[msg("msg_int1", "assistant", "progetto-casa interno")]);
+
+    let (st, _) = dispatch(app.clone(), "PATCH", &format!("/api/sessions/{}", s_arch.id), Some(json!({"archived": true}))).await;
+    assert_eq!(st, 200);
+
+    // Default search returns s1 with message_id, highlighted snippet markers, and match_count = 2.
+    let (st, hits) = dispatch(app.clone(), "GET", "/api/sessions/search?q=progetto-casa&limit=10", None).await;
+    assert_eq!(st, 200, "{hits}");
+    let arr = hits.as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["session_id"].as_str(), Some(s1.id.as_str()));
+    assert_eq!(arr[0]["session_title"].as_str(), Some("Riordino PDF"));
+    assert_eq!(arr[0]["agent_id"].as_str(), Some("operator"));
+    assert_eq!(arr[0]["match_count"].as_u64(), Some(2));
+    let mid = arr[0]["message_id"].as_str().unwrap();
+    assert!(mid == "msg_u1" || mid == "msg_a1");
+    let snippet = arr[0]["snippet"].as_str().unwrap();
+    assert!(snippet.contains('\u{0002}') && snippet.contains('\u{0003}'), "unexpected snippet: {snippet:?}");
+
+    // include_archived=true includes archived session, never internal.
+    let (st, all_hits) = dispatch(app.clone(), "GET", "/api/sessions/search?q=progetto-casa&include_archived=true", None).await;
+    assert_eq!(st, 200, "{all_hits}");
+    let ids: Vec<&str> = all_hits.as_array().unwrap().iter().map(|h| h["session_id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&s1.id.as_str()));
+    assert!(ids.contains(&s_arch.id.as_str()));
+    assert!(!ids.contains(&s_int.id.as_str()));
+
+    // Existing GET /api/sessions shape remains Vec<Session>.
+    let (st, legacy) = dispatch(app, "GET", "/api/sessions?q=progetto-casa", None).await;
+    assert_eq!(st, 200, "{legacy}");
+    assert_eq!(legacy[0]["id"].as_str(), Some(s1.id.as_str()));
+    assert!(legacy[0].get("snippet").is_none());
 }

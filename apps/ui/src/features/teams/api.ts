@@ -4,6 +4,7 @@ import { useApi } from "../../shared/api/context";
 import type { TeamDef } from "../../shared/api/types";
 import { t as tr } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
+import { upsert } from "../../shared/query/cache";
 import { qk } from "../../shared/query/keys";
 import { useAgents } from "../agents/api";
 import { useRemoteAgents } from "../integrations/api";
@@ -22,12 +23,6 @@ export function useAgentOptions(): { options: AgentOption[]; loaded: boolean } {
     [agents.data, remotes.data],
   );
   return { options, loaded: !!agents.data };
-}
-
-/** Puts `item` in a cached list by id, so the screen shows the saved value before the refetch. */
-function upsert<T extends { id: string }>(list: T[] | undefined, item: T): T[] {
-  const all = list ?? [];
-  return all.some((x) => x.id === item.id) ? all.map((x) => (x.id === item.id ? item : x)) : [...all, item];
 }
 
 export function useSaveTeam() {

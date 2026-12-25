@@ -56,6 +56,7 @@ const RULES: &[(&str, &str, Required)] = &[
     ("POST", "/agui/*", DEVICE),
     // System.
     ("GET", "/api/system", DEVICE),
+    ("GET", "/api/system/telemetry", DEVICE),
     ("GET", "/api/events", DEVICE),
     ("GET", "/api/containers", DEVICE),
     // The computer of an agent: starts and stops programs here and shows the address of the browser's debugging port.
