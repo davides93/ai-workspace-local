@@ -396,10 +396,13 @@ impl RunHost for EngineHost {
             .open_backend_with_privacy(
                 &profile.runtime_id,
                 (!profile.model.is_empty()).then_some(profile.model.as_str()),
-                profile.params.context,
-                &profile.params.adapters,
-                None,
-                hooks,
+                aiw_runtimes::BackendOptions {
+                    ctx: profile.params.context,
+                    adapters: &profile.params.adapters,
+                    gpu_layers: None,
+                    hooks,
+                    restart_policy: aiw_runtimes::RestartPolicy::Normal,
+                },
             )
             .await
     }

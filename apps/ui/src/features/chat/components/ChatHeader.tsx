@@ -51,6 +51,10 @@ export const ChatHeader = memo(function ChatHeader({
   role,
   routing,
   cloudMasked = false,
+  localRuntimeState,
+  onEjectLocal,
+  ejectPending = false,
+  idleTtlMinutes,
   routingMode,
   usage,
   running,
@@ -75,6 +79,14 @@ export const ChatHeader = memo(function ChatHeader({
   routing?: "local" | "cloud";
   /** Whether local privacy masking is active for the remote runtime. */
   cloudMasked?: boolean;
+  /** Whether the active local runtime currently has a model loaded in RAM/VRAM or has been unloaded. */
+  localRuntimeState?: "loaded" | "unloaded";
+  /** One-click handler to unload the active local runtime from RAM/VRAM. */
+  onEjectLocal?: () => void;
+  /** True while the unload request is in flight. */
+  ejectPending?: boolean;
+  /** Configured idle auto-unload timeout in minutes (0 = disabled). */
+  idleTtlMinutes?: number;
   /** Effective hybrid routing state for this chat; shown when it is not the default local-only policy. */
   routingMode?: { effective: RoutingMode; overridden: boolean; locked?: boolean };
   /** Live run usage telemetry; used to show a compact context fullness pill in simple mode. */
@@ -150,25 +162,31 @@ export const ChatHeader = memo(function ChatHeader({
             {t("chat.chat_temporanea_badge")}
           </Pill>
         )}
-        {temporary?.canSave && (
-          <Button
-            size="sm"
-            variant="primary"
-            icon="download"
-            className="ws-temp-save-btn"
-            disabled={temporary.saving || running}
-            onClick={temporary.onSave}
-          >
-            {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
-          </Button>
-        )}
         {temporary && (
-          <IconButton
-            icon="close"
-            aria-label={t("chat.chiudi_chat_temporanea")}
-            title={t("chat.chiudi_chat_temporanea")}
-            onClick={temporary.onClose}
-          />
+          <div className="ws-temp-actions">
+            {temporary.canSave && (
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="download"
+                  className="ws-temp-save-btn"
+                  disabled={temporary.saving || running}
+                  onClick={temporary.onSave}
+                >
+                  {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
+                </Button>
+                <span className="ws-temp-divider" aria-hidden="true" />
+              </>
+            )}
+            <IconButton
+              icon="close"
+              className="ws-temp-close-btn"
+              aria-label={t("chat.chiudi_chat_temporanea")}
+              title={t("chat.chiudi_chat_temporanea")}
+              onClick={temporary.onClose}
+            />
+          </div>
         )}
         {running && (
           <Pill tone="run">
@@ -294,13 +312,15 @@ export const ChatHeader = memo(function ChatHeader({
             <Meta
               icon={routing === "cloud" ? (cloudMasked ? "shield" : "cloud") : "device"}
               label={t("chat.destinazione_modello")}
-              tone={routing === "cloud" ? "warn" : "ok"}
+              tone={routing === "cloud" ? "warn" : localRuntimeState === "unloaded" ? "neutral" : "ok"}
               title={t(
                 routing === "cloud"
                   ? cloudMasked
                     ? "chat.badge_cloud_masked_hint"
                     : "chat.badge_cloud_hint"
-                  : "chat.badge_locale_hint",
+                  : localRuntimeState === "unloaded"
+                    ? "chat.badge_locale_unloaded_hint"
+                    : "chat.badge_locale_hint",
               )}
             >
               {t(
@@ -308,10 +328,38 @@ export const ChatHeader = memo(function ChatHeader({
                   ? cloudMasked
                     ? "chat.badge_cloud_masked"
                     : "chat.badge_cloud"
-                  : "chat.badge_locale",
+                  : localRuntimeState === "unloaded"
+                    ? "chat.badge_locale_unloaded"
+                    : "chat.badge_locale",
               )}
             </Meta>
           )}
+          {profile && routing === "local" && localRuntimeState === "loaded" && onEjectLocal && (
+            <li>
+              <button
+                type="button"
+                className="pill neutral pill-btn ws-eject-btn"
+                disabled={running || ejectPending}
+                onClick={onEjectLocal}
+                title={running ? t("chat.eject_disabled_running") : t("chat.eject_hint")}
+                data-testid="chat-eject-btn"
+              >
+                <Icon name="eject" size={13} />
+                <span>{t("chat.eject")}</span>
+              </button>
+            </li>
+          )}
+          {profile &&
+            routing === "local" &&
+            localRuntimeState === "loaded" &&
+            idleTtlMinutes !== undefined &&
+            idleTtlMinutes > 0 && (
+              <li className="ws-auto-unload-item">
+                <span className="ws-auto-unload" data-testid="chat-auto-unload">
+                  {t("chat.auto_unload_label", { m: idleTtlMinutes })}
+                </span>
+              </li>
+            )}
           {routingMode &&
             !routingMode.locked &&
             (routingMode.effective !== "local_only" || routingMode.overridden) &&

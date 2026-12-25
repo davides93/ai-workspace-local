@@ -171,8 +171,9 @@ export function ConversationOptions({
     );
   };
 
+  const isEphemeral = !!session?.ephemeral;
   const footer = session ? (
-    renaming ? (
+    renaming && !isEphemeral ? (
       <form className="ws-options-rename" data-own-keys="" onSubmit={submitRename} onKeyDown={onRenameKeyDown}>
         <div className="ws-rename-row">
           <Input
@@ -205,11 +206,13 @@ export function ConversationOptions({
       </form>
     ) : (
       <div ref={actionsRef} className="ws-options-actions">
-        <Button icon="edit" onClick={startRename}>
-          {t("chat.rinomina")}
-        </Button>
+        {!isEphemeral && (
+          <Button icon="edit" onClick={startRename}>
+            {t("chat.rinomina")}
+          </Button>
+        )}
         <ExportChatMenu session={session} variant="button" />
-        {onDeleted && (
+        {!isEphemeral && onDeleted && (
           <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>
             {t("chat.elimina_chat")}
           </Button>
@@ -503,7 +506,7 @@ export function ConversationOptions({
           )}
         </div>
       </Sheet>
-      {deleting && session && onDeleted && (
+      {deleting && session && !isEphemeral && onDeleted && (
         <DeleteSessionDialog
           session={session}
           onClose={() => setDeleting(false)}

@@ -154,6 +154,8 @@ export function useBranchSession() {
       return openRunWrites(qc, v.id)?.then(branch) ?? branch();
     },
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
+      if (s.ephemeral) return;
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => [s, ...(list ?? []).filter((x) => x.id !== s.id)]);
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
@@ -209,6 +211,7 @@ export function usePatchSession() {
       inSessionOrder(qc, v.id, () => api.patchSession(v.id, v.patch)),
     onError: reportRunWrite(qc),
     onSuccess: (s) => {
+      qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
