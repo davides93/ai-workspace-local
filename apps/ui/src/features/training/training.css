@@ -75,6 +75,25 @@
   margin: 0;
   font-size: var(--fs-sm);
 }
+.tr-log-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--crit);
+  border-radius: var(--r-md);
+  background: var(--crit-soft);
+}
+.tr-log-error-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--crit);
+}
+.tr-log-error-head svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
 .tr-log {
   max-height: 16rem;
   overflow: auto;
