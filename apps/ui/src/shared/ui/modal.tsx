@@ -90,6 +90,8 @@ export interface UseModalOptions {
   fallbackFocus?: () => HTMLElement | null;
   /** Restore focus to the opener (or fallbackFocus) on close (default: true). Skipped automatically if the route path changed while open. */
   restoreFocus?: boolean;
+  /** Trap Tab navigation inside the modal surface (default: true). Set to false for non-trapping popups such as menus. */
+  trapFocus?: boolean;
 }
 
 /**
@@ -108,6 +110,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   const container = options?.container;
   const fallbackFocus = options?.fallbackFocus;
   const restoreFocus = options?.restoreFocus ?? true;
+  const trapFocus = options?.trapFocus ?? true;
 
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -119,6 +122,8 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   fallbackFocusRef.current = fallbackFocus;
   const restoreFocusRef = useRef(restoreFocus);
   restoreFocusRef.current = restoreFocus;
+  const trapFocusRef = useRef(trapFocus);
+  trapFocusRef.current = trapFocus;
 
   useEffect(() => {
     if (!enabled) return;
@@ -164,6 +169,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
         return;
       }
       if (e.key !== "Tab") return;
+      if (!trapFocusRef.current) return;
       if (!isolateBackground && !el.contains(active)) return;
       const items = focusables(el);
       if (items.length === 0) {

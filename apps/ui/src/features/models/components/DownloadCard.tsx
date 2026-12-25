@@ -135,7 +135,7 @@ export function DownloadCard({
           </Button>
         )}
         {d.status === "done" && (
-          <Button size="sm" icon="cube" onClick={() => navigate("/models")}>
+          <Button size="sm" icon="cube" onClick={() => navigate("/models/installed")}>
             {t("models.vedi_tra_gli_installati")}
           </Button>
         )}
