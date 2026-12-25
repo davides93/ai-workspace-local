@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../shared/api/http";
 import { MockTransport } from "../../shared/api/mock";
+import { setLanguageSetting } from "../../shared/i18n";
 import * as platform from "../../shared/lib/platform";
 import { renderApp } from "../../test-utils/render";
 
@@ -157,5 +158,110 @@ describe("Models view", () => {
 
     await waitFor(() => expect(authSpy).toHaveBeenCalledWith("hf", "hf_test_gallery_token", undefined));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("opens UseInProfileDialog directly from an installed CatalogCard in desktop Curated Explore", async () => {
+    const { user } = await renderApp({ route: "/models/explore", mode: "developer" });
+    const card = await screen.findByRole("article", { name: "Qwen3.5 35B-A3B" });
+    expect(within(card).getByText("Installato")).toBeInTheDocument();
+    await user.click(within(card).getByRole("button", { name: "Usa nel profilo" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Usa nel profilo" });
+    expect(within(dialog).getByText("Qwen3.5 35B-A3B Instruct")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Annulla" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("renders Use in a profile for an installed variant inside VariantsDrawer and opens UseInProfileDialog", async () => {
+    const api = new MockTransport();
+    const baseDetail = api.remoteModel.bind(api);
+    api.remoteModel = async (provider, model, revision) => {
+      const detail = await baseDetail(provider, model, revision);
+      const localList = await api.models();
+      const target = localList[0];
+      return {
+        ...detail,
+        variants: detail.variants.map((v, idx) =>
+          idx === 0
+            ? {
+                ...v,
+                installed: true,
+                quant: target.quant,
+                files: [
+                  {
+                    path: target.path ?? "qwen3.5-35b-a3b-q4_k_m.gguf",
+                    size_bytes: target.size_bytes,
+                    role: "weights",
+                  },
+                ],
+              }
+            : v,
+        ),
+      };
+    };
+
+    const { user } = await renderApp({ route: "/models/explore?source=providers", mode: "developer", api });
+    const variantBtns = await screen.findAllByRole("button", { name: /^Varianti/ });
+    const openBtn = variantBtns.find((b) => !/Llama-3\.2/i.test(b.getAttribute("aria-label") ?? "")) ?? variantBtns[1];
+    await user.click(openBtn);
+
+    const drawer = await screen.findByRole("dialog");
+    expect(await within(drawer).findByText("Installata")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Usa nel profilo" }));
+
+    const useDialog = await screen.findByRole("dialog", { name: "Usa nel profilo" });
+    expect(useDialog).toBeInTheDocument();
+  });
+
+  it("navigates to /models/installed from DownloadCard even on iPhone/iPad while bare /models stays on Explore", async () => {
+    const spy = vi.spyOn(platform, "isApplePhoneOrTablet").mockReturnValue(true);
+    const api = new MockTransport();
+    api.downloads = async () => [
+      {
+        id: "dl-done",
+        model_id: "qwen3.5-35b-a3b",
+        file: "Qwen3.5-35B-A3B-Q4_K_M.gguf",
+        received: 1024,
+        total: 1024,
+        status: "done",
+        provider: "catalog",
+        model_ref: "Qwen/Qwen3.5-35B-A3B-GGUF",
+        variant: "Q4_K_M",
+        files_total: 1,
+        files_done: 1,
+        speed_bps: 0,
+        dest: "~/.aiw/models/hf/Qwen/Qwen3.5-35B-A3B-GGUF",
+      },
+    ];
+
+    try {
+      const { user } = await renderApp({ route: "/models/downloads", mode: "developer", api });
+      await user.click(await screen.findByRole("button", { name: "Vedi tra gli installati" }));
+      await waitFor(() => expect(location.hash).toBe("#/models/installed"));
+      expect(tab(/^Disponibili qui/)).toHaveAttribute("aria-selected", "true");
+      expect(await screen.findByRole("heading", { name: "Modelli installati" })).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("renders fully localized English model count text in InstalledTab without Italian words", async () => {
+    const api = new MockTransport();
+    await api.setConfig("global", "ui.language", "en");
+    await setLanguageSetting("en");
+    try {
+      const { user } = await renderApp({ route: "/models/installed", mode: "developer", api });
+      const countEl = await screen.findByText(/models · .* in the AIW folder/);
+      expect(countEl.textContent).not.toMatch(/modelli/i);
+
+      await user.type(search(), "whisper");
+      await waitFor(() => {
+        const filteredEl = screen.getByText(/1 of \d+ models · .* in the AIW folder/);
+        expect(filteredEl.textContent).not.toMatch(/modelli/i);
+      });
+    } finally {
+      await api.setConfig("global", "ui.language", "it");
+      await setLanguageSetting("it");
+    }
   });
 });

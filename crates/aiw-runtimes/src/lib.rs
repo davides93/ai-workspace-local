@@ -4,6 +4,7 @@ pub mod adapters;
 #[cfg(feature = "llama-embedded")]
 pub mod embedded;
 pub mod fallback;
+pub mod grammar;
 pub mod install;
 pub mod job;
 pub mod manifest;
@@ -30,8 +31,9 @@ pub use privacy::{
     PrivacyDefaults, PrivacyDefaultsProvider, PrivacyEvent, PrivacyEventSink, PrivacyHooks, PrivacyMaskingBackend, PrivacyMode,
     SecretsProvider,
 };
-pub use registry::{EgressGuard, MmprojResolver, ModelResolver, RuntimeRegistry};
+pub use registry::{BackendOptions, EgressGuard, MmprojResolver, ModelResolver, RestartPolicy, RuntimeRegistry};
 pub use scripted::ScriptedBackend;
+pub use supervisor::LoadOverrides;
 pub use types::*;
 
 /// Accelerators the in-process llama.cpp engine was compiled with (`cpu` always). The manifest

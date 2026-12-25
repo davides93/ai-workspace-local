@@ -311,6 +311,8 @@ async fn a_message_runs_in_a_session_and_the_answer_goes_back() {
     r.push(msg_update(8, 111, "E domani?"));
     until("second reply", || sent_texts(&r.tg).len() == 2).await;
     assert_eq!(r.e.sessions().unwrap().len(), 1);
+    // The outgoing entry is written just after the message is sent.
+    until("audit", || r.e.audit().iter().filter(|a| a.action == "channel.out").count() == 2).await;
     let log: Vec<String> = r.e.audit().into_iter().filter(|a| a.action.starts_with("channel.")).map(|a| a.action).collect();
     assert!(log.iter().filter(|a| *a == "channel.in").count() == 2 && log.iter().filter(|a| *a == "channel.out").count() == 2, "{log:?}");
     let st = r.status();

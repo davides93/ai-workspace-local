@@ -1255,8 +1255,11 @@ impl crate::Engine {
         task: Option<AdviserTask>,
         require_vision: bool,
     ) -> RouteDecision {
-        let want =
-            context.filter(|c| *c > 0).unwrap_or(8192).min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
+        let want = context
+            .filter(|c| *c > 0)
+            .or_else(|| self.saved_context(&spec.id))
+            .unwrap_or(8192)
+            .min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
@@ -1282,7 +1285,8 @@ impl crate::Engine {
             runtime_id: p.runtime_id.clone(),
             runtime_name,
             model: p.model.clone(),
-            context: p.params.context.filter(|c| *c > 0).unwrap_or(8192),
+            // The saved load settings belong to the models of this device.
+            context: p.params.context.filter(|c| *c > 0).or_else(|| self.saved_context(&p.model).filter(|_| !remote)).unwrap_or(8192),
             gpu_layers: None,
             remote,
             fallback_profile,
@@ -1387,7 +1391,9 @@ impl crate::Engine {
         // A system model that fails continues on the smallest local model.
         if spec.system_runtime.is_some() {
             if let Some(local) = self.local_fallback_model() {
-                let alt = self.route(&local, p.params.context, false);
+                // An automatic profile computed its context for the system model, not for this one.
+                let ctx = task.and_then(|_| self.saved_context(&local)).or(p.params.context);
+                let alt = self.route(&local, ctx, false);
                 extra.extend(alt.candidates.iter().take(1).map(|c| RouteStep {
                     runtime_id: c.runtime_id.clone(),
                     runtime_name: c.runtime_name.clone(),
@@ -1479,7 +1485,11 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
     })
 }
 
-type Starter = Box<dyn Fn(&RouteStep, u32, Option<i32>) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> + Send + Sync>;
+type Starter = Box<
+    dyn Fn(&RouteStep, u32, Option<i32>, aiw_runtimes::RestartPolicy) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>>
+        + Send
+        + Sync,
+>;
 type Notifier = Box<dyn Fn(&RouteStep, &str, &str) + Send + Sync>;
 type RemoteConfirmer = Box<dyn Fn(&RouteStep, &str) -> futures::future::BoxFuture<'static, Result<()>> + Send + Sync>;
 
@@ -1538,7 +1548,9 @@ pub(crate) async fn start_chain(
         let mut ctx_retry = false;
         let mut gpu_retry = false;
         loop {
-            match (env.starter)(step, ctx, gpu_layers).await {
+            let policy =
+                if gpu_retry || ctx_retry { aiw_runtimes::RestartPolicy::OomRecovery } else { aiw_runtimes::RestartPolicy::Normal };
+            match (env.starter)(step, ctx, gpu_layers, policy).await {
                 Ok(b) => {
                     let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
                     if let Some((name, kind)) = failed.take() {
@@ -1635,7 +1647,7 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                         } else {
                             break;
                         }
-                        match (env.starter)(&step, ctx, gpu_layers).await {
+                        match (env.starter)(&step, ctx, gpu_layers, aiw_runtimes::RestartPolicy::OomRecovery).await {
                             Ok(backend) => {
                                 let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
                                 {
@@ -1856,19 +1868,22 @@ impl crate::Engine {
         approval_timeout: Option<Duration>,
     ) -> Result<Arc<dyn ChatBackend>> {
         let adapters = params.adapters.clone();
+        let profile_load = aiw_runtimes::LoadOverrides::from_inference_params(params);
         let engine = self.clone();
         let hooks = self.privacy_hooks(run_id, session_id.clone(), deny_approvals, approval_timeout);
         let starter = {
             let engine = engine.clone();
             let session_for_starter = session_id.clone();
             let hooks = hooks.clone();
+            let profile_load = profile_load.clone();
             Box::new(
                 move |step: &RouteStep,
                       ctx: u32,
-                      gpu_layers: Option<i32>|
+                      gpu_layers: Option<i32>,
+                      policy: aiw_runtimes::RestartPolicy|
                       -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
-                    let (engine, step, adapters, session_for_starter, hooks) =
-                        (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone());
+                    let (engine, step, adapters, session_for_starter, hooks, profile_load) =
+                        (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone(), profile_load.clone());
                     Box::pin(async move {
                         if step.remote || engine.is_remote_runtime(&step.runtime_id) {
                             let mode = engine.routing_mode_for_session(session_for_starter.as_deref());
@@ -1876,7 +1891,33 @@ impl crate::Engine {
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine.open_backend_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks).await
+                        let mut load =
+                            if step.remote || step.fallback_profile { aiw_runtimes::LoadOverrides::default() } else { profile_load };
+                        load.ctx_size = Some(ctx);
+                        if let Some(routed_gpu) = gpu_layers {
+                            // Preserve OOM backoff step-down while honoring any lower explicit profile/model cap.
+                            let explicit = load
+                                .gpu_layers
+                                .or_else(|| model.and_then(|m| engine.model_load_config(m).ok().flatten()).and_then(|c| c.gpu_layers));
+                            load.gpu_layers = Some(match explicit {
+                                Some(cap) if cap >= 0 => {
+                                    if routed_gpu < 0 {
+                                        cap
+                                    } else {
+                                        routed_gpu.min(cap)
+                                    }
+                                }
+                                _ => routed_gpu,
+                            });
+                            load.cap_gpu_layers = explicit.is_none();
+                        }
+                        engine
+                            .open_backend_with_privacy(
+                                &step.runtime_id,
+                                model,
+                                aiw_runtimes::BackendOptions { load, adapters: step_adapters, hooks, restart_policy: policy },
+                            )
+                            .await
                     })
                 },
             )
@@ -1888,6 +1929,18 @@ impl crate::Engine {
                 engine.emit(
                     &rid,
                     aiw_core::events::AgEvent::Custom { name: RUNTIME_EVENT.into(), value: runtime_event(&plan2, Some((to, note, from))) },
+                );
+                engine.emit(
+                    &rid,
+                    aiw_core::events::AgEvent::StateSnapshot {
+                        snapshot: aiw_core::api::RunState {
+                            runtime: Some(to.runtime_id.clone()),
+                            model: (!to.model.is_empty()).then(|| to.model.clone()),
+                            todos: None,
+                            usage: None,
+                            shared: None,
+                        },
+                    },
                 );
             })
         };

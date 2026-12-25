@@ -32,8 +32,10 @@ async fn aiw_request(
 }
 
 #[tauri::command]
-fn aiw_run_events(state: tauri::State<'_, Shell>, run_id: String) -> Vec<Value> {
-    state.engine.run_events(&run_id).into_iter().map(|e| json!({ "seq": e.seq, "event": e.event })).collect()
+fn aiw_run_events(state: tauri::State<'_, Shell>, run_id: String, after: Option<u64>) -> Vec<Value> {
+    let from_seq = after.map_or(0, |a| a.saturating_add(1));
+    let (events, _) = state.engine.run_events_from(&run_id, from_seq);
+    events.into_iter().map(|e| json!({ "seq": e.seq, "event": e.event })).collect()
 }
 
 /// The "browser" button of the chat: shows the native browser again (mobile and Mac App Store), on the

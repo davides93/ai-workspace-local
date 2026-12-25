@@ -25,19 +25,48 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Self-test workflow action pins script
+        run: bash scripts/ci/check-workflow-pins.sh --self-test
+      - name: Self-test Dockerfile base image pins script
+        run: bash scripts/ci/check-dockerfile-pins.sh --self-test
       - name: Verify workflow action pins
         run: bash scripts/ci/check-workflow-pins.sh
       - name: Verify Dockerfile base image pins
         run: bash scripts/ci/check-dockerfile-pins.sh
+      - name: Verify release tool pins (self-test)
+        run: bash scripts/ci/check-release-tool-pins.sh --self-test
+      - name: Verify release tool pins
+        run: bash scripts/ci/check-release-tool-pins.sh
 
   workflow-lint:
-    name: Workflow job timeouts
+    name: Workflow and shell lint
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Self-test workflow job timeouts script
+        run: bash scripts/ci/check-workflow-timeouts.sh --self-test
       - name: Verify workflow job timeouts
         run: bash scripts/ci/check-workflow-timeouts.sh
+      - name: Lint workflows with actionlint
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          shellcheck: true
+      - name: Lint shell scripts with shellcheck
+        shell: bash
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck
+
+  ci-scripts:
+    name: CI scripts (unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - name: Run TestFlight readiness helper tests
+        run: node --test scripts/ci/testflight-ready.test.mjs
 
   core:
     name: Core Rust (fmt, clippy, test)
@@ -100,7 +129,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export AIW_HOME="$(mktemp -d)"
+          AIW_HOME="$(mktemp -d)"
+          export AIW_HOME
           aiw=./target/debug/aiw
           # The state of Docker on this runner, in words, before anything else (a daemon that is off here is a finding, not a mystery).
           docker version || true
@@ -113,8 +143,14 @@ jobs:
           grep -q "browser · running" up.txt
           url="$(grep -o 'http://127.0.0.1:[0-9]*' up.txt | head -1)"
           echo "browser su $url"
-          for i in $(seq 1 20); do curl -fsS "$url/json/version" && break || sleep 2; done
-          curl -fsS "$url/json/version" | grep -q Chrom
+          for _ in {1..20}; do
+            if curl -fsS "$url/json/version"; then
+              break
+            fi
+            sleep 2
+          done
+          version_json="$(curl -fsS "$url/json/version")"
+          grep -q Chrom <<<"$version_json"
           # published on the loopback only
           ! ss -ltn | grep -E ':(0\.0\.0\.0|\*|\[::\]):'"${url##*:}"'\b'
 
@@ -151,6 +187,30 @@ jobs:
             echo -n "test-password" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
             cargo test -p aiw-engine --lib vault::tests::real_keychain::the_ -- --ignored --nocapture --test-threads=1
           '
+
+  # The real-Chromium browser tool tests (`#[ignore]`): run serially against local loopback servers in headless mode.
+  # Fails fast if Chrome/Chromium is absent rather than letting the tests' find_chrome() guards return early.
+  browser-tools:
+    name: Browser tools (real Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Verify Chrome binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
+          if [[ -z "$CHROME_BIN" ]]; then
+            echo "Error: Google Chrome or Chromium is required for browser-tools tests but was not found in PATH." >&2
+            exit 1
+          fi
+          "$CHROME_BIN" --version
+          echo "AIW_CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+      - name: Run ignored browser tool tests
+        run: cargo test -p aiw-tools browser -- --ignored --test-threads=1
 
   ui:
     name: UI (lint, typecheck, test, build, mockup)
@@ -374,7 +434,10 @@ jobs:
       # tauri::generate_context! embeds the built UI at compile time.
       - run: npm ci --prefix apps/ui && npm run build --prefix apps/ui
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - run: cargo clippy -p aiw-desktop -p tauri-plugin-aiw-native --all-targets -- -D warnings
       - run: cargo build -p aiw-desktop -p tauri-plugin-aiw-native
       - run: cargo test -p tauri-plugin-aiw-native

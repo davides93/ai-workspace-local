@@ -64,7 +64,7 @@ async fn a_secret_is_refused_and_nothing_is_left_on_disk() {
     for secret in ["BRAVEKEY-S3CR3T-111", "sk-abcdefghijklmnopqrstuvwxyz0123456789", "scrivi a mario.rossi@example.org"] {
         let t = tree(&[("prompt.md", "usa `tono`"), ("skills/tono/SKILL.md", &skill(secret))]);
         match e.harness_save_version(&id, t, "manuale", None) {
-            Err(Error::Invalid(m)) => assert!(m.contains("secret_found"), "{secret}: {m}"),
+            Err(e) => assert!(e.code() == Some("harness_invalid") && e.to_string().contains("secret_found"), "{secret}: {e:?}"),
             other => panic!("{secret}: {other:?}"),
         }
         assert_eq!(e.harness_versions(&id).unwrap(), vec![0], "{secret}");
@@ -118,7 +118,8 @@ async fn bad_ids_are_not_found_and_a_long_prompt_imports_but_cannot_be_saved() {
     }
     let id = e.harness_import_agent(&a).unwrap();
     let long = tree(&[("prompt.md", &"a".repeat(6001))]);
-    assert!(matches!(e.harness_save_version(&id, long, "manuale", None), Err(Error::Invalid(_))));
+    let refused = e.harness_save_version(&id, long, "manuale", None).unwrap_err();
+    assert_eq!((refused.status(), refused.code()), (400, Some("harness_invalid")));
     assert!(matches!(e.harness_save_version(&id, tree(&[("prompt.md", "ok")]), "boh", None), Err(Error::Invalid(_))));
 }
 

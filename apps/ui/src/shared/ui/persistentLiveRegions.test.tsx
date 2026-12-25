@@ -139,38 +139,37 @@ describe("Persistent LiveStatus and LiveAlert regions outside controls", () => {
     expectNoInteractiveInLiveRegions(container);
   });
 
-  it("HarnessVersions keeps its persistent LiveAlert node mounted when list.isError triggers", async () => {
+  it("HarnessVersions shows a failed load once, in its own alert, and keeps the live region silent", async () => {
     const api = new MockTransport();
     vi.spyOn(api, "harnesses").mockRejectedValueOnce(new ApiError(500, "Archive unavailable"));
 
-    const { container } = renderIn(<HarnessVersions />, api);
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveAttribute("aria-live", "assertive");
-    expect(alert).toHaveTextContent("");
-
-    await waitFor(() => expect(alert).toHaveTextContent(t("settings.h_archive_error")));
-    expect(screen.getByRole("alert")).toBe(alert);
-    expectNoInteractiveInLiveRegions(container);
+    renderIn(<HarnessVersions />, api);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Archive unavailable");
+    expect(document.querySelector('.sr-only[role="status"]')).toHaveTextContent("");
   });
 
-  it("HarnessVersions keeps its persistent LiveAlert node mounted when save.isError triggers", async () => {
+  it("HarnessVersions announces the new active version via a persistent LiveStatus region", async () => {
     const api = new MockTransport();
-    const summaries: HarnessSummary[] = [
-      { id: "h1", scope: "agent", agent_id: "operator", domain: "ops", versions: [1, 2], active: 1 },
+    const summary = (active: number): HarnessSummary[] => [
+      { id: "h1", scope: "agent", agent_id: "operator", domain: "ops", versions: [1, 2], active },
     ];
-    vi.spyOn(api, "harnesses").mockResolvedValue(summaries);
-    vi.spyOn(api, "activateHarness").mockRejectedValueOnce(new ApiError(500, "Failed to activate"));
+    let active = 1;
+    vi.spyOn(api, "harnesses").mockImplementation(async () => summary(active));
+    vi.spyOn(api, "activateHarness").mockImplementation(async () => {
+      active = 2;
+      return summary(active)[0];
+    });
 
-    const { container, user } = renderIn(<HarnessVersions />, api);
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("");
+    const { user } = renderIn(<HarnessVersions />, api);
+    const live = document.querySelector<HTMLElement>('.sr-only[role="status"]');
+    expect(live).toHaveTextContent("");
 
-    const activateBtn = await screen.findByRole("button", { name: t("settings.h_activate", { version: 2 }) });
-    await user.click(activateBtn);
+    await user.click(await screen.findByRole("button", { name: t("settings.h_activate_short") }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: t("settings.h_activate", { version: 2 }) }));
 
-    await waitFor(() => expect(alert).toHaveTextContent(t("settings.h_archive_error")));
-    expect(screen.getByRole("alert")).toBe(alert);
-    expectNoInteractiveInLiveRegions(container);
+    await waitFor(() => expect(live).toHaveTextContent(t("settings.h_active", { version: 2 })));
+    expect(document.querySelector('.sr-only[role="status"]')).toBe(live);
   });
 
   it("HarnessControls announces proactive tick results via a persistent LiveStatus region", async () => {

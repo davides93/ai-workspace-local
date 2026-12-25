@@ -6,17 +6,19 @@ import { useProactiveStatus, useProposals, useTasks } from "../../inbox/api";
 import { latestBriefing, waiting } from "../../inbox/model/proposals";
 import { isFinished } from "../../inbox/model/tasks";
 import { useSetProactiveLevel } from "../../inbox/useSetProactiveLevel";
-import { useWorkflowRuns } from "../../workflows/api";
+import { useWorkflowRuns, useWorkflows } from "../../workflows/api";
 
 /**
  * Simple interface: ambient strip directly above the composer when an unseen morning briefing,
  * an open proposal, an active or paused background task, a paused scheduled routine, an active
- * soft safety gate, or a Kill Switch halt exists. Completely hidden when calm.
+ * soft safety gate (when background automation is active), a skipped workflow trigger, or a Kill
+ * Switch halt exists. Completely hidden when calm.
  */
 export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const proposals = useProposals();
   const status = useProactiveStatus();
   const tasks = useTasks();
+  const workflows = useWorkflows();
   const workflowRuns = useWorkflowRuns();
   const { resume, isPending: resuming } = useSetProactiveLevel();
 
@@ -24,18 +26,25 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   const briefing = latestBriefing(list);
   const openCount = waiting(list).length;
   const taskList = tasks.data ?? [];
+  const hasOpenTasks = taskList.some((task) => !isFinished(task));
   const waitingCount = taskList.filter((task) => !isFinished(task) && Boolean(task.waiting_approval)).length;
   const runningCount = taskList.filter((task) => task.status === "running" && !task.waiting_approval).length;
   const pausedTaskCount = taskList.filter(
     (task) => (task.status === "paused" || task.status === "queued") && !task.waiting_approval,
   ).length;
   const pausedRoutineCount = (workflowRuns.data ?? []).filter((run) => run.status === "paused").length;
+  const hasScheduledWorkflows = (workflows.data ?? []).some(
+    (workflow) => workflow.enabled && (workflow.trigger.kind === "cron" || workflow.trigger.kind === "interval"),
+  );
 
   const st = status.data;
   const killed = st?.stopped_by_kill_switch === true;
-  const inQuietHours = st?.in_quiet_hours === true;
-  const batteryBlocked = st?.only_on_power === true && st?.on_power === false;
-  const budgetExhausted = st != null && st.budget_minutes > 0 && st.budget_used_minutes >= st.budget_minutes;
+  const hasActiveAutomation =
+    (st != null && st.level !== "off") || hasOpenTasks || pausedRoutineCount > 0 || hasScheduledWorkflows;
+  const inQuietHours = hasActiveAutomation && st?.in_quiet_hours === true;
+  const batteryBlocked = hasActiveAutomation && st?.only_on_power === true && st?.on_power === false;
+  const budgetExhausted =
+    hasActiveAutomation && st != null && st.budget_minutes > 0 && st.budget_used_minutes >= st.budget_minutes;
   const workflowSkipped = st?.workflow_skipped_reason?.trim() || undefined;
   const hasActiveSoftGate = inQuietHours || batteryBlocked || budgetExhausted || Boolean(workflowSkipped);
 
