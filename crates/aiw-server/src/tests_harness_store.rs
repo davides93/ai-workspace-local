@@ -121,6 +121,38 @@ async fn agent_binding_endpoints() {
     assert_eq!(dispatch(app, "GET", "/api/agents", None).await, before);
 }
 
+// The same file drives `apps/ui/src/features/settings/components/HarnessVersions.test.tsx`: the UI sends
+// `snapshotRequest` as it is and translates `activationRefusal`, so neither side can drift on its own.
+#[tokio::test]
+async fn the_ui_snapshot_body_is_accepted_and_its_refusal_is_structured() {
+    let (app, ..) = app().await;
+    let (st, s) = dispatch(app.clone(), "POST", "/api/harness/import", Some(json!({"agent_id": "coder"}))).await;
+    assert_eq!(st, 200, "{s}");
+    let id = s["id"].as_str().unwrap().to_string();
+    let contract = include_str!("../../../apps/ui/src/features/settings/components/harness-snapshot.contract.json");
+    let contract: Value = serde_json::from_str(&contract.replace("HARNESS_ID", &id)).unwrap();
+    let request = contract["snapshotRequest"].clone();
+    let versions = format!("/api/harness/{id}/versions");
+
+    // The parent of the snapshot: an active version with a skill.
+    let parent = json!({"files": request["files"], "origin": "manuale", "parent": {"harness_id": id, "version": 0}});
+    assert_eq!(dispatch(app.clone(), "POST", &versions, Some(parent)).await.0, 200);
+    let activate = json!({"version": 1, "expected_active": 0});
+    assert_eq!(dispatch(app.clone(), "POST", &format!("/api/harness/{id}/activate"), Some(activate)).await.0, 200);
+
+    let mut unnamed = request.clone();
+    unnamed["files"]["prompt.md"] = json!("Sei un ingegnere software.");
+    let (st, v) = dispatch(app.clone(), "POST", &versions, Some(unnamed)).await;
+    assert_eq!((st, &v), (400, &contract["activationRefusal"]));
+    let (_, list) = dispatch(app.clone(), "GET", "/api/harness", None).await;
+    assert_eq!(list[0]["versions"], json!([0, 1]), "a refusal saves nothing");
+
+    let (st, v) = dispatch(app.clone(), "POST", &versions, Some(request.clone())).await;
+    assert_eq!((st, v), (200, json!({"version": 2})));
+    let (st, saved) = dispatch(app, "GET", &format!("{versions}/2"), None).await;
+    assert_eq!((st, &saved["files"]), (200, &request["files"]));
+}
+
 #[tokio::test]
 async fn a_paired_device_cannot_reach_the_agent_binding() {
     let (app, ..) = app().await;
