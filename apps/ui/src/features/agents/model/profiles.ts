@@ -77,6 +77,13 @@ export function normalizeProfile(p: InferenceProfile): InferenceProfile {
   if (budget !== undefined && Number.isFinite(budget) && budget >= 1) params.thinking_budget = Math.round(budget);
   // Only with the automatic runtime; adapters need a runtime that loads them at start.
   if (p.runtime_id === AUTO_RUNTIME && p.params.allow_remote) params.allow_remote = true;
+  const gpuLayers = p.params.gpu_layers;
+  if (gpuLayers !== undefined && Number.isFinite(gpuLayers)) params.gpu_layers = Math.round(gpuLayers);
+  if (typeof p.params.flash_attn === "boolean") params.flash_attn = p.params.flash_attn;
+  const cacheType = p.params.cache_type?.trim();
+  if (cacheType) params.cache_type = cacheType;
+  const threads = p.params.threads;
+  if (threads !== undefined && Number.isFinite(threads)) params.threads = Math.round(threads);
   const adapters =
     p.runtime_id === AUTO_RUNTIME
       ? []
@@ -108,6 +115,9 @@ export interface ProfileIssue {
     | "context"
     | "max_tokens"
     | "thinking_budget"
+    | "gpu_layers"
+    | "cache_type"
+    | "threads"
     | "adapters";
   level: "error" | "warn";
   message: string;
@@ -139,6 +149,15 @@ export function validateProfile(
   const tb = p.params.thinking_budget;
   if (tb !== undefined && (!Number.isFinite(tb) || tb < 1))
     issues.push({ field: "thinking_budget", level: "error", message: tr("agents.indica_almeno_1_token_di_2") });
+  const gl = p.params.gpu_layers;
+  if (gl !== undefined && (!Number.isFinite(gl) || gl < -1 || gl > 999))
+    issues.push({ field: "gpu_layers", level: "error", message: tr("agents.gpu_layers_err") });
+  const ct = p.params.cache_type?.trim();
+  if (ct && ct !== "f16" && ct !== "q8_0" && ct !== "q4_0")
+    issues.push({ field: "cache_type", level: "error", message: tr("agents.cache_type_err") });
+  const th = p.params.threads;
+  if (th !== undefined && (!Number.isFinite(th) || th < 1 || th > 256))
+    issues.push({ field: "threads", level: "error", message: tr("agents.cpu_threads_err") });
   const named = (p.params.adapters ?? []).filter((a) => a.path.trim() !== "");
   const runtime = ctx.runtimes.find((r) => r.id === p.runtime_id);
   if (named.length > 0 && p.runtime_id === AUTO_RUNTIME) {

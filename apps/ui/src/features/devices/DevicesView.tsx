@@ -1,4 +1,4 @@
-import { useSystem } from "../../shared/query/system";
+import { useSystem, useSystemTelemetry } from "../../shared/query/system";
 import { Page, PageHeader, PageSkeleton, QueryState } from "../../shared/ui";
 import { AccessPanel } from "../security/components/AccessPanel";
 import { HardwarePanel } from "./components/HardwarePanel";
@@ -10,6 +10,7 @@ import { t } from "../../shared/i18n";
 /** `#/devices` — this device's hardware profile and the mesh of paired devices. */
 export function DevicesView() {
   const system = useSystem();
+  const telemetry = useSystemTelemetry({ enabled: system.isSuccess });
   return (
     <Page>
       <PageHeader
@@ -21,7 +22,7 @@ export function DevicesView() {
         {(info) => (
           <>
             <div className="device-hero">
-              <HardwarePanel system={info} />
+              <HardwarePanel system={info} telemetry={telemetry.data} live={telemetry.isSuccess} />
               <TierPanel tier={info.device.tier} />
             </div>
             <MeshSection />

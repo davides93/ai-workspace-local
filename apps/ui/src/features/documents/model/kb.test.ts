@@ -25,6 +25,10 @@ const col = (over: Partial<KbCollection> = {}): KbCollection => ({
   documents: 1,
   chunks: 10,
   embedded_chunks: 0,
+  chunk_size: 1200,
+  chunk_overlap: 150,
+  top_k: 5,
+  min_similarity: 0.25,
   ...over,
 });
 

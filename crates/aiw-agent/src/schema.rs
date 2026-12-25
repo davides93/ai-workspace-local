@@ -5,56 +5,10 @@
 
 use serde_json::Value;
 
-const TYPES: [&str; 7] = ["object", "array", "string", "number", "integer", "boolean", "null"];
-
 /// Checks that `schema` is usable: an object whose `type`, when present, names known types and
 /// whose nested `properties` and `items` are usable too.
 pub fn check_schema(schema: &Value) -> Result<(), String> {
-    check_at(schema, "$")
-}
-
-fn check_at(schema: &Value, path: &str) -> Result<(), String> {
-    let Some(obj) = schema.as_object() else {
-        return Err(format!("{path}: lo schema deve essere un oggetto JSON"));
-    };
-    if let Some(t) = obj.get("type") {
-        let names: Vec<&Value> = match t {
-            Value::Array(a) => a.iter().collect(),
-            other => vec![other],
-        };
-        for n in names {
-            if !n.as_str().is_some_and(|n| TYPES.contains(&n)) {
-                return Err(format!("{path}: tipo `{n}` non valido (usa {})", TYPES.join(", ")));
-            }
-        }
-    }
-    if let Some(r) = obj.get("required") {
-        if !r.as_array().is_some_and(|a| a.iter().all(Value::is_string)) {
-            return Err(format!("{path}: `required` deve essere un elenco di nomi"));
-        }
-    }
-    if let Some(p) = obj.get("properties") {
-        let Some(p) = p.as_object() else {
-            return Err(format!("{path}: `properties` deve essere un oggetto"));
-        };
-        for (k, v) in p {
-            check_at(v, &format!("{path}.{k}"))?;
-        }
-    }
-    if let Some(i) = obj.get("items") {
-        check_at(i, &format!("{path}[]"))?;
-    }
-    if let Some(e) = obj.get("enum") {
-        if !e.is_array() {
-            return Err(format!("{path}: `enum` deve essere un elenco"));
-        }
-    }
-    for k in ["minItems", "maxItems"] {
-        if obj.get(k).is_some_and(|v| v.as_u64().is_none()) {
-            return Err(format!("{path}: `{k}` deve essere un intero non negativo"));
-        }
-    }
-    Ok(())
+    aiw_core::api::check_json_schema(schema)
 }
 
 fn type_name(v: &Value) -> &'static str {

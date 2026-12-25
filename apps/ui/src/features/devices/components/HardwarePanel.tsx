@@ -1,7 +1,8 @@
 import { Link } from "../../../app/router";
-import type { Accelerator, SystemInfo } from "../../../shared/api/types";
+import type { Accelerator, SystemInfo, SystemTelemetry } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatMb } from "../../../shared/lib/format";
+import { formatMemoryPair, mergeTelemetry, vramUsage } from "../../../shared/lib/memory";
 import { Chip, Chips, type Column, DataTable, Icon, KeyValue, Led, Meter, Pill } from "../../../shared/ui";
 import { budgetRule, memoryUsage, modelBudgetMb, vramMb } from "../model/hardware";
 
@@ -35,19 +36,38 @@ const ACCEL_COLUMNS: Column<Accelerator>[] = [
     },
     className: "num mono",
     nowrap: true,
-    render: (a) => (a.memory_mb ? formatMb(a.memory_mb) : "—"),
+    render: (a) => {
+      const vram = vramUsage(a);
+      if (vram) {
+        return (
+          <div className="dev-vram-cell">
+            <span className="mono num text-xs">{formatMemoryPair(vram.used, vram.total)}</span>
+            <Meter
+              label={tr("devices.vram_in_uso", { kind: a.kind.toUpperCase() })}
+              value={vram.used}
+              max={vram.total}
+              tone={vram.tone}
+            />
+          </div>
+        );
+      }
+      return a.memory_mb ? formatMb(a.memory_mb) : "—";
+    },
   },
 ];
 
 /** Memory of this device and the share of it that models can use. */
-function MemoryBudget({ device: d }: { device: SystemInfo["device"] }) {
+function MemoryBudget({ device: d, live }: { device: SystemInfo["device"]; live?: boolean }) {
   const mem = memoryUsage(d);
   const budget = modelBudgetMb(d);
   return (
     <section className="stack stack-lg" aria-label={t("devices.memoria")}>
       <div className="stack stack-sm">
         <div className="row row-between">
-          <b className="text-sm">{t("devices.ram_in_uso")}</b>
+          <div className="row dev-ram-heading">
+            <b className="text-sm">{t("devices.ram_in_uso")}</b>
+            {live && <span className="dev-live-badge">{t("devices.live")}</span>}
+          </div>
           <span className="mono faint num text-xs">
             {t("devices.usati_di", { p: formatMb(mem.used), p2: formatMb(d.memory_mb) })}
           </span>
@@ -76,8 +96,16 @@ function MemoryBudget({ device: d }: { device: SystemInfo["device"] }) {
 }
 
 /** This device: CPU and paths, memory budget and the accelerators table. */
-export function HardwarePanel({ system }: { system: SystemInfo }) {
-  const d = system.device;
+export function HardwarePanel({
+  system,
+  telemetry,
+  live,
+}: {
+  system: SystemInfo;
+  telemetry?: SystemTelemetry;
+  live?: boolean;
+}) {
+  const d = mergeTelemetry(system.device, telemetry);
   return (
     <div className="panel">
       <div className="panel-head">
@@ -109,7 +137,7 @@ export function HardwarePanel({ system }: { system: SystemInfo }) {
             system.sandboxed && [tr("devices.versione"), tr("devices.mac_app_store_sandbox_nessun")],
           ]}
         />
-        <MemoryBudget device={d} />
+        <MemoryBudget device={d} live={live ?? Boolean(telemetry)} />
         <div className="stack stack-sm">
           <h3 className="text-sm">{t("devices.acceleratori")}</h3>
           <DataTable

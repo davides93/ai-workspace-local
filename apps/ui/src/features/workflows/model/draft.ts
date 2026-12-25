@@ -4,6 +4,7 @@
 
 import type { WorkflowDef, WorkflowStep, WorkflowTrigger } from "../../../shared/api/types";
 import { t as tr } from "../../../shared/i18n";
+import { uniqueCopyName } from "../../../shared/lib/copyName";
 import { type Keyed, keyed, unkeyed } from "../../../shared/lib/keyedList";
 import { parseCron } from "./cron";
 import {
@@ -247,10 +248,7 @@ export function blankWorkflow(id: string, d: { agent?: string } = {}): PlainDraf
 
 /** Another workflow's draft as the starting point of a copy. */
 export function copyOf(src: PlainDraft, id: string, existingNames: readonly string[]): PlainDraft {
-  const base = tr("workflows.copy_of", { name: src.name });
-  const taken = new Set(existingNames.map((n) => n.toLowerCase()));
-  let name = base;
-  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n})`;
+  const name = uniqueCopyName(tr("workflows.copy_of", { name: src.name }), existingNames);
   return { ...structuredClone(src), id, name, enabled: false };
 }
 
@@ -665,4 +663,4 @@ export function validateDraft(d: PlainDraft, ctx: ValidationContext): Issue[] {
   return out;
 }
 
-export const hasErrors = (issues: readonly Issue[]): boolean => issues.some((i) => i.level === "error");
+export { hasErrors } from "../../../shared/lib/validation";

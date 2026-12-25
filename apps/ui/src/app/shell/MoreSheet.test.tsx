@@ -2,10 +2,22 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
+import { dismissToast, useToasts } from "../../shared/lib/toast";
 import { setStoredUiMode } from "../../shared/lib/uiMode";
 import { renderIn } from "../../test-utils/render";
 import { MoreSheet } from "./MoreSheet";
 import type { MenuSection } from "./openMenu";
+
+function ToastProbe() {
+  const toasts = useToasts();
+  return (
+    <ul data-testid="toasts">
+      {toasts.map((item) => (
+        <li key={item.id}>{item.text}</li>
+      ))}
+    </ul>
+  );
+}
 
 function mockRects() {
   return vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(function (this: HTMLElement) {
@@ -112,5 +124,151 @@ describe("MoreSheet privacy focus management", () => {
 
     expect(strictOfflineToggle).toBeDisabled();
     expect(document.activeElement).toBe(privacyPanel);
+  });
+});
+
+describe("MoreSheet effective-layer writes, inline cloud unlock, and workspace ceilings", () => {
+  beforeEach(() => {
+    setStoredUiMode("simple");
+    mockRects();
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    for (let id = 1; id <= 300; id++) dismissToast(id);
+    const api = new MockTransport();
+    for (const layer of ["device", "workspace"] as const) {
+      for (const key of [
+        "routing.mode",
+        "privacy.allow_cloud_models",
+        "privacy.cloud_masking_mode",
+        "privacy.cloud_image_policy",
+        "search.provider",
+        "update.auto_check",
+        "update.auto_download",
+        "proactive.level",
+      ]) {
+        await api.setConfig(layer, key, null);
+      }
+    }
+  });
+
+  it("writes to the device layer when device overrides routing, cloud masking, cloud images, proactive, and strict offline keys, and emits one toast for strict offline", async () => {
+    const api = new MockTransport();
+    await api.setConfig("device", "routing.mode", "local_only");
+    await api.setConfig("device", "privacy.cloud_masking_mode", "mask");
+    await api.setConfig("device", "privacy.cloud_image_policy", "ask");
+    await api.setConfig("device", "privacy.allow_cloud_models", true);
+    await api.setConfig("device", "search.provider", "auto");
+    await api.setConfig("device", "update.auto_check", true);
+    await api.setConfig("device", "update.auto_download", false);
+    await api.setConfig("device", "proactive.level", "off");
+    const spy = vi.spyOn(api, "setConfig");
+
+    const { user } = renderIn(
+      <>
+        <MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />
+        <ToastProbe />
+      </>,
+      api,
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    const routingSection = within(dialog).getByTestId("more-routing-section");
+    await waitFor(() => expect(within(routingSection).getByRole("button", { name: "Chiedi prima" })).toBeEnabled());
+
+    // Routing mode writes to device layer.
+    await user.click(within(routingSection).getByRole("button", { name: "Chiedi prima" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("device", "routing.mode", "hybrid_ask"));
+    expect((await api.config()).effective["routing.mode"]).toBe("hybrid_ask");
+
+    // Cloud masking writes to device layer.
+    const maskingGroup = within(dialog).getByRole("group", { name: "Mascheramento cloud" });
+    await user.click(within(maskingGroup).getByRole("button", { name: "Rigoroso" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("device", "privacy.cloud_masking_mode", "strict"));
+    expect((await api.config()).effective["privacy.cloud_masking_mode"]).toBe("strict");
+
+    // Cloud images writes to device layer.
+    const imagesGroup = within(dialog).getByRole("group", { name: "Immagini verso il cloud" });
+    await user.click(within(imagesGroup).getByRole("button", { name: "Rimuovi" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("device", "privacy.cloud_image_policy", "strip"));
+    expect((await api.config()).effective["privacy.cloud_image_policy"]).toBe("strip");
+
+    // Clear previous toasts, then toggle Strict offline mode and verify exactly one summary toast.
+    for (let id = 1; id <= 300; id++) dismissToast(id);
+    await waitFor(() => expect(screen.getByTestId("toasts").children).toHaveLength(0));
+
+    const strictToggle = within(dialog).getByRole("switch", { name: "Modalità offline rigorosa" });
+    await user.click(strictToggle);
+    await waitFor(() => expect(strictToggle).toHaveAttribute("aria-checked", "true"));
+    expect(spy).toHaveBeenCalledWith("device", "privacy.allow_cloud_models", false);
+    expect(spy).toHaveBeenCalledWith("device", "search.provider", "off");
+    expect(spy).toHaveBeenCalledWith("device", "update.auto_check", false);
+    expect(spy).toHaveBeenCalledWith("device", "routing.mode", "local_only");
+    expect(screen.getByTestId("toasts").children).toHaveLength(1);
+  });
+
+  it("renders an inline Allow cloud models button when cloud models are disabled outside strict offline mode and unlocks hybrid routing on click", async () => {
+    const api = new MockTransport();
+    await api.setConfig("device", "privacy.allow_cloud_models", false);
+    await api.setConfig("global", "search.provider", "auto");
+    await api.setConfig("global", "update.auto_check", true);
+    const spy = vi.spyOn(api, "setConfig");
+
+    const { user } = renderIn(<MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />, api);
+
+    const dialog = await screen.findByRole("dialog");
+    const routingSection = within(dialog).getByTestId("more-routing-section");
+    const notice = await within(routingSection).findByTestId("more-routing-privacy-notice");
+    const allowBtn = within(notice).getByTestId("more-routing-allow-cloud-btn");
+    expect(allowBtn).toHaveTextContent("Consenti modelli cloud");
+    expect(within(routingSection).getByRole("button", { name: "Chiedi prima" })).toBeDisabled();
+    expect(within(routingSection).getByRole("button", { name: "Automatico" })).toBeDisabled();
+
+    await user.click(allowBtn);
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("device", "privacy.allow_cloud_models", true));
+    await waitFor(() => {
+      expect(within(routingSection).queryByTestId("more-routing-privacy-notice")).toBeNull();
+      expect(within(routingSection).getByRole("button", { name: "Chiedi prima" })).toBeEnabled();
+      expect(within(routingSection).getByRole("button", { name: "Automatico" })).toBeEnabled();
+    });
+  });
+
+  it("keeps the scroll-to-toggle notice action (without inline allow button) when strict offline mode is on", async () => {
+    const api = new MockTransport();
+    await api.setConfig("global", "privacy.allow_cloud_models", false);
+    await api.setConfig("global", "search.provider", "off");
+    await api.setConfig("global", "update.auto_check", false);
+    await api.setConfig("global", "update.auto_download", false);
+
+    renderIn(<MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />, api);
+
+    const dialog = await screen.findByRole("dialog");
+    const routingSection = within(dialog).getByTestId("more-routing-section");
+    const notice = await within(routingSection).findByTestId("more-routing-privacy-notice");
+    expect(within(notice).queryByTestId("more-routing-allow-cloud-btn")).toBeNull();
+    expect(within(notice).getByRole("button", { name: "Privacy e controllo" })).toBeInTheDocument();
+  });
+
+  it("disables looser cloud masking and cloud image options and displays workspace restriction notices", async () => {
+    const api = new MockTransport();
+    await api.setConfig("workspace", "privacy.cloud_masking_mode", "strict");
+    await api.setConfig("workspace", "privacy.cloud_image_policy", "strip");
+
+    renderIn(<MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />, api);
+
+    const dialog = await screen.findByRole("dialog");
+    const maskingGroup = await within(dialog).findByRole("group", { name: "Mascheramento cloud" });
+    expect(within(maskingGroup).getByRole("button", { name: "Rigoroso" })).toBeEnabled();
+    expect(within(maskingGroup).getByRole("button", { name: "Maschera" })).toBeDisabled();
+    expect(within(maskingGroup).getByRole("button", { name: "Spento" })).toBeDisabled();
+    expect(within(dialog).getByTestId("cloud-masking-workspace-notice")).toHaveTextContent("Rigoroso");
+
+    const imagesGroup = within(dialog).getByRole("group", { name: "Immagini verso il cloud" });
+    expect(within(imagesGroup).getByRole("button", { name: "Blocca" })).toBeEnabled();
+    expect(within(imagesGroup).getByRole("button", { name: "Rimuovi" })).toBeEnabled();
+    expect(within(imagesGroup).getByRole("button", { name: "Chiedi" })).toBeDisabled();
+    expect(within(imagesGroup).getByRole("button", { name: "Consenti" })).toBeDisabled();
+    expect(within(dialog).getByTestId("cloud-images-workspace-notice")).toHaveTextContent("Rimuovi");
   });
 });

@@ -513,6 +513,76 @@ async fn runtime_installation_api() {
     assert!(plan["runtime_name"].is_string());
 }
 
+#[tokio::test]
+async fn runtime_unload_api_returns_409_while_streaming_and_200_when_idle() {
+    use aiw_runtimes::types::{ChatBackend, ChatDelta, ChatRequest, DeltaStream};
+    use futures::StreamExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::Notify;
+    use tokio_util::sync::CancellationToken;
+
+    struct StreamingUnloadBridge {
+        loaded: Mutex<Option<String>>,
+        unloaded: AtomicBool,
+        gate: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl ChatBackend for StreamingUnloadBridge {
+        async fn list_models(&self) -> aiw_core::Result<Vec<String>> {
+            Ok(self.loaded_models())
+        }
+        async fn chat(&self, req: ChatRequest, _cancel: CancellationToken) -> aiw_core::Result<DeltaStream> {
+            *self.loaded.lock().unwrap() = Some(req.model);
+            let gate = self.gate.clone();
+            Ok(futures::stream::once(async move {
+                gate.notified().await;
+                Ok(ChatDelta::Text("ok".into()))
+            })
+            .boxed())
+        }
+        fn unload(&self) -> bool {
+            let had = self.loaded.lock().unwrap().take().is_some();
+            if had {
+                self.unloaded.store(true, Ordering::SeqCst);
+            }
+            had
+        }
+        fn loaded_models(&self) -> Vec<String> {
+            self.loaded.lock().unwrap().iter().cloned().collect()
+        }
+    }
+
+    let (app, engine, _d) = fixture(None).await;
+    let gate = Arc::new(Notify::new());
+    let bridge = Arc::new(StreamingUnloadBridge {
+        loaded: Mutex::new(Some("qwen3-4b".into())),
+        unloaded: AtomicBool::new(false),
+        gate: gate.clone(),
+    });
+    engine.register_native_runtime("llama-embedded", bridge.clone());
+
+    // Start an in-flight stream on llama-embedded.
+    let backend = engine.runtime_registry().backend("llama-embedded", Some("qwen3-4b")).await.unwrap();
+    let stream = backend
+        .chat(ChatRequest { model: "qwen3-4b".into(), messages: vec![], ..Default::default() }, CancellationToken::new())
+        .await
+        .unwrap();
+
+    // Unloading while a stream is active must fail with HTTP 409 Conflict.
+    let (st, _msg) = failure(&app, "POST", "/api/runtimes/llama-embedded/unload", None).await;
+    assert_eq!(st, 409);
+    assert!(!bridge.unloaded.load(Ordering::SeqCst));
+
+    // Once the stream drops, POST /api/runtimes/llama-embedded/unload succeeds with 200 OK.
+    drop(stream);
+    let (st, info) = dispatch(app.clone(), "POST", "/api/runtimes/llama-embedded/unload", None).await;
+    assert_eq!(st, 200, "{info}");
+    assert!(bridge.unloaded.load(Ordering::SeqCst));
+    assert!(info["loaded_models"].as_array().unwrap().is_empty());
+}
+
 // ---------------------------------------------------------------- updates
 
 mod updates {

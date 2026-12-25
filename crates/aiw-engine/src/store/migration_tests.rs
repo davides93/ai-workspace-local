@@ -246,9 +246,75 @@ CREATE TABLE turn_versions (
 CREATE INDEX turn_versions_session_anchor ON turn_versions(session_id, anchor_message_id, version_index);
 ";
 
-const STAGES: [&str; 15] = [
+const STAGE_16: &str = "
+CREATE TABLE kb_watched_folders (
+    id TEXT PRIMARY KEY,
+    collection_id TEXT NOT NULL REFERENCES kb_collections(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    auto_sync INTEGER NOT NULL DEFAULT 1,
+    interval_secs INTEGER NOT NULL DEFAULT 300,
+    last_synced_at TEXT,
+    last_status TEXT,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(collection_id, path)
+);
+CREATE INDEX kb_watched_folders_collection ON kb_watched_folders(collection_id, created_at);
+ALTER TABLE kb_documents ADD COLUMN folder_id TEXT REFERENCES kb_watched_folders(id) ON DELETE SET NULL;
+ALTER TABLE kb_documents ADD COLUMN mtime_ns INTEGER;
+CREATE INDEX kb_documents_folder ON kb_documents(folder_id, source);
+";
+
+const STAGE_17: &str = "
+CREATE TABLE compare_groups (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    selected_candidate_id TEXT,
+    merged_message_id TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX compare_groups_session_anchor ON compare_groups(session_id, anchor_message_id, created_at);
+CREATE TABLE compare_candidates (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES compare_groups(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    slot_index INTEGER NOT NULL,
+    profile_id TEXT NOT NULL,
+    profile_name TEXT NOT NULL,
+    model TEXT,
+    runtime_id TEXT NOT NULL,
+    routing TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning TEXT,
+    stats_json TEXT,
+    error_text TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX compare_candidates_group ON compare_candidates(group_id, slot_index);
+";
+
+const STAGE_18: &str = "
+ALTER TABLE turn_versions ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';
+CREATE INDEX turn_versions_session_anchor_hash ON turn_versions(session_id, anchor_message_id, content_hash);
+CREATE INDEX turn_versions_session_meta ON turn_versions(session_id, anchor_message_id, version_index, id, created_at, content_hash);
+";
+
+const STAGE_19: &str = "
+ALTER TABLE kb_collections ADD COLUMN chunk_size INTEGER NOT NULL DEFAULT 1200;
+ALTER TABLE kb_collections ADD COLUMN chunk_overlap INTEGER NOT NULL DEFAULT 150;
+ALTER TABLE kb_collections ADD COLUMN top_k INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE kb_collections ADD COLUMN min_similarity REAL NOT NULL DEFAULT 0.25;
+";
+
+const STAGES: [&str; 19] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15,
+    STAGE_15, STAGE_16, STAGE_17, STAGE_18, STAGE_19,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.
@@ -278,7 +344,7 @@ fn data_for(stage: usize) -> &'static str {
              INSERT INTO proposals (id, kind, title, noticed, instruction, source, agent_id, status, created_at, expires_at) VALUES ('prop_1', 'task', 'Rivedi le scadenze', 'Una scadenza è vicina', 'Controlla il calendario', 'calendar', 'operator', 'pending', '2026-11-12T08:05:00Z', '2026-11-13T08:05:00Z');"
         }
         5 => {
-            "INSERT INTO kb_collections VALUES ('col_1', 'Contratti', 'Affitti e forniture', '2026-11-12T09:00:00Z');
+            "INSERT INTO kb_collections (id, name, description, created_at) VALUES ('col_1', 'Contratti', 'Affitti e forniture', '2026-11-12T09:00:00Z');
              INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, chunk_count, created_at) VALUES ('doc_1', 'col_1', 'affitto.txt', 'file', 'text/plain', 120, 'abc', 'ready', 1, '2026-11-12T09:01:00Z');
              INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('chk_1', 'doc_1', 0, 'Il canone mensile è di 800 euro');
              INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, created_at) VALUES ('doc_2', 'col_1', 'in-corso.txt', 'file', 'text/plain', 10, 'def', 'indexing', '2026-11-12T09:02:00Z');"
@@ -295,6 +361,14 @@ fn data_for(stage: usize) -> &'static str {
         }
         15 => {
             "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json) VALUES ('ver_1', 'ses_1', 'm1', 1, '2026-11-12T10:35:00Z', '[]');"
+        }
+        16 => {
+            "INSERT INTO kb_watched_folders (id, collection_id, path, auto_sync, interval_secs, last_synced_at, last_status, last_error, created_at)
+             VALUES ('kbf_1', 'col_1', '/tmp/casa', 1, 300, '2026-11-12T10:40:00Z', 'ok', NULL, '2026-11-12T10:36:00Z');"
+        }
+        17 => {
+            "INSERT INTO compare_groups (id, session_id, anchor_message_id, status, created_at) VALUES ('cmp_1', 'ses_1', 'msg_1', 'completed', '2026-11-12T10:40:00Z');
+             INSERT INTO compare_candidates (id, group_id, session_id, slot_index, profile_id, profile_name, model, runtime_id, routing, run_id, status, content, created_at) VALUES ('cand_1', 'cmp_1', 'ses_1', 0, 'fast', 'Fast', 'qwen2.5:14b', 'ollama', 'local', 'run_c1', 'succeeded', 'Risposta A', '2026-11-12T10:40:00Z');"
         }
         _ => "",
     }
@@ -428,6 +502,11 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 );
             }
             if stage >= 5 {
+                let col = s.kb_collection("col_1").unwrap().expect("stage 5 collection kept");
+                assert_eq!(col.chunk_size, 1200, "{ctx}: default chunk_size after v19 migration");
+                assert_eq!(col.chunk_overlap, 150, "{ctx}: default chunk_overlap after v19 migration");
+                assert_eq!(col.top_k, 5, "{ctx}: default top_k after v19 migration");
+                assert!((col.min_similarity - 0.25).abs() < 1e-6, "{ctx}: default min_similarity after v19 migration");
                 assert_eq!(s.kb_fts("\"canone\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["chk_1"], "{ctx}");
                 assert_eq!(
                     s.kb_fts("\"can\"*", &KbFilter::default(), 5).unwrap().unwrap(),
@@ -451,6 +530,23 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
                 assert_eq!(cp.up_to_seq, 1, "{ctx}");
                 assert_eq!(cp.summary, "Riassunto iniziale del contratto", "{ctx}");
             }
+            if stage >= 16 {
+                let folders = s.kb_watched_folders("col_1").unwrap();
+                assert_eq!(folders.len(), 1, "{ctx}");
+                assert_eq!(folders[0].path, "/tmp/casa", "{ctx}");
+            }
+            if stage >= 17 {
+                let groups = s.compare_groups("ses_1").unwrap();
+                assert_eq!(groups.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates.len(), 1, "{ctx}");
+                assert_eq!(groups[0].candidates[0].content, "Risposta A", "{ctx}");
+            }
+            if (15..18).contains(&stage) {
+                let metas = s.session_turn_version_metas("ses_1").unwrap();
+                assert_eq!(metas.len(), 1, "{ctx}: turn_versions row kept");
+                assert_eq!(metas[0].id, "ver_1", "{ctx}");
+                assert_eq!(metas[0].content_hash, turn_messages_content_hash(&[]).unwrap(), "{ctx}: content_hash backfilled");
+            }
 
             // The tables the stage did not have exist now and work.
             s.put_doc("agent", "nuovo", &serde_json::json!({"x": 1})).unwrap();
@@ -459,7 +555,7 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "INSERT INTO proposals (id, kind, title, noticed, instruction, source, agent_id, status, created_at, expires_at) VALUES ('zz', 'task', 't', 'n', 'i', 's', 'a', 'pending', 'x', 'y');
-                 INSERT INTO kb_collections VALUES ('zz', 'Nuova', '', 'x');
+                 INSERT INTO kb_collections (id, name, description, created_at) VALUES ('zz', 'Nuova', '', 'x');
                  INSERT INTO api_tokens (id, name, kind, salt, hash, prefix, scopes, created_at) VALUES ('zz', 'n', 'gateway', 's', 'h', 'p', '[]', 'x');
                  INSERT INTO memories (id, text, created_at, updated_at) VALUES ('zz', 'nuova', 'x', 'x');",
             )
@@ -469,8 +565,9 @@ fn every_earlier_stage_migrates_to_the_latest_and_keeps_its_data() {
             assert!(
                 schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_sha256".into()))
                     && schema_objects(&conn).contains(&("index".into(), "kb_documents_collection_source".into()))
-                    && schema_objects(&conn).contains(&("index".into(), "audit_run_ts".into())),
-                "{ctx}: composite kb_documents dedup indexes and audit_run_ts index exist after migration"
+                    && schema_objects(&conn).contains(&("index".into(), "audit_run_ts".into()))
+                    && schema_objects(&conn).contains(&("index".into(), "turn_versions_session_anchor_hash".into())),
+                "{ctx}: composite kb_documents dedup indexes, audit_run_ts, and turn_versions_session_anchor_hash index exist after migration"
             );
             let before: Vec<i64> = ["documents", "sessions", "messages", "audit", "runs"].iter().map(|t| count(&conn, t)).collect();
             drop(conn);
@@ -640,4 +737,135 @@ fn deleting_a_session_cascades_to_session_image_events_and_migration_skips_orpha
 
     s.delete_session("ses_1").unwrap();
     assert!(s.session_image_events("ses_1").unwrap().is_empty());
+}
+
+#[test]
+fn migration_backfills_turn_version_content_hashes_and_creates_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v15_turn_versions.db");
+    build(&path, 15, 15);
+    let tail_a = vec![
+        ChatMessage {
+            id: "msg_1".into(),
+            role: "user".into(),
+            content: "Prima versione".into(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            error_code: None,
+            error_params: None,
+            created_at: "2026-11-02T10:00:20Z".into(),
+        },
+        ChatMessage {
+            id: "msg_2".into(),
+            role: "assistant".into(),
+            content: "Risposta A".into(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            error_code: None,
+            error_params: None,
+            created_at: "2026-11-02T10:00:25Z".into(),
+        },
+    ];
+    let tail_b = vec![tail_a[0].clone()];
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_a', 'ses_1', 'msg_1', 1, '2026-11-12T10:36:00Z', ?1)",
+            params![serde_json::to_string(&tail_a).unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_b', 'ses_1', 'msg_1', 2, '2026-11-12T10:37:00Z', ?1)",
+            params![serde_json::to_string(&tail_b).unwrap()],
+        )
+        .unwrap();
+    }
+
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+
+    let metas = s.turn_version_metas("ses_1", "msg_1").unwrap();
+    assert_eq!(metas.len(), 2);
+    assert_eq!(metas[0].id, "ver_a");
+    assert_eq!(metas[0].content_hash, turn_messages_content_hash(&tail_a).unwrap());
+    assert_eq!(metas[1].id, "ver_b");
+    assert_eq!(metas[1].content_hash, turn_messages_content_hash(&tail_b).unwrap());
+    assert_ne!(metas[0].content_hash, metas[1].content_hash);
+
+    // Re-saving an identical tail deduplicates against the backfilled content_hash.
+    let dedup = s.save_turn_version("ses_1", "msg_1", &tail_a).unwrap();
+    assert_eq!(dedup.id, "ver_a");
+    assert_eq!(s.turn_version_metas("ses_1", "msg_1").unwrap().len(), 2);
+}
+
+#[test]
+fn an_unreadable_turn_version_does_not_stop_the_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v15_bad_turn_version.db");
+    build(&path, 15, 15);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_bad', 'ses_1', 'msg_bad', 1, '2026-11-12T10:36:00Z', '[{\"id\":'),
+                    ('ver_ok', 'ses_1', 'msg_bad', 2, '2026-11-12T10:37:00Z', '[]')",
+            [],
+        )
+        .unwrap();
+
+    let s = Store::open(&path).expect("one unreadable saved version must not keep the app from starting");
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+    let metas = s.turn_version_metas("ses_1", "msg_bad").unwrap();
+    assert_eq!(metas.len(), 2, "the unreadable row is kept as it was");
+    assert_eq!(metas[0].content_hash, "");
+    assert_eq!(metas[1].content_hash, turn_messages_content_hash(&[]).unwrap(), "the rows after it are still filled in");
+}
+
+#[test]
+fn a_turn_version_that_is_not_text_does_not_stop_the_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v15_not_text_turn_version.db");
+    build(&path, 15, 15);
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "INSERT INTO turn_versions (id, session_id, anchor_message_id, version_index, created_at, messages_json)
+             VALUES ('ver_blob', 'ses_1', 'msg_bad', 1, '2026-11-12T10:36:00Z', x'5b5d'),
+                    ('ver_utf8', 'ses_1', 'msg_bad', 2, '2026-11-12T10:37:00Z', CAST(x'ff' AS TEXT)),
+                    ('ver_ok', 'ses_1', 'msg_bad', 3, '2026-11-12T10:38:00Z', '[]')",
+            [],
+        )
+        .unwrap();
+
+    let s = Store::open(&path).expect("a saved version that is not text must not keep the app from starting");
+    assert_eq!(s.schema_version().unwrap(), SCHEMA_VERSION);
+    // What opening a chat reads: every row is listed, only the good one has a hash.
+    let metas = s.session_turn_version_metas("ses_1").unwrap();
+    let hashes: Vec<_> =
+        metas.iter().filter(|m| m.anchor_message_id == "msg_bad").map(|m| (m.id.as_str(), m.content_hash.clone())).collect();
+    assert_eq!(hashes, [("ver_blob", String::new()), ("ver_utf8", String::new()), ("ver_ok", turn_messages_content_hash(&[]).unwrap())]);
+    // Saving next to them still works, and only opening one of them fails.
+    assert_eq!(s.save_turn_version("ses_1", "msg_bad", &[]).unwrap().id, "ver_ok");
+    assert!(s.turn_version("ses_1", "msg_bad", "ver_blob").is_err());
+    assert!(s.turn_version("ses_1", "msg_bad", "ver_utf8").is_err());
+    drop(s);
+
+    // The broken rows are left as they were.
+    let kept: Vec<(String, String)> = {
+        let c = Connection::open(&path).unwrap();
+        let mut st = c
+            .prepare("SELECT typeof(messages_json), hex(messages_json) FROM turn_versions WHERE id IN ('ver_blob', 'ver_utf8') ORDER BY id")
+            .unwrap();
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        rows.map(|r| r.unwrap()).collect()
+    };
+    assert_eq!(kept, [("blob".to_string(), "5B5D".to_string()), ("text".to_string(), "FF".to_string())]);
 }
