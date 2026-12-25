@@ -8,11 +8,14 @@ import {
   type Column,
   DataTable,
   DecisionDialog,
+  Dialog,
   EmptyState,
+  ErrorState,
   Icon,
   IconButton,
   Pill,
   QueryState,
+  SkeletonLines,
   StatusPill,
 } from "../../../shared/ui";
 import { useAgents, useDeleteProfile, useInstalledModels, useProfiles, useRuntimeList, useSaveProfile } from "../api";
@@ -161,28 +164,52 @@ export function ProfilesPanel() {
       </QueryState>
       <p className="faint text-sm row">
         <Icon name="info" size={14} />{" "}
-        {tNode("agents.scegli_un_modello_disponibile_in", { link: <Link to="/models">{t("agents.modelli")}</Link> })}
+        {tNode("agents.scegli_un_modello_disponibile_in", {
+          link: <Link to="/models/installed">{t("agents.modelli")}</Link>,
+        })}
       </p>
 
-      {editing !== undefined && runtimes.data && models.data && (
-        <ProfileDialog
-          profile={editing}
-          profiles={profiles.data ?? []}
-          runtimes={runtimes.data}
-          models={models.data}
-          saving={save.isPending}
-          onClose={() => setEditing(undefined)}
-          onSave={async (p) => {
-            try {
-              await save.mutateAsync(p);
-              setEditing(undefined);
-              return true;
-            } catch {
-              return false;
+      {editing !== undefined &&
+        (runtimes.data && models.data ? (
+          <ProfileDialog
+            profile={editing}
+            profiles={profiles.data ?? []}
+            runtimes={runtimes.data}
+            models={models.data}
+            saving={save.isPending}
+            onClose={() => setEditing(undefined)}
+            onSave={async (p) => {
+              try {
+                await save.mutateAsync(p);
+                setEditing(undefined);
+                return true;
+              } catch {
+                return false;
+              }
+            }}
+          />
+        ) : (
+          <Dialog
+            title={
+              editing === null ? t("agents.nuovo_profilo_di_inferenza") : t("agents.modifica", { name: editing.name })
             }
-          }}
-        />
-      )}
+            size="lg"
+            onClose={() => setEditing(undefined)}
+            footer={<Button onClick={() => setEditing(undefined)}>{t("ui.chiudi")}</Button>}
+          >
+            {runtimes.isError || models.isError ? (
+              <ErrorState
+                error={runtimes.isError ? runtimes.error : models.error}
+                onRetry={() => {
+                  if (runtimes.isError) void runtimes.refetch();
+                  if (models.isError) void models.refetch();
+                }}
+              />
+            ) : (
+              <SkeletonLines lines={5} />
+            )}
+          </Dialog>
+        ))}
       {removing && (
         <DecisionDialog
           title={t("agents.elimina_il_profilo_2")}

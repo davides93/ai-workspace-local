@@ -160,6 +160,8 @@
   }
   .act-table td::before {
     content: attr(data-label);
+    /* biome-ignore lint/suspicious/noDuplicateProperties: fallback for browsers without CSS content alt text */
+    content: attr(data-label) / "";
     flex: 0 0 5.2rem;
     font-size: var(--fs-xs);
     font-weight: 600;

@@ -3,8 +3,10 @@
 //! `<tool_call>{"name": …, "arguments": …}</tool_call>` blocks (parsed by the agent loop) and
 //! results come back as `<tool_response>` user turns.
 
-use crate::types::{ChatRequest, ContentPart, Msg, MsgContent};
+use crate::types::{ChatDelta, ChatRequest, ContentPart, DeltaStream, Msg, MsgContent, TokenUsage};
 use aiw_core::{Error, Result};
+use futures::StreamExt;
+use std::time::Instant;
 
 /// Message returned when a text-only embedded engine receives image parts.
 /// Matches `FailureKind::UnsupportedCapability`, `is_capability_or_context_error`, and `looks_like_vision_error`.
@@ -101,6 +103,67 @@ pub fn chatml(turns: &[(String, String)]) -> String {
     s
 }
 
+/// Emits the longest valid UTF-8 prefix of `pending`, keeping an incomplete tail for later.
+#[cfg_attr(all(target_os = "ios", not(feature = "llama-embedded")), allow(dead_code))]
+pub(crate) fn take_utf8(pending: &mut Vec<u8>) -> String {
+    match std::str::from_utf8(pending) {
+        Ok(s) => {
+            let out = s.to_string();
+            pending.clear();
+            out
+        }
+        Err(e) => {
+            let valid = e.valid_up_to();
+            let out = String::from_utf8_lossy(&pending[..valid]).into_owned();
+            pending.drain(..valid);
+            if e.error_len().is_some() {
+                pending.clear(); // invalid bytes, not just an unfinished sequence
+            }
+            out
+        }
+    }
+}
+
+/// Spawns blocking generation work on a named OS thread, forwarding any returned error into an
+/// unbounded channel and exposing the receiver as a [`DeltaStream`].
+#[cfg_attr(all(target_os = "ios", not(feature = "llama-embedded")), allow(dead_code))]
+pub(crate) fn spawn_delta_stream<F>(thread_name: &str, work: F) -> Result<DeltaStream>
+where
+    F: FnOnce(tokio::sync::mpsc::UnboundedSender<Result<ChatDelta>>) -> Result<()> + Send + 'static,
+{
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let tx2 = tx.clone();
+    std::thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || {
+            if let Err(e) = work(tx2.clone()) {
+                let _ = tx2.send(Err(e));
+            }
+        })
+        .map_err(|e| Error::Runtime(e.to_string()))?;
+    drop(tx);
+    Ok(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed())
+}
+
+/// Emits the final [`ChatDelta::Usage`] and [`ChatDelta::Done`] events for a completed generation.
+#[cfg_attr(all(target_os = "ios", not(feature = "llama-embedded")), allow(dead_code))]
+pub(crate) fn emit_usage_and_done(
+    tx: &tokio::sync::mpsc::UnboundedSender<Result<ChatDelta>>,
+    started: Instant,
+    prompt_tokens: u64,
+    completion_tokens: u64,
+    finish_reason: &str,
+) {
+    let secs = started.elapsed().as_secs_f64().max(1e-6);
+    let _ = tx.send(Ok(ChatDelta::Usage(TokenUsage {
+        prompt_tokens,
+        completion_tokens,
+        tokens_per_s: Some(completion_tokens as f64 / secs),
+        ttft_ms: None,
+    })));
+    let _ = tx.send(Ok(ChatDelta::Done { finish_reason: Some(finish_reason.into()) }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +233,93 @@ mod tests {
         assert!(matches!(err, Error::Unsupported(_)), "expected Error::Unsupported, got {err:?}");
         let msg = err.to_string().to_lowercase();
         assert!(msg.contains("vision") && msg.contains("non supporta le immagini"), "{msg}");
+    }
+
+    #[test]
+    fn utf8_pieces_are_reassembled() {
+        let mut p = "è".as_bytes()[..1].to_vec();
+        assert_eq!(take_utf8(&mut p), "");
+        p.extend(&"è".as_bytes()[1..]);
+        p.extend(b"!");
+        assert_eq!(take_utf8(&mut p), "è!");
+        assert!(p.is_empty());
+    }
+
+    #[test]
+    fn take_utf8_clears_invalid_byte_sequences_after_valid_prefix() {
+        let mut p = b"ok\xfftail".to_vec();
+        assert_eq!(take_utf8(&mut p), "ok");
+        assert!(p.is_empty());
+    }
+
+    #[tokio::test]
+    async fn spawn_delta_stream_preserves_thread_name_and_delta_order() {
+        let mut stream = spawn_delta_stream("aiw-test-worker", |tx| {
+            let name = std::thread::current().name().unwrap_or_default().to_string();
+            tx.send(Ok(ChatDelta::Text(name))).unwrap();
+            tx.send(Ok(ChatDelta::Done { finish_reason: Some("stop".into()) })).unwrap();
+            Ok(())
+        })
+        .unwrap();
+
+        let first = stream.next().await.unwrap().unwrap();
+        let second = stream.next().await.unwrap().unwrap();
+        assert_eq!(first, ChatDelta::Text("aiw-test-worker".into()));
+        assert_eq!(second, ChatDelta::Done { finish_reason: Some("stop".into()) });
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn spawn_delta_stream_forwards_worker_errors() {
+        let mut stream = spawn_delta_stream("aiw-test-err", |tx| {
+            tx.send(Ok(ChatDelta::Text("partial".into()))).unwrap();
+            Err(Error::Runtime("boom".into()))
+        })
+        .unwrap();
+
+        assert_eq!(stream.next().await.unwrap().unwrap(), ChatDelta::Text("partial".into()));
+        let err = stream.next().await.unwrap().expect_err("worker error must be forwarded");
+        assert!(matches!(err, Error::Runtime(ref msg) if msg == "boom"), "unexpected error: {err:?}");
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn spawn_delta_stream_handles_dropped_receiver() {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let stream = spawn_delta_stream("aiw-test-drop", move |tx| {
+            // Wait until receiver is dropped, then verify send fails gracefully without panicking.
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let _ = tx.send(Ok(ChatDelta::Text("ignored".into())));
+            let _ = done_tx.send(());
+            Err(Error::Runtime("after drop".into()))
+        })
+        .unwrap();
+        drop(stream);
+        done_rx.recv_timeout(std::time::Duration::from_secs(2)).expect("worker thread should finish cleanly");
+    }
+
+    #[test]
+    fn emit_usage_and_done_sends_usage_then_done() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let started = Instant::now();
+        emit_usage_and_done(&tx, started, 42, 12, "stop");
+
+        let usage_delta = rx.try_recv().unwrap().unwrap();
+        match usage_delta {
+            ChatDelta::Usage(usage) => {
+                assert_eq!(usage.prompt_tokens, 42);
+                assert_eq!(usage.completion_tokens, 12);
+                assert_eq!(usage.ttft_ms, None);
+                let tps = usage.tokens_per_s.expect("tokens_per_s must be set");
+                assert!(tps.is_finite() && tps > 0.0, "expected finite positive tokens_per_s, got {tps}");
+            }
+            other => panic!("expected ChatDelta::Usage, got {other:?}"),
+        }
+        assert_eq!(rx.try_recv().unwrap().unwrap(), ChatDelta::Done { finish_reason: Some("stop".into()) });
+        assert!(rx.try_recv().is_err());
+
+        // Dropped receiver must not panic.
+        drop(rx);
+        emit_usage_and_done(&tx, Instant::now(), 1, 0, "cancelled");
     }
 }
