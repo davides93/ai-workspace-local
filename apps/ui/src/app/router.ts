@@ -85,26 +85,10 @@ export function resolveRoute<T extends RoutePattern>(routes: readonly T[], hash:
   return null;
 }
 
-/** Builds a concrete path from a pattern: `/chat/:sessionId?` + `{sessionId: "a b"}` → `/chat/a%20b`. */
-export function buildPath(pattern: string, params: Params = {}, query: Query = {}): string {
-  const out: string[] = [];
-  for (const seg of pattern.split("/").filter(Boolean)) {
-    if (!seg.startsWith(":")) {
-      out.push(seg);
-      continue;
-    }
-    const optional = seg.endsWith("?");
-    const value = params[seg.slice(1, optional ? -1 : undefined)];
-    if (value === undefined || value === "") {
-      if (optional) continue;
-      throw new Error(`Parametro mancante per ${pattern}`);
-    }
-    out.push(encodeURIComponent(value));
-  }
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) if (v !== "") q.set(k, v);
-  const qs = q.toString();
-  return `/${out.join("/")}${qs ? `?${qs}` : ""}`;
+/** Builds a chat route path, optionally deep-linking to a specific message (`#/chat/:sessionId?message=<messageId>`). */
+export function chatSessionPath(sessionId: string, messageId?: string | null): string {
+  const query = messageId ? `?message=${encodeURIComponent(messageId)}` : "";
+  return `/chat/${encodeURIComponent(sessionId)}${query}`;
 }
 
 /** Old section hashes (`#chat`, `#tools`, `#preferences`…) and where they live now. */

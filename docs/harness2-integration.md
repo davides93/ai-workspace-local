@@ -6,7 +6,11 @@ The engine handles quiet hours, interval, power, daily budget, proposal expiry a
 
 The implementation adapts the interaction patterns in [OpenSkydive review](https://github.com/nafisfaysal/OpenSkydive/blob/HEAD/Sources/OpenSkydive/Safety.swift), [openSkydive private mode](https://github.com/ThinkFlowLab/openSkydive/blob/HEAD/docs/private-mode.md) and [AppuBot scheduled routines](https://github.com/sarthakguptadev/AppuBot/blob/HEAD/apps/desktop/src/main/core/services/routines.ts). No external agent software is installed. Window-level capture isolation, missed-run recovery across shutdowns and real device execution require separate implementation.
 
-Open **Harness versions** in the proactive settings to import an agent configuration
-and activate a saved version. The owner-only API checks the previously active
-version before switching. The archive controls manage snapshots. They leave the
-agent's current execution configuration in place.
+Open **Harness versions** in the proactive settings to import an agent configuration,
+inspect snapshot files, save new manual snapshots, and activate a saved version.
+The owner-only API checks `expected_active` before switching so concurrent updates
+surface a conflict instead of overwriting silently. Activating a version immediately
+updates the live prompt for agents bound to that harness (`own` mode replaces the
+agent's `system_prompt` with the active version's `prompt.md`; `inherit` mode appends
+the domain harness method to the agent's prompt), while unbound agents remain unchanged
+and their harnesses act as archive-only snapshots.

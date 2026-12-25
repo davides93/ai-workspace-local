@@ -3,7 +3,7 @@
 //! Temporary sessions live strictly in RAM and never write rows to SQLite, `messages_fts`,
 //! or attachment files on disk until the user explicitly promotes them via Save to history.
 
-use crate::store::{CompactionCheckpoint, RunRow, TurnVersionRow};
+use crate::store::{CompactionCheckpoint, RunRow, TurnVersionMeta, TurnVersionRow};
 use aiw_core::api::{Attachment, ChatMessage, Feedback, Session};
 use aiw_core::events::SeqEvent;
 use aiw_core::{now_rfc3339, Error, Result};
@@ -131,35 +131,34 @@ impl TemporarySession {
             version_index: next_idx,
             created_at: now_rfc3339(),
             messages_json,
+            content_hash: crate::store::turn_messages_content_hash(messages)?,
         };
         self.turn_versions.push(row.clone());
         self.touch();
         Ok(row)
     }
 
-    /// Lists in-memory turn versions for `anchor_message_id` ordered by `version_index ASC`.
-    pub(crate) fn turn_versions(&self, anchor_message_id: &str) -> Vec<TurnVersionRow> {
-        let mut out: Vec<TurnVersionRow> =
-            self.turn_versions.iter().filter(|r| r.anchor_message_id == anchor_message_id).cloned().collect();
-        out.sort_by_key(|r| r.version_index);
+    /// Saved versions of one turn, or of every turn without an anchor, ordered by turn and `version_index`.
+    pub(crate) fn turn_version_metas(&self, anchor_message_id: Option<&str>) -> Vec<TurnVersionMeta> {
+        let mut out: Vec<TurnVersionMeta> = self
+            .turn_versions
+            .iter()
+            .filter(|r| anchor_message_id.is_none_or(|a| r.anchor_message_id == a))
+            .map(|r| TurnVersionMeta {
+                id: r.id.clone(),
+                anchor_message_id: r.anchor_message_id.clone(),
+                version_index: r.version_index,
+                created_at: r.created_at.clone(),
+                content_hash: r.content_hash.clone(),
+            })
+            .collect();
+        out.sort_by(|a, b| (&a.anchor_message_id, a.version_index).cmp(&(&b.anchor_message_id, b.version_index)));
         out
     }
 
     /// Looks up a specific in-memory turn version by ID.
     pub(crate) fn turn_version(&self, anchor_message_id: &str, version_id: &str) -> Option<TurnVersionRow> {
         self.turn_versions.iter().find(|r| r.anchor_message_id == anchor_message_id && r.id == version_id).cloned()
-    }
-
-    /// Distinct anchor message IDs in this temporary session that have at least one saved turn version.
-    pub(crate) fn session_turn_version_anchors(&self) -> Vec<String> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for r in &self.turn_versions {
-            if seen.insert(r.anchor_message_id.as_str()) {
-                out.push(r.anchor_message_id.clone());
-            }
-        }
-        out
     }
 
     pub(crate) fn start_run(&mut self, run_id: &str) {
@@ -236,6 +235,14 @@ impl TemporaryStore {
 
     pub(crate) fn run_events(&self, run_id: &str) -> Option<Vec<SeqEvent>> {
         self.sessions.values().find_map(|s| s.run_events.get(run_id).cloned())
+    }
+
+    pub(crate) fn run_events_from(&self, run_id: &str, from_seq: u64) -> Option<Vec<SeqEvent>> {
+        self.sessions.values().find_map(|s| {
+            let evs = s.run_events.get(run_id)?;
+            let start = evs.partition_point(|e| e.seq < from_seq);
+            Some(evs[start..].to_vec())
+        })
     }
 
     /// Evicts temporary sessions whose `last_activity` is older than `self.ttl` and that do not

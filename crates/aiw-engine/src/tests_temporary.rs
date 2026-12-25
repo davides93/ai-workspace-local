@@ -258,7 +258,13 @@ async fn temporary_chat_overrides_apply_to_runs_stay_in_memory_and_survive_save(
     e.register_native_runtime("llama-embedded", Arc::new(backend.clone()));
 
     let ses = e.create_temporary_session("operator", Some("Override temp".into())).unwrap();
-    let ov = aiw_core::api::InferenceOverrides { temperature: Some(0.25), top_p: None, max_tokens: Some(128), context: Some(4096) };
+    let ov = aiw_core::api::InferenceOverrides {
+        temperature: Some(0.25),
+        top_p: None,
+        max_tokens: Some(128),
+        context: Some(4096),
+        response_format: None,
+    };
     let updated = e.set_session_inference_overrides(&ses.id, Some(ov.clone())).unwrap();
     assert!(updated.ephemeral);
     assert_eq!(updated.inference_overrides.as_ref(), Some(&ov));
@@ -347,7 +353,7 @@ async fn temporary_chat_retry_regenerate_edit_and_versions_stay_in_memory_and_su
     }
 
     // Regenerate assistant message in temporary session (must not 404).
-    let run2 = e.regenerate_message(&ses.id, &asst_v1_id, None, None).await.unwrap();
+    let run2 = e.regenerate_message(&ses.id, &asst_v1_id, None, None, vec![], None).await.unwrap();
     wait_finished(&e, &run2).await;
     assert!(e.0.temporary.lock().unwrap().get(&ses.id).unwrap().compaction.is_none());
     let msgs2 = e.messages(&ses.id).unwrap();
@@ -355,7 +361,7 @@ async fn temporary_chat_retry_regenerate_edit_and_versions_stay_in_memory_and_su
     assert_eq!(msgs2[1].content, "Risposta rigenerata v2");
 
     // Edit user message in temporary session.
-    let run3 = e.edit_message(&ses.id, &user_id, "Domanda modificata".into(), None, None).await.unwrap();
+    let run3 = e.edit_message(&ses.id, &user_id, "Domanda modificata".into(), None, None, vec![], None).await.unwrap();
     wait_finished(&e, &run3).await;
     let msgs3 = e.messages(&ses.id).unwrap();
     assert_eq!(msgs3.len(), 2);
@@ -378,7 +384,7 @@ async fn temporary_chat_retry_regenerate_edit_and_versions_stay_in_memory_and_su
     assert_eq!(msgs_restored[1].content, "Risposta iniziale v1");
 
     // Retry the last user turn in place (must not 404).
-    let run4 = e.retry_run(&ses.id, None, None).await.unwrap();
+    let run4 = e.retry_run(&ses.id, None, None, vec![], None).await.unwrap();
     wait_finished(&e, &run4).await;
     let msgs4 = e.messages(&ses.id).unwrap();
     assert_eq!(msgs4.len(), 2);

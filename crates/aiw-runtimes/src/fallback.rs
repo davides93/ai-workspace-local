@@ -11,7 +11,7 @@ use aiw_core::Result;
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use futures::StreamExt;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use tokio_util::sync::CancellationToken;
 
 /// Why a fallback is asked for.
@@ -44,10 +44,16 @@ pub struct Fallback {
 /// the attempts and the original error is returned.
 pub type FallbackResolver = Arc<dyn Fn(FallbackAttempt) -> BoxFuture<'static, Option<Fallback>> + Send + Sync>;
 
+/// What a lease of a [`FallbackBackend`] holds: the lease of whichever backend is active.
+type Hold = Mutex<Option<crate::types::Lease>>;
+
 struct ActiveBackend {
     backend: Arc<dyn ChatBackend>,
     /// Model override chosen by a successful fallback switch (`None` while still on primary).
     model: Option<String>,
+    /// Leases still out: a switch moves them to the new backend. Weak, so that dropping a lease
+    /// releases the backend at once.
+    holds: Vec<Weak<Hold>>,
 }
 
 pub struct FallbackBackend {
@@ -59,7 +65,8 @@ pub struct FallbackBackend {
 
 impl FallbackBackend {
     pub fn new(primary: Arc<dyn ChatBackend>, resolver: FallbackResolver) -> Self {
-        Self { active: RwLock::new(ActiveBackend { backend: primary, model: None }), resolver, max_fallbacks: 1, max_in_place_retries: 0 }
+        let active = RwLock::new(ActiveBackend { backend: primary, model: None, holds: Vec::new() });
+        Self { active, resolver, max_fallbacks: 1, max_in_place_retries: 0 }
     }
 
     /// Most cross-runtime fallbacks for one request (default 1).
@@ -77,6 +84,20 @@ impl FallbackBackend {
     fn current_backend(&self) -> (Arc<dyn ChatBackend>, Option<String>) {
         let guard = self.active.read().unwrap();
         (guard.backend.clone(), guard.model.clone())
+    }
+
+    /// Makes `backend` the one that serves from now on, leases already handed out included.
+    fn switch_to(&self, backend: Arc<dyn ChatBackend>, model: String) {
+        let mut active = self.active.write().unwrap();
+        active.holds.retain(|hold| match hold.upgrade() {
+            Some(hold) => {
+                *hold.lock().unwrap() = backend.lease();
+                true
+            }
+            None => false,
+        });
+        active.backend = backend;
+        active.model = Some(model);
     }
 }
 
@@ -97,6 +118,15 @@ async fn first_event(
 
 #[async_trait]
 impl ChatBackend for FallbackBackend {
+    /// Always `Some`: a run takes its lease before the request that may switch backends.
+    fn lease(&self) -> Option<crate::types::Lease> {
+        let mut active = self.active.write().unwrap();
+        let hold = Arc::new(Hold::new(active.backend.lease()));
+        active.holds.retain(|h| h.strong_count() > 0);
+        active.holds.push(Arc::downgrade(&hold));
+        Some(Box::new(hold))
+    }
+
     async fn list_models(&self) -> Result<Vec<String>> {
         let (backend, _) = self.current_backend();
         backend.list_models().await
@@ -126,7 +156,7 @@ impl ChatBackend for FallbackBackend {
             let error = match first_event(&backend, current.clone(), cancel.clone()).await {
                 Ok(Some(stream)) => {
                     if switched {
-                        *self.active.write().unwrap() = ActiveBackend { backend: backend.clone(), model: Some(current.model.clone()) };
+                        self.switch_to(backend.clone(), current.model.clone());
                     }
                     if let Some(cb) = on_success.take() {
                         cb();
@@ -138,7 +168,7 @@ impl ChatBackend for FallbackBackend {
                 }
                 Ok(None) => {
                     if switched {
-                        *self.active.write().unwrap() = ActiveBackend { backend: backend.clone(), model: Some(current.model.clone()) };
+                        self.switch_to(backend.clone(), current.model.clone());
                     }
                     if let Some(cb) = on_success.take() {
                         cb();

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { t } from "../../../shared/i18n";
-import { Button, Pill } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { Button, LiveStatus, Pill } from "../../../shared/ui";
 import { useProactiveStatus } from "../api";
 import { statusLine } from "../model/proposals";
 import { useSetProactiveLevel } from "../useSetProactiveLevel";
@@ -20,12 +21,31 @@ export function AutomationSafetyBar({
 }) {
   const { data: status } = useProactiveStatus();
   const { resume, isPending } = useSetProactiveLevel();
-  if (!status) return null;
 
-  const stopped = status.stopped_by_kill_switch;
-  const off = !stopped && status.level === "off";
+  const stopped = status?.stopped_by_kill_switch ?? false;
+  const off = Boolean(status) && !stopped && status?.level === "off";
   const badgeTone = stopped ? "crit" : off ? "neutral" : "ok";
   const badgeLabel = stopped ? t("inbox.safety_stopped") : off ? t("inbox.safety_off") : t("inbox.safety_active");
+
+  const notice = status
+    ? stopped
+      ? t("inbox.safety_kill_notice")
+      : (status.workflow_skipped_reason ?? (showNextWake ? statusLine(status) : status.skipped_reason))
+    : undefined;
+
+  // When `showResume` is false (e.g. ProactiveDrawer), ProactiveHaltedBanner announces the kill-switch halt.
+  const rawAnnouncement = status
+    ? stopped
+      ? showResume
+        ? [badgeLabel, notice].filter(Boolean).join(". ")
+        : ""
+      : (notice ?? "")
+    : "";
+  const liveAnnouncement = useLiveAnnouncement(rawAnnouncement, { delay: 0, enabled: Boolean(status) });
+
+  if (!status) {
+    return <LiveStatus message={liveAnnouncement.message} />;
+  }
 
   const quietLabel = status.quiet_hours
     ? status.in_quiet_hours
@@ -44,10 +64,6 @@ export function AutomationSafetyBar({
     ? String(status.budget_used_minutes)
     : status.budget_used_minutes.toFixed(1);
   const budgetLabel = t("inbox.safety_budget", { used, total: status.budget_minutes });
-
-  const notice = stopped
-    ? t("inbox.safety_kill_notice")
-    : (status.workflow_skipped_reason ?? (showNextWake ? statusLine(status) : status.skipped_reason));
 
   const details = (
     <div className="asb-meta">
@@ -69,26 +85,29 @@ export function AutomationSafetyBar({
   );
 
   return (
-    <section className={`asb${stopped ? " asb-stopped" : ""}`} role="status" aria-label={t("inbox.safety_title")}>
-      <div className="asb-row">
-        <div className="asb-head">
-          <span className="asb-title">{t("inbox.safety_title")}</span>
-          {action && <Pill tone={badgeTone}>{badgeLabel}</Pill>}
-        </div>
-        {action ?? details}
-      </div>
-      {action && details}
-      {notice &&
-        (stopped && showResume ? (
-          <div className="asb-notice-row">
-            <p className="asb-notice text-xs asb-notice-crit">{notice}</p>
-            <Button size="sm" variant="primary" disabled={isPending} onClick={() => resume(status.level)}>
-              {t("inbox.proactive_resume")}
-            </Button>
+    <>
+      <LiveStatus message={liveAnnouncement.message} />
+      <section className={`asb${stopped ? " asb-stopped" : ""}`} aria-label={t("inbox.safety_title")}>
+        <div className="asb-row">
+          <div className="asb-head">
+            <span className="asb-title">{t("inbox.safety_title")}</span>
+            {action && <Pill tone={badgeTone}>{badgeLabel}</Pill>}
           </div>
-        ) : (
-          <p className={`asb-notice text-xs${stopped ? " asb-notice-crit" : " muted"}`}>{notice}</p>
-        ))}
-    </section>
+          {action ?? details}
+        </div>
+        {action && details}
+        {notice &&
+          (stopped && showResume ? (
+            <div className="asb-notice-row">
+              <p className="asb-notice text-xs asb-notice-crit">{notice}</p>
+              <Button size="sm" variant="primary" disabled={isPending} onClick={() => resume(status.level)}>
+                {t("inbox.proactive_resume")}
+              </Button>
+            </div>
+          ) : (
+            <p className={`asb-notice text-xs${stopped ? " asb-notice-crit" : " muted"}`}>{notice}</p>
+          ))}
+      </section>
+    </>
   );
 }

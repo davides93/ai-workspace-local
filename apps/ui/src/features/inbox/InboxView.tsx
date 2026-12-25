@@ -82,7 +82,7 @@ export function InboxView() {
           </>
         ) : (
           <>
-            {killed && <ProactiveHaltedBanner disabled={resuming} onResume={() => resume(level)} />}
+            <ProactiveHaltedBanner halted={killed} disabled={resuming} onResume={() => resume(level)} />
             <ProposalSections
               proposals={proposals}
               variant="page"

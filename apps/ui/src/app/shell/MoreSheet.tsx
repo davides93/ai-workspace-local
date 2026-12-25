@@ -7,11 +7,13 @@ import { InboxBadge } from "../../features/inbox/components/InboxBadge";
 import { ProactiveControls } from "../../features/inbox/components/ProactiveControls";
 import { openProactiveDrawer } from "../../features/inbox/openProactiveDrawer";
 import { useRuntimes } from "../../features/runtimes/api";
-import { useConfig, useSetConfig } from "../../features/settings/api";
+import { useConfig, useSetConfig, useSetConfigBatch } from "../../features/settings/api";
 import { CloudPrivacyControls } from "../../features/settings/components/CloudPrivacyControls";
+import { activeUserLayer } from "../../features/settings/model/config";
 import { isLocalOnly, localOnlyWrites, privacyLines } from "../../features/settings/model/privacy";
 import type { RoutingMode } from "../../shared/api/types";
 import { areNamespacesLoaded, ensureNamespaces, type I18nNamespace, t, tNode, useLocale } from "../../shared/i18n";
+import { useLiveAnnouncement } from "../../shared/lib/liveStatus";
 import {
   effectiveRoutingCeiling,
   effectiveRoutingMode,
@@ -25,7 +27,7 @@ import {
 import { useTheme } from "../../shared/lib/theme";
 import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import { useSystem } from "../../shared/query/system";
-import { Icon, Segmented, Sheet, Toggle } from "../../shared/ui";
+import { Icon, LiveStatus, Segmented, Sheet, Toggle } from "../../shared/ui";
 import { LanguageSelect } from "../LanguageSelect";
 import { hasNavigation, navGroups, routeLabel } from "../navigation";
 import { Link } from "../router";
@@ -75,6 +77,8 @@ export function MoreSheet({
   const simple = mode === "simple";
   const cfg = useConfig();
   const setConfig = useSetConfig();
+  const setConfigBatch = useSetConfigBatch();
+  const pending = setConfig.isPending || setConfigBatch.isPending;
   const runtimes = useRuntimes();
   const eff = cfg.data?.effective;
   const strictOffline = isLocalOnly(eff);
@@ -114,19 +118,47 @@ export function MoreSheet({
 
   const applyStrictOffline = (next: boolean) => {
     if (!eff) return;
-    for (const [key, value] of localOnlyWrites(next, eff)) {
-      setConfig.mutate({ layer: "global", key, value, title: key });
-    }
+    setConfigBatch.mutate({
+      entries: localOnlyWrites(next, eff).map(([key, value]) => ({
+        layer: activeUserLayer(cfg.data, key),
+        key,
+        value,
+      })),
+      title: t("settings.privacy_solo_locale"),
+    });
   };
   const setRoutingMode = (next: RoutingMode) => {
     if (isRoutingModeBlocked(next, effectiveCeiling) || next === routingMode) return;
-    setConfig.mutate({ layer: "global", key: "routing.mode", value: next, title: t("shell.routing_label") });
+    setConfig.mutate({
+      layer: activeUserLayer(cfg.data, "routing.mode"),
+      key: "routing.mode",
+      value: next,
+      title: t("shell.routing_label"),
+    });
+  };
+  const allowCloudModels = () => {
+    setConfig.mutate({
+      layer: activeUserLayer(cfg.data, "privacy.allow_cloud_models"),
+      key: "privacy.allow_cloud_models",
+      value: true,
+      title: t("shell.routing_allow_cloud_models"),
+    });
   };
   const routingHint = strictOffline
     ? t("shell.routing_strict_offline_reason")
     : cloudBlocked
       ? t("shell.routing_privacy_blocked_reason")
       : routingModeHint(routingMode);
+  const routingNoticeText = [
+    cloudBlocked ? t("shell.routing_privacy_locked", { link: "" }).trim() : "",
+    workspaceRestricted && effectiveCeiling
+      ? t("shell.routing_workspace_restricted", { mode: routingModeLabel(effectiveCeiling) })
+      : "",
+    !cloudBlocked && runtimes.data && !remoteConfigured ? t("shell.routing_remote_unconfigured") : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const routingNoticeLive = useLiveAnnouncement(routingNoticeText, { delay: 0 });
   return (
     <>
       <Sheet
@@ -242,11 +274,11 @@ export function MoreSheet({
                   checked={strictOffline}
                   onChange={applyStrictOffline}
                   label={t("settings.privacy_solo_locale")}
-                  disabled={setConfig.isPending || !eff}
+                  disabled={pending || !eff}
                 />
               </div>
               {eff && namespacesReady && (
-                <CloudPrivacyControls effective={eff} disabled={setConfig.isPending || !eff} />
+                <CloudPrivacyControls config={cfg.data} effective={eff} disabled={pending || !eff} />
               )}
               {lines.length > 0 && (
                 <ul className="set-privacy-list more-privacy-list" aria-label={t("settings.privacy_cosa_esce")}>
@@ -269,38 +301,56 @@ export function MoreSheet({
                     id: m,
                     label: routingModeLabel(m),
                     title: routingModeHint(m),
-                    disabled: setConfig.isPending || isRoutingModeBlocked(m, effectiveCeiling),
+                    disabled: pending || isRoutingModeBlocked(m, effectiveCeiling),
                   }))}
                 />
                 <span className="muted text-sm" data-testid="more-routing-hint">
                   {routingHint}
                 </span>
+                <LiveStatus message={routingNoticeLive.message} />
                 {cloudBlocked && (
-                  <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-privacy-notice">
+                  <div className="ws-note ws-note-warn" data-testid="more-routing-privacy-notice">
                     <Icon name="lock" size={15} />
-                    <span>
-                      {tNode("shell.routing_privacy_locked", {
-                        link: simple ? (
+                    {simple && !strictOffline ? (
+                      <div className="ws-note-body more-routing-privacy-body">
+                        <span>{t("shell.routing_cloud_disabled_notice")}</span>
+                        <div className="more-routing-privacy-actions">
                           <button
                             type="button"
-                            className="ws-note-link"
-                            onClick={() =>
-                              privacySectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" })
-                            }
+                            className="ws-note-retry"
+                            data-testid="more-routing-allow-cloud-btn"
+                            disabled={pending}
+                            onClick={allowCloudModels}
                           >
-                            {t("settings.privacy_e_controllo")}
+                            {t("shell.routing_allow_cloud_models")}
                           </button>
-                        ) : (
-                          <Link to="/settings" className="ws-note-link" onClick={onClose}>
-                            {t("settings.privacy_e_controllo")}
-                          </Link>
-                        ),
-                      })}
-                    </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <span>
+                        {tNode("shell.routing_privacy_locked", {
+                          link: simple ? (
+                            <button
+                              type="button"
+                              className="ws-note-link"
+                              onClick={() =>
+                                privacySectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" })
+                              }
+                            >
+                              {t("settings.privacy_e_controllo")}
+                            </button>
+                          ) : (
+                            <Link to="/settings" className="ws-note-link" onClick={onClose}>
+                              {t("settings.privacy_e_controllo")}
+                            </Link>
+                          ),
+                        })}
+                      </span>
+                    )}
                   </div>
                 )}
                 {workspaceRestricted && effectiveCeiling && (
-                  <div className="ws-note ws-note-warn" role="status" data-testid="more-routing-workspace-notice">
+                  <div className="ws-note ws-note-warn" data-testid="more-routing-workspace-notice">
                     <Icon name="lock" size={15} />
                     <span>{t("shell.routing_workspace_restricted", { mode: routingModeLabel(effectiveCeiling) })}</span>
                   </div>
@@ -308,7 +358,7 @@ export function MoreSheet({
               </div>
             </section>
             {!cloudBlocked && runtimes.data && !remoteConfigured && (
-              <div className="ws-note" role="status" data-testid="more-routing-remote-notice">
+              <div className="ws-note" data-testid="more-routing-remote-notice">
                 <Icon name="cloud" size={15} />
                 <span>{t("shell.routing_remote_unconfigured")}</span>
               </div>
