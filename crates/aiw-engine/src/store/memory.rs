@@ -267,17 +267,6 @@ impl Store {
         conn.query_row(&sql, params_from_iter(args.iter()), |_| Ok(true)).optional().map_err(db).map(|v| v.unwrap_or(false))
     }
 
-    /// The vectors of `model` for the memories the filter keeps, in a stable order.
-    pub fn memory_embeddings(&self, f: &MemoryFilter, model: &str) -> Result<Vec<(String, Vec<f32>)>> {
-        let (cond, mut args) = where_of(f, "");
-        args.push(model.to_string());
-        let sql = format!("SELECT id, embedding FROM memories WHERE {cond} AND embedding IS NOT NULL AND embedding_model = ? ORDER BY id");
-        let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare(&sql).map_err(db)?;
-        let rows = st.query_map(params_from_iter(args.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))).map_err(db)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)?.into_iter().map(|(id, b)| (id, blob_to_f32(&b))).collect())
-    }
-
     /// Calls `each(id, vector)` for every memory matching `f` with a vector of `model`, in `seq`
     /// order, reading keyset-paginated 256-row batches so the connection lock is released between
     /// batches and decoding/scoring runs outside the mutex.
@@ -417,7 +406,8 @@ mod tests {
         s.memory_set_embedding("a", "m1", &[0.5, -1.0, 2.0]).unwrap();
         assert!(s.memory_missing_embeddings("m1", 10).unwrap().is_empty());
         assert_eq!(s.memory_missing_embeddings("m2", 10).unwrap().len(), 1, "another model needs its own vector");
-        let got = s.memory_embeddings(&MemoryFilter::default(), "m1").unwrap();
+        let mut got = Vec::new();
+        s.memory_scan_embeddings(&MemoryFilter::default(), "m1", |id, vec| got.push((id.to_string(), vec.to_vec()))).unwrap();
         assert_eq!(got, vec![("a".to_string(), vec![0.5, -1.0, 2.0])]);
         assert!(s.memory_get("a").unwrap().unwrap().has_embedding);
         let mut a = s.memory_get("a").unwrap().unwrap();

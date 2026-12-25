@@ -1,4 +1,4 @@
-import { Fragment, forwardRef, type ReactNode, useImperativeHandle, useMemo, useRef } from "react";
+import { Fragment, type ReactNode, type Ref, useImperativeHandle, useMemo, useRef } from "react";
 import type { ApprovalRequest, CompareGroup, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { isUnauthorized } from "../../../shared/lib/errors";
@@ -55,6 +55,7 @@ interface Props {
   onMergeCompare?: (groupId: string) => void;
   /** Something that belongs to the conversation after its last row (a proposal waiting for an answer). */
   footer?: ReactNode;
+  ref?: Ref<ConversationLogHandle>;
 }
 
 /**
@@ -62,34 +63,32 @@ interface Props {
  * there; otherwise a "Nuovi messaggi" pill appears. Announces nothing token by token: the live
  * region of the view tells when a reply starts and ends.
  */
-export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-  {
-    items,
-    state,
-    onRetry,
-    busy,
-    respondingId,
-    onRespond,
-    onAction,
-    notice,
-    empty,
-    sessionKey,
-    feedback,
-    onBranch,
-    onSelectCitation,
-    onEdit,
-    onRegenerate,
-    versions,
-    onSwitchVersion,
-    compares,
-    compareResolving,
-    onStopCompareCandidate,
-    onSelectCompareCandidate,
-    onMergeCompare,
-    footer,
-  },
+export function ConversationLog({
+  items,
+  state,
+  onRetry,
+  busy,
+  respondingId,
+  onRespond,
+  onAction,
+  notice,
+  empty,
+  sessionKey,
+  feedback,
+  onBranch,
+  onSelectCitation,
+  onEdit,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
+  compares,
+  compareResolving,
+  onStopCompareCandidate,
+  onSelectCompareCandidate,
+  onMergeCompare,
+  footer,
   ref,
-) {
+}: Props) {
   const { lost } = useConnection();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -204,4 +203,4 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
       )}
     </div>
   );
-});
+}
