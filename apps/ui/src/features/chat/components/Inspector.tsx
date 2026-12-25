@@ -22,7 +22,8 @@ import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasSessionOverrides } from "../model/sessionOverrides";
 import { CheckpointPanel } from "./CheckpointPanel";
 import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
-import { SessionOverridesFields } from "./SessionOverridesFields";
+import { SessionOverridesFields, type SessionOverridesHandle } from "./SessionOverridesFields";
+import { useSaveFeedback } from "./useSaveFeedback";
 import { WorktreePanel } from "./WorktreePanel";
 
 export const INSPECTOR_MODEL_SELECT_ID = "ws-insp-model-profile";
@@ -94,7 +95,6 @@ export const InspectorBody = memo(function InspectorBody({
   onRespond: (r: ApprovalRequest, d: "allow" | "deny", remember?: boolean) => void;
 }) {
   const modelSelectRef = useRef<HTMLSelectElement>(null);
-  const [resetCount, setResetCount] = useState(0);
   useEffect(() => {
     if (focusModelTick > 0) {
       requestAnimationFrame(() => {
@@ -116,6 +116,9 @@ export const InspectorBody = memo(function InspectorBody({
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
   const doneCount = todos.filter((todo) => todo.status === "completed").length;
 
+  const fieldsRef = useRef<SessionOverridesHandle>(null);
+  const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
+
   const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
   const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
   const customized = hasSessionOverrides(session);
@@ -124,19 +127,18 @@ export const InspectorBody = memo(function InspectorBody({
   const extraProfileOption = chosenProfile && !profiles.some((p) => p.id === chosenProfile) ? chosenProfile : null;
 
   const handleReset = () => {
-    if (!session || !onPatchSession || running) return;
-    // Once it is done the fields start over: nothing typed before survives a reset.
-    void Promise.resolve(
-      onPatchSession({
-        ...(isTeam ? {} : { profile: null }),
-        mode: null,
-        inference_overrides: null,
-        system_prompt: null,
-      }),
-    ).then(
-      () => setResetCount((n) => n + 1),
-      () => {},
-    );
+    if (!session || !onPatchSession || running || feedback.pending.reset) return;
+    const settle = fieldsRef.current?.beginReset();
+    void feedback
+      .runAction("reset", () =>
+        onPatchSession({
+          ...(isTeam ? {} : { profile: null }),
+          mode: null,
+          inference_overrides: null,
+          system_prompt: null,
+        }),
+      )
+      .then((ok) => settle?.(ok));
   };
 
   return (
@@ -165,6 +167,11 @@ export const InspectorBody = memo(function InspectorBody({
                   {t("chat.personalizzato")}
                 </span>
               )}
+              {feedback.status !== "idle" && (
+                <span className={`ws-save-status ${feedback.status}`} role="status" data-testid="inspector-save-status">
+                  {feedback.status === "saving" ? t("chat.salvataggio_in_corso") : t("chat.salvato")}
+                </span>
+              )}
             </div>
           </div>
           {customized && (
@@ -180,10 +187,20 @@ export const InspectorBody = memo(function InspectorBody({
                   {t("chat.salva_come_assistente")}
                 </button>
               )}
-              <button type="button" className="ws-reset-btn" disabled={running} onClick={handleReset}>
-                {t("chat.ripristina_predefiniti")}
+              <button
+                type="button"
+                className="ws-reset-btn"
+                disabled={running || !!feedback.pending.reset}
+                onClick={handleReset}
+              >
+                {feedback.pending.reset ? t("chat.salvataggio_in_corso") : t("chat.ripristina_predefiniti")}
               </button>
             </div>
+          )}
+          {feedback.errors.reset && (
+            <span className="field-error" role="alert">
+              {feedback.errors.reset}
+            </span>
           )}
 
           <div className="ws-ctrl-field">
@@ -194,11 +211,10 @@ export const InspectorBody = memo(function InspectorBody({
               ref={modelSelectRef}
               id={INSPECTOR_MODEL_SELECT_ID}
               value={chosenProfile}
-              disabled={isTeam || running}
+              disabled={isTeam || running || !!feedback.pending.profile || !!feedback.pending.reset}
               onChange={(e) => {
                 const next = e.target.value;
-                // The failure is shown by whoever reports the save.
-                void Promise.resolve(onPatchSession({ profile: next || null })).catch(() => {});
+                void feedback.runAction("profile", () => onPatchSession({ profile: next || null }));
               }}
             >
               <option value="">
@@ -218,6 +234,11 @@ export const InspectorBody = memo(function InspectorBody({
                   </option>
                 ))}
             </Select>
+            {feedback.errors.profile && (
+              <span className="field-error" role="alert">
+                {feedback.errors.profile}
+              </span>
+            )}
             {isTeam ? (
               <p className="faint text-xs ws-ctrl-hint" role="note" data-testid="team-model-locked-note">
                 {t("chat.team_modello_bloccato")}
@@ -265,11 +286,10 @@ export const InspectorBody = memo(function InspectorBody({
             <Select
               id="ws-insp-approval-mode"
               value={session.mode ?? ""}
-              disabled={running}
+              disabled={running || !!feedback.pending.mode || !!feedback.pending.reset}
               onChange={(e) => {
                 const v = e.target.value;
-                // A failed save is shown by the global toast, and holds back a message sent meanwhile.
-                void Promise.resolve(onPatchSession({ mode: v === "" ? null : (v as PolicyMode) })).catch(() => {});
+                void feedback.runAction("mode", () => onPatchSession({ mode: v === "" ? null : (v as PolicyMode) }));
               }}
             >
               <option value="">
@@ -283,17 +303,23 @@ export const InspectorBody = memo(function InspectorBody({
                 </option>
               ))}
             </Select>
+            {feedback.errors.mode && (
+              <span className="field-error" role="alert">
+                {feedback.errors.mode}
+              </span>
+            )}
           </div>
 
           <SessionOverridesFields
-            key={resetCount}
             session={session}
             profile={profile}
             agent={agent}
             runtime={runtime}
             running={running}
             idPrefix="ws-insp"
+            ref={fieldsRef}
             onPatch={onPatchSession}
+            onSaveStateChange={feedback.notifyExternalState}
           />
         </section>
       )}

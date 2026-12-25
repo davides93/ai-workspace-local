@@ -1,4 +1,4 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useApi, useOptionalApi } from "../../shared/api/context";
 import type {
@@ -156,13 +156,6 @@ export function useRenameSession() {
   });
 }
 
-/** A save that failed is reported by the start waiting for it, else here: once either way. */
-function reportRunWrite(qc: QueryClient) {
-  return (error: unknown, v: { id: string; patch?: SessionPatchInput }) => {
-    if (!claimRunFailure(qc, v, error)) toast(errorMessage(error), "crit");
-  };
-}
-
 /** Switches the model of an open conversation (`null`: back to the agent's own); the next runs use it. */
 export function useSetSessionProfile() {
   const api = useApi();
@@ -171,7 +164,8 @@ export function useSetSessionProfile() {
     mutationKey: RUN_WRITE_KEY,
     mutationFn: (v: { id: string; profile: string | null }) =>
       inSessionOrder(qc, v.id, () => api.setSessionProfile(v.id, v.profile)),
-    onError: reportRunWrite(qc),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -179,6 +173,8 @@ export function useSetSessionProfile() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render their own errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 
@@ -242,7 +238,8 @@ export function useSetSessionMode() {
     mutationKey: RUN_WRITE_KEY,
     mutationFn: (v: { id: string; mode: PolicyMode | null }) =>
       inSessionOrder(qc, v.id, () => api.setSessionMode(v.id, v.mode)),
-    onError: reportRunWrite(qc),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -250,6 +247,8 @@ export function useSetSessionMode() {
       );
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render their own errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 
@@ -262,7 +261,10 @@ export function useSetSessionRoutingMode() {
     // A queue of its own: the running answer reads the routing as it goes, a restriction must not wait for other saves.
     mutationFn: (v: { id: string; routingMode: RoutingMode | null }) =>
       inSessionOrder(qc, `${v.id}/routing`, () => api.setSessionRoutingMode(v.id, v.routingMode)),
-    onError: reportRunWrite(qc),
+    // Nothing else shows this failure when no start is waiting for it.
+    onError: (error, v) => {
+      if (!claimRunFailure(qc, v, error)) toast(errorMessage(error), "crit");
+    },
     onSuccess: (s) => {
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) =>
@@ -281,12 +283,16 @@ export function usePatchSession() {
     mutationKey: RUN_WRITE_KEY,
     mutationFn: (v: { id: string; patch: SessionPatchInput }) =>
       inSessionOrder(qc, v.id, () => api.patchSession(v.id, v.patch)),
-    onError: reportRunWrite(qc),
+    // A start waiting for this save reports the failure in its own words.
+    onError: (error, v) => void claimRunFailure(qc, v, error),
     onSuccess: (s) => {
+      // Temporary chats are not in the list: their controls read the detail.
       qc.setQueryData<Session>(qk.sessions.detail(s.id), s);
       qc.setQueryData<Session[]>(qk.sessions.list(), (list) => list?.map((x) => (x.id === s.id ? s : x)));
       void qc.invalidateQueries({ queryKey: qk.sessions.all() });
     },
+    // Session controls render their own errors: skip the duplicate global toast.
+    meta: { handled: true },
   });
 }
 
