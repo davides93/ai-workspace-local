@@ -17,6 +17,7 @@ pub use browser_live::{Frame as BrowserFrame, HumanInput as BrowserInput, LiveSt
 pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserViewStatus};
 pub mod channels;
 pub mod chat_io;
+mod client_limiter;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
@@ -388,6 +389,10 @@ pub(crate) struct Inner {
     pub runs: Mutex<HashMap<String, RunHandle>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
     pub turn_thinking: Mutex<HashMap<String, ThinkingMode>>,
+    /// Web search mode chosen for a user message, reused on edit/regenerate/retry when not overridden.
+    pub turn_web_search: Mutex<HashMap<String, WebSearchMode>>,
+    /// Knowledge base collection IDs chosen for a user message, reused on edit/regenerate/retry when not overridden.
+    pub turn_knowledge: Mutex<HashMap<String, Vec<String>>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
@@ -396,6 +401,9 @@ pub(crate) struct Inner {
     pub reflecting: Mutex<HashSet<String>>,
     /// A background pass that computes memory embeddings is running (see `memory`).
     pub embedding_busy: std::sync::atomic::AtomicBool,
+    /// Set when new or edited rows arrive while an embedding pass is already running, so the active
+    /// pass restarts from cursor 0 before exiting (see `memory`).
+    pub embedding_dirty: std::sync::atomic::AtomicBool,
     /// An embedding provider that replaces the adviser's choice (see `Engine::use_embedder`).
     pub embedder_override: RwLock<Option<memory::EmbedTarget>>,
     /// Indexing jobs of the knowledge base (see `kb`).
@@ -640,6 +648,7 @@ impl Engine {
             session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
+            embedding_dirty: Default::default(),
             embedder_override: Default::default(),
             kb_jobs: Default::default(),
             bus,
@@ -659,6 +668,8 @@ impl Engine {
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
             turn_thinking: Default::default(),
+            turn_web_search: Default::default(),
+            turn_knowledge: Default::default(),
             secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
@@ -2625,30 +2636,25 @@ impl Engine {
     /// Exports all user sessions and their ordered messages into one portable JSON file.
     /// Excludes internal proactive sessions by default; archived sessions are included only when requested.
     pub fn export_all_sessions(&self, include_archived: bool) -> Result<ChatExportFile> {
-        let sessions = self.0.store.all_sessions()?;
+        let exported = self.0.store.exportable_sessions_with_messages(include_archived)?;
         let redactor = self.redactor();
-        let mut items = Vec::new();
-        for mut s in sessions {
-            if s.kind == "internal" || s.agent_id.starts_with(proactive::PROACTIVE_PREFIX) {
-                continue;
-            }
-            if !include_archived && s.archived_at.is_some() {
-                continue;
-            }
-            s.title = redactor.apply(&s.title);
-            let msgs = chat_io::redact_messages(&redactor, self.0.store.messages(&s.id)?);
-            items.push((s, msgs));
-        }
+        let items = exported
+            .into_iter()
+            .map(|(mut s, msgs)| {
+                s.title = redactor.apply(&s.title);
+                let msgs = chat_io::redact_messages(&redactor, msgs);
+                (s, msgs)
+            })
+            .collect();
         chat_io::export_bulk(items)
     }
     /// Imports chats from portable workspace JSON, Open WebUI JSON (standard or legacy), or ChatGPT JSON.
     /// Validates JSON before writing, assigns fresh IDs, binds to the chosen or default agent, and persists
-    /// each session + its messages in one SQLite transaction so FTS5 indexes them automatically.
+    /// all sessions + their messages in one SQLite transaction with per-session savepoints so FTS5 indexes them automatically.
     pub fn import_sessions(&self, req: &ChatImportRequest) -> Result<ChatImportReport> {
         let target_agent = self.resolve_import_agent(req.agent_id.as_deref())?;
         let batch = chat_io::parse_import_payload(&req.content)?;
-        let report = chat_io::materialize_and_persist(batch, &target_agent, |s, msgs| self.0.store.import_session_with_messages(s, msgs));
-        Ok(report)
+        chat_io::materialize_and_persist_batch(batch, &target_agent, |items| self.0.store.import_sessions_with_messages(items))
     }
     fn resolve_import_agent(&self, requested: Option<&str>) -> Result<String> {
         if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
@@ -2741,12 +2747,15 @@ impl Engine {
 
     /// Snapshots the replaced tail, edits a persisted user message in place, truncates later rows,
     /// invalidates any stale compaction checkpoint, and starts a new run without duplicating the user bubble.
+    #[allow(clippy::too_many_arguments)]
     pub async fn edit_message(
         &self,
         session_id: &str,
         message_id: &str,
         content: String,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
         self.0.store.session(session_id)?;
@@ -2777,18 +2786,24 @@ impl Engine {
         }
         self.0.store.invalidate_compaction_checkpoint_from(session_id, user_seq)?;
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(message_id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(message_id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(message_id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             updated.content.clone(),
             updated.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((user_seq, updated)),
         )
@@ -2803,6 +2818,8 @@ impl Engine {
         session_id: &str,
         message_id: &str,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
         self.0.store.session(session_id)?;
@@ -2825,18 +2842,24 @@ impl Engine {
             self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(&anchor_msg.id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((anchor_seq, anchor_msg)),
         )
@@ -2845,7 +2868,14 @@ impl Engine {
 
     /// Removes trailing `aiw.run_error` rows and incomplete assistant/tool output after the last user prompt,
     /// invalidates any stale compaction checkpoint, and restarts the last user prompt in place.
-    pub async fn retry_run(&self, session_id: &str, thinking: Option<ThinkingMode>, origin: Option<RunOrigin>) -> Result<String> {
+    pub async fn retry_run(
+        &self,
+        session_id: &str,
+        thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
+        origin: Option<RunOrigin>,
+    ) -> Result<String> {
         self.0.store.session(session_id)?;
         self.ensure_no_active_run(session_id)?;
         let msgs = self.0.store.messages_with_seq(session_id, 0)?;
@@ -2863,18 +2893,24 @@ impl Engine {
             self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(&anchor_msg.id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((anchor_seq, anchor_msg)),
         )
@@ -3128,6 +3164,19 @@ impl Engine {
             return evs;
         }
         self.0.store.events(run_id).unwrap_or_default()
+    }
+    /// Events of a run with `seq >= from_seq` and whether the run is already finished.
+    /// Active runs read the unseen slice and `done` flag atomically under `self.0.runs`;
+    /// temporary sessions and SQLite only hold finished runs, so they return `done = true`.
+    pub fn run_events_from(&self, run_id: &str, from_seq: u64) -> (Vec<SeqEvent>, bool) {
+        if let Some(h) = self.0.runs.lock().unwrap().get(run_id) {
+            let start = h.events.partition_point(|e| e.seq < from_seq);
+            return (h.events[start..].to_vec(), h.done);
+        }
+        if let Some(evs) = self.0.temporary.lock().unwrap().run_events_from(run_id, from_seq) {
+            return (evs, true);
+        }
+        (self.0.store.events_from(run_id, from_seq).unwrap_or_default(), true)
     }
     /// The screenshots tools produced in the runs of a session, oldest first. Events come from memory
     /// or the database (so they survive a restart); the total is capped at
@@ -3768,7 +3817,11 @@ impl Engine {
         // alternatives for the fallback.
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
-        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image);
+        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image)
+            || existing_user_msg
+                .as_ref()
+                .and_then(|(_, msg)| msg.attachments.as_ref())
+                .is_some_and(|atts| atts.iter().any(|a| a.kind == aiw_core::api::AttachmentKind::Image));
         let (mut profile, route_plan) = match (&chosen, &routed) {
             (Some(id), _) => {
                 self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
@@ -3853,7 +3906,18 @@ impl Engine {
         // refused above, and the registration keeps it out while a PDF is read); the guard drops the
         // handle again if this fails.
         let (attached, attached_files) = if let Some((_, ref existing)) = existing_user_msg {
-            (existing.attachments.clone().unwrap_or_default(), Vec::new())
+            let attached = existing.attachments.clone().unwrap_or_default();
+            let attached_files = if attached.is_empty() {
+                Vec::new()
+            } else if is_temporary {
+                self.load_attachment_files(session_id, &attached, vision)
+            } else {
+                let eng = self.clone();
+                let sid = session_id.to_string();
+                let atts = attached.clone();
+                tokio::task::spawn_blocking(move || eng.load_attachment_files(&sid, &atts, vision)).await.map_err(Error::other)?
+            };
+            (attached, attached_files)
         } else {
             self.save_attachments(session_id, files, vision).await?
         };
@@ -3933,6 +3997,9 @@ impl Engine {
         if let Some(t) = thinking {
             self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
         }
+        if let Some(ws) = web_search {
+            self.0.turn_web_search.lock().unwrap().insert(user_msg.id.clone(), ws);
+        }
         if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
             h.user_msg_seq = Some(user_msg_seq);
         }
@@ -3973,6 +4040,7 @@ impl Engine {
                 .collect()
         };
         if !turn_knowledge.is_empty() {
+            self.0.turn_knowledge.lock().unwrap().insert(user_msg.id.clone(), turn_knowledge.clone());
             run_input.knowledge_collections = Some(turn_knowledge);
         }
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
@@ -5170,15 +5238,12 @@ impl Engine {
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
-        adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
-        hooks: aiw_runtimes::PrivacyHooks,
+        opts: aiw_runtimes::BackendOptions<'_>,
     ) -> Result<Arc<dyn ChatBackend>> {
         if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
             return Err(self.cloud_egress_blocked_error(runtime_id));
         }
-        self.0.runtimes.backend_for_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, hooks).await
+        self.0.runtimes.backend_for_with_privacy(runtime_id, model, opts).await
     }
 
     /// Centralized backend-opening guard with default privacy hooks.
@@ -5190,7 +5255,18 @@ impl Engine {
         adapters: &[aiw_core::api::AdapterRef],
         gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, aiw_runtimes::PrivacyHooks::default()).await
+        self.open_backend_with_privacy(
+            runtime_id,
+            model,
+            aiw_runtimes::BackendOptions {
+                ctx,
+                adapters,
+                gpu_layers,
+                hooks: aiw_runtimes::PrivacyHooks::default(),
+                restart_policy: aiw_runtimes::RestartPolicy::Normal,
+            },
+        )
+        .await
     }
 
     /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.

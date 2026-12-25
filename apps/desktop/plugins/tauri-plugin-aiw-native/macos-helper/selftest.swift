@@ -47,43 +47,41 @@ func runSelfTest() {
     check(afmFit(system: "s", turns: [], prompt: String(repeating: "p", count: 60000), budget: 800).prompt.count < 3000, "fit clips a huge prompt")
 
     #if canImport(FoundationModels)
-    if #available(macOS 26.0, *) {
-        let specs = decode([AFMToolSpec].self, """
-        [{"name":"fs.read_file","description":"Legge un file.\\nSeconda riga","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Percorso"},"max":{"type":"integer"}},"required":["path"]}},
-         {"name":"render_ui","description":"Mostra una UI","parameters":{"type":"object","properties":{"surfaceId":{"type":"string"},"components":{"type":"array","items":{"type":"object"}}},"required":["surfaceId","components"]}},
-         {"name":"pick","description":"Sceglie","parameters":{"type":"object","properties":{"mode":{"type":"string","enum":["a","b"]},"opt":{"anyOf":[{"type":"string"},{"type":"null"}]},"nested":{"type":"object","properties":{"deep":{"type":"object","properties":{"deeper":{"type":"object","properties":{"deepest":{"type":"object","properties":{"x":{"type":"string"}}}}}}}}}},"required":["mode"]}},
-         {"name":"todo","description":"Piano","parameters":{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","done"]}},"required":["content","status"]}}},"required":["todos"]}},
-         {"name":"noargs","description":"Niente argomenti","parameters":{"type":"object","properties":{}}},
-         {"name":"freeform","description":"Oggetto libero","parameters":{"type":"object","additionalProperties":true}},
-         {"name":"fs.read_file","description":"Duplicato","parameters":null}]
-        """)
-        let set = AFMToolSet(specs, collector: AFMCollector())
-        check(set.tools.count == 7 && set.skipped.isEmpty, "every tool gets a schema (\(set.tools.count) tools, skipped \(set.skipped))")
-        check(Set(set.tools.map { $0.name }).count == set.tools.count, "model-side names are unique")
-        check(set.tool(named: "fs.read_file")?.name == "fs_read_file", "original name maps to the sanitised one")
-        if let ui = set.tool(named: "render_ui"), case .object(let props) = ui.shape, case .array(.jsonString)? = props["components"] {
-            check(true, "free-form array items are JSON strings")
-        } else { check(false, "free-form array items are JSON strings") }
-        if let f = set.tool(named: "freeform"), case .wrapper = f.shape { check(true, "free-form object is wrapped") } else { check(false, "free-form object is wrapped") }
-        check(set.estimatedTokens > 0, "tool tokens estimated")
+    let specs = decode([AFMToolSpec].self, """
+    [{"name":"fs.read_file","description":"Legge un file.\\nSeconda riga","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Percorso"},"max":{"type":"integer"}},"required":["path"]}},
+     {"name":"render_ui","description":"Mostra una UI","parameters":{"type":"object","properties":{"surfaceId":{"type":"string"},"components":{"type":"array","items":{"type":"object"}}},"required":["surfaceId","components"]}},
+     {"name":"pick","description":"Sceglie","parameters":{"type":"object","properties":{"mode":{"type":"string","enum":["a","b"]},"opt":{"anyOf":[{"type":"string"},{"type":"null"}]},"nested":{"type":"object","properties":{"deep":{"type":"object","properties":{"deeper":{"type":"object","properties":{"deepest":{"type":"object","properties":{"x":{"type":"string"}}}}}}}}}},"required":["mode"]}},
+     {"name":"todo","description":"Piano","parameters":{"type":"object","properties":{"todos":{"type":"array","items":{"type":"object","properties":{"content":{"type":"string"},"status":{"type":"string","enum":["pending","done"]}},"required":["content","status"]}}},"required":["todos"]}},
+     {"name":"noargs","description":"Niente argomenti","parameters":{"type":"object","properties":{}}},
+     {"name":"freeform","description":"Oggetto libero","parameters":{"type":"object","additionalProperties":true}},
+     {"name":"fs.read_file","description":"Duplicato","parameters":null}]
+    """)
+    let set = AFMToolSet(specs, collector: AFMCollector())
+    check(set.tools.count == 7 && set.skipped.isEmpty, "every tool gets a schema (\(set.tools.count) tools, skipped \(set.skipped))")
+    check(Set(set.tools.map { $0.name }).count == set.tools.count, "model-side names are unique")
+    check(set.tool(named: "fs.read_file")?.name == "fs_read_file", "original name maps to the sanitised one")
+    if let ui = set.tool(named: "render_ui"), case .object(let props) = ui.shape, case .array(.jsonString)? = props["components"] {
+        check(true, "free-form array items are JSON strings")
+    } else { check(false, "free-form array items are JSON strings") }
+    if let f = set.tool(named: "freeform"), case .wrapper = f.shape { check(true, "free-form object is wrapped") } else { check(false, "free-form object is wrapped") }
+    check(set.estimatedTokens > 0, "tool tokens estimated")
 
-        // Transcript: instructions, a user turn, a call with its result, an answer, an unanswered call.
-        let history = decode([AFMTurn].self, """
-        [{"role":"user","text":"Cosa c'è qui?"},
-         {"role":"assistant","text":"","toolCalls":[{"id":"c1","name":"fs.read_file","arguments":"{\\"path\\": \\"a.md\\"}"}]},
-         {"role":"tool","id":"c1","name":"fs.read_file","text":"contenuto"},
-         {"role":"assistant","text":"C'è un file."},
-         {"role":"user","text":"E poi?"},
-         {"role":"assistant","text":"","toolCalls":[{"id":"c2","name":"fs.read_file","arguments":"{}"}]}]
-        """)
-        let tr = afmBuildTranscript(system: "Sei utile.", turns: history, tools: set)
-        // instructions, prompt, toolCalls, toolOutput, response, prompt  (c2 has no result: left out)
-        check(tr.count == 6, "transcript has the expected entries (\(tr.count))")
-        if tr.count == 6 {
-            if case .instructions(let i) = tr[0] { check(i.toolDefinitions.count == 7, "instructions carry the tool definitions") } else { check(false, "first entry is instructions") }
-            if case .toolCalls(let c) = tr[2] { check(c.first?.toolName == "fs_read_file", "history call uses the model-side name") } else { check(false, "third entry is a tool call") }
-            if case .toolOutput = tr[3] { check(true, "result follows its call") } else { check(false, "fourth entry is the tool output") }
-        }
+    // Transcript: instructions, a user turn, a call with its result, an answer, an unanswered call.
+    let history = decode([AFMTurn].self, """
+    [{"role":"user","text":"Cosa c'è qui?"},
+     {"role":"assistant","text":"","toolCalls":[{"id":"c1","name":"fs.read_file","arguments":"{\\"path\\": \\"a.md\\"}"}]},
+     {"role":"tool","id":"c1","name":"fs.read_file","text":"contenuto"},
+     {"role":"assistant","text":"C'è un file."},
+     {"role":"user","text":"E poi?"},
+     {"role":"assistant","text":"","toolCalls":[{"id":"c2","name":"fs.read_file","arguments":"{}"}]}]
+    """)
+    let tr = afmBuildTranscript(system: "Sei utile.", turns: history, tools: set)
+    // instructions, prompt, toolCalls, toolOutput, response, prompt  (c2 has no result: left out)
+    check(tr.count == 6, "transcript has the expected entries (\(tr.count))")
+    if tr.count == 6 {
+        if case .instructions(let i) = tr[0] { check(i.toolDefinitions.count == 7, "instructions carry the tool definitions") } else { check(false, "first entry is instructions") }
+        if case .toolCalls(let c) = tr[2] { check(c.first?.toolName == "fs_read_file", "history call uses the model-side name") } else { check(false, "third entry is a tool call") }
+        if case .toolOutput = tr[3] { check(true, "result follows its call") } else { check(false, "fourth entry is the tool output") }
     }
     #endif
 

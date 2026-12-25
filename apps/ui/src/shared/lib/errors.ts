@@ -1,9 +1,6 @@
+import { translateApiError } from "../api/errors";
 import { ApiError } from "../api/http";
-import { type MessageKey, type Params, t } from "../i18n";
-
-const CODE_MESSAGES: Record<string, MessageKey> = {
-  cloud_egress_blocked: "error.cloud_egress_blocked",
-};
+import { t } from "../i18n";
 
 /** Human readable message of anything that was thrown. */
 export function errorMessage(e: unknown): string {
@@ -18,13 +15,9 @@ export function errorMessage(e: unknown): string {
   ) {
     return t("common.error_timeout");
   }
-  if (e instanceof ApiError && e.code && e.code in CODE_MESSAGES) {
-    const params: Params = {};
-    for (const [k, v] of Object.entries(e.params ?? {})) {
-      if (typeof v === "string" || typeof v === "number") params[k] = v;
-      else if (v !== null && v !== undefined) params[k] = String(v);
-    }
-    return t(CODE_MESSAGES[e.code], params);
+  if (e instanceof ApiError) {
+    const translated = translateApiError(e.code, e.params, e.message);
+    if (translated) return translated;
   }
   if (e instanceof Error && e.message) return e.message;
   if (typeof e === "string" && e) return e;

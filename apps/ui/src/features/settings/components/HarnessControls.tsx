@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ConfigView } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { isCloudModelsBlocked } from "../../../shared/lib/routing";
 import { Button, Pill } from "../../../shared/ui";
 import { useProactiveTick } from "../../inbox/api";
 import type { WritableLayer } from "../model/config";
@@ -21,7 +22,7 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
   const mode = values["routing.mode"] ?? "local_only";
   const level = values["proactive.level"] ?? "off";
   const local = mode === "local_only";
-  const restricted = values["privacy.allow_cloud_models"] === false || values["privacy.local_only"] === true;
+  const restricted = isCloudModelsBlocked(view);
   const busy = pending || tick.isPending;
   const result = tick.data;
   return (

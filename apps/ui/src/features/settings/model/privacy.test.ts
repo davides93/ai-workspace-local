@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest";
-import type { RuntimeInfo } from "../../../shared/api/types";
+import type { ConfigView, RuntimeInfo } from "../../../shared/api/types";
 import {
   cloudImagePolicy,
   cloudMaskingMode,
   cloudPrivacySummary,
+  isCloudImagePolicyBlocked,
+  isCloudMaskingBlocked,
   isExternalRuntime,
   isLocalOnly,
   isLoopbackEndpoint,
   isMaskingActiveForRuntime,
   localOnlyWrites,
   privacyLines,
+  workspaceCloudImageCeiling,
+  workspaceCloudMaskingCeiling,
 } from "./privacy";
 
 const local = {
@@ -146,5 +150,40 @@ describe("Solo locale", () => {
     expect(
       isMaskingActiveForRuntime(remoteRuntime({ id: "aiw-peer", endpoint: "http://192.168.1.42:7777/v1" }), eff),
     ).toBe(false);
+  });
+
+  it("enforces workspace tighten-only ceilings for cloud masking and cloud image policy", () => {
+    const makeCfg = (ws: Record<string, unknown>): ConfigView => ({
+      layers: [
+        { name: "defaults", values: {} },
+        { name: "global", values: {} },
+        { name: "device", values: {} },
+        { name: "workspace", values: ws },
+      ],
+      effective: {},
+      schema: { type: "object", properties: {} },
+    });
+
+    expect(workspaceCloudMaskingCeiling(undefined)).toBeNull();
+    expect(workspaceCloudMaskingCeiling(makeCfg({}))).toBeNull();
+    expect(workspaceCloudMaskingCeiling(makeCfg({ "privacy.cloud_masking_mode": "strict" }))).toBe("strict");
+    expect(isCloudMaskingBlocked("strict", "strict")).toBe(false);
+    expect(isCloudMaskingBlocked("mask", "strict")).toBe(true);
+    expect(isCloudMaskingBlocked("off", "strict")).toBe(true);
+    expect(isCloudMaskingBlocked("strict", "mask")).toBe(false);
+    expect(isCloudMaskingBlocked("mask", "mask")).toBe(false);
+    expect(isCloudMaskingBlocked("off", "mask")).toBe(true);
+    expect(isCloudMaskingBlocked("off", "off")).toBe(false);
+
+    expect(workspaceCloudImageCeiling(makeCfg({}))).toBeNull();
+    expect(workspaceCloudImageCeiling(makeCfg({ "privacy.cloud_image_policy": "strip" }))).toBe("strip");
+    expect(isCloudImagePolicyBlocked("block", "strip")).toBe(false);
+    expect(isCloudImagePolicyBlocked("strip", "strip")).toBe(false);
+    expect(isCloudImagePolicyBlocked("ask", "strip")).toBe(true);
+    expect(isCloudImagePolicyBlocked("allow", "strip")).toBe(true);
+    expect(isCloudImagePolicyBlocked("strip", "block")).toBe(true);
+    expect(isCloudImagePolicyBlocked("allow", "ask")).toBe(true);
+    expect(isCloudImagePolicyBlocked("ask", "ask")).toBe(false);
+    expect(isCloudImagePolicyBlocked("allow", "allow")).toBe(false);
   });
 });

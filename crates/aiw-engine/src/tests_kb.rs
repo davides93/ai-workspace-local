@@ -380,6 +380,25 @@ async fn a_job_can_be_cancelled_and_nothing_is_left_half_done() {
     assert_eq!(e.kb_status().jobs[0].id, r.job.id);
 }
 
+/// Uploaded files are already in memory, so preparing them never suspends: the job must yield on its
+/// own between files, or a cancellation asked while it runs is only seen after the last one.
+#[tokio::test]
+async fn an_upload_job_can_be_cancelled_while_it_is_running() {
+    let (e, _d, _w) = engine(vec![]).await;
+    let c = col(&e, "Annulla in corso");
+    let files: Vec<_> = (0..8).map(|i| up(&format!("n{i}.txt"), format!("nota numero {i}").as_bytes())).collect();
+    let r = e.kb_add(&c.id, KbAddBody { files: Some(files), path: None }, true).await.unwrap();
+    while e.kb_job(&r.job.id).is_some_and(|j| j.state == "running" && j.current.is_none()) {
+        tokio::task::yield_now().await;
+    }
+    e.kb_cancel(&r.job.id).unwrap();
+    e.kb_wait_idle().await;
+    let job = e.kb_job(&r.job.id).unwrap();
+    assert_eq!(job.state, "cancelled", "{job:?}");
+    assert!(job.done > 0 && job.done < 8, "the files already prepared stay, the others are not read: {job:?}");
+    assert_eq!(e.kb_documents(&c.id).unwrap().len(), job.added);
+}
+
 #[tokio::test]
 async fn multi_document_batch_ingestion_preserves_counters_and_flushes_on_cancel() {
     let (e, _d, _w) = engine(vec![]).await;
