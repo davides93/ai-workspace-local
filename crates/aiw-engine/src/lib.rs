@@ -2636,30 +2636,25 @@ impl Engine {
     /// Exports all user sessions and their ordered messages into one portable JSON file.
     /// Excludes internal proactive sessions by default; archived sessions are included only when requested.
     pub fn export_all_sessions(&self, include_archived: bool) -> Result<ChatExportFile> {
-        let sessions = self.0.store.all_sessions()?;
+        let exported = self.0.store.exportable_sessions_with_messages(include_archived)?;
         let redactor = self.redactor();
-        let mut items = Vec::new();
-        for mut s in sessions {
-            if s.kind == "internal" || s.agent_id.starts_with(proactive::PROACTIVE_PREFIX) {
-                continue;
-            }
-            if !include_archived && s.archived_at.is_some() {
-                continue;
-            }
-            s.title = redactor.apply(&s.title);
-            let msgs = chat_io::redact_messages(&redactor, self.0.store.messages(&s.id)?);
-            items.push((s, msgs));
-        }
+        let items = exported
+            .into_iter()
+            .map(|(mut s, msgs)| {
+                s.title = redactor.apply(&s.title);
+                let msgs = chat_io::redact_messages(&redactor, msgs);
+                (s, msgs)
+            })
+            .collect();
         chat_io::export_bulk(items)
     }
     /// Imports chats from portable workspace JSON, Open WebUI JSON (standard or legacy), or ChatGPT JSON.
     /// Validates JSON before writing, assigns fresh IDs, binds to the chosen or default agent, and persists
-    /// each session + its messages in one SQLite transaction so FTS5 indexes them automatically.
+    /// all sessions + their messages in one SQLite transaction with per-session savepoints so FTS5 indexes them automatically.
     pub fn import_sessions(&self, req: &ChatImportRequest) -> Result<ChatImportReport> {
         let target_agent = self.resolve_import_agent(req.agent_id.as_deref())?;
         let batch = chat_io::parse_import_payload(&req.content)?;
-        let report = chat_io::materialize_and_persist(batch, &target_agent, |s, msgs| self.0.store.import_session_with_messages(s, msgs));
-        Ok(report)
+        chat_io::materialize_and_persist_batch(batch, &target_agent, |items| self.0.store.import_sessions_with_messages(items))
     }
     fn resolve_import_agent(&self, requested: Option<&str>) -> Result<String> {
         if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
