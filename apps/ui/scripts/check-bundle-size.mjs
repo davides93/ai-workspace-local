@@ -129,15 +129,15 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
     if (leaked.length > 0) {
       problems.push(`${dir}: unexpected mock/scenario chunk(s) emitted in production build: ${leaked.join(", ")}`);
     }
+    const katexChunks = m.relFiles.filter((f) => /^katex-.+\.js$/i.test(path.basename(f)));
+    if (katexChunks.length > 1) {
+      problems.push(`${dir}: duplicate KaTeX chunks emitted in production build: ${katexChunks.join(", ")}`);
+    }
     const leakedSelectors = LAZY_OVERLAY_CSS_SELECTORS.filter((sel) => hasCssSelectorRule(m.entryCssContent, sel));
     if (leakedSelectors.length > 0) {
       problems.push(
         `${dir}: lazy overlay CSS selector(s) leaked into entry index-*.css: ${leakedSelectors.join(", ")}`,
       );
-    }
-    const katexChunks = m.relFiles.filter((f) => /^katex-.+\.js$/i.test(path.basename(f)));
-    if (katexChunks.length > 1) {
-      problems.push(`${dir}: duplicate KaTeX chunks emitted in production build: ${katexChunks.join(", ")}`);
     }
   }
 }

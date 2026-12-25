@@ -29,6 +29,7 @@ export function SimpleFirstRunPanel({
   profile,
   device,
   followsAdviser,
+  selectedAgentId,
   onDismiss,
 }: {
   state: SimpleFirstRun;
@@ -38,6 +39,8 @@ export function SimpleFirstRunPanel({
   device?: SystemInfo["device"];
   /** The default agent's profile is `auto:*`: it picks up the downloaded model by itself. */
   followsAdviser?: boolean;
+  /** Selected assistant ID from the chat sidebar (falls back to `simpleAgentId`). */
+  selectedAgentId?: string;
   onDismiss?: () => void;
 }) {
   const [, setMode] = useUiMode();
@@ -51,7 +54,9 @@ export function SimpleFirstRunPanel({
   const [failure, setFailure] = useState<string | null>(null);
   const started = useRef(false);
 
-  const agentId = simpleAgentId(agents.data ?? [], config.data?.effective["agent.default"]);
+  const list = agents.data ?? [];
+  const chosenAgent = selectedAgentId && list.some((a) => a.id === selectedAgentId) ? selectedAgentId : undefined;
+  const agentId = chosenAgent ?? simpleAgentId(list, config.data?.effective["agent.default"]);
   const rec = state.kind === "prepare" ? state.model : undefined;
   const job = rec ? downloads.data?.find((d) => d.model_id === rec.id && isActiveDownload(d)) : undefined;
   const lastJob = rec ? downloads.data?.find((d) => d.model_id === rec.id) : undefined;

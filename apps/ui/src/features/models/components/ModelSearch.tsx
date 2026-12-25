@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { setQuery, useQueryParams } from "../../../app/router";
 import type { ModelProviderInfo, RemoteModel } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
-import { Button, EmptyState, Field, Input, Segmented, Select, Skeleton } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { Button, EmptyState, Field, Input, LiveStatus, Segmented, Select, Skeleton } from "../../../shared/ui";
 import { useModelSearch } from "../api";
 import { exactRef, formatOptions, parseSort, sortOptionsFor, stubModel } from "../model/providers";
 import { useQueryText } from "../useQueryText";
@@ -33,9 +34,23 @@ export function ModelSearch({
   const items = useMemo(() => search.data?.pages.flatMap((p) => p.items) ?? [], [search.data]);
   const exact = exactRef(provider, q);
   const formats = formatOptions(info);
+  const countText =
+    items.length > 0
+      ? `${items.length} ${items.length === 1 ? t("models.risultato") : t("models.risultati")}${search.hasNextPage ? t("models.finora") : ""}`
+      : "";
+  const emptyTitle = q ? t("models.nessun_risultato_per", { q }) : t("models.nessun_modello_da_mostrare");
+  const rawStatus = search.isPending
+    ? t("models.caricamento_dei_risultati")
+    : search.isSuccess
+      ? items.length === 0
+        ? emptyTitle
+        : countText
+      : "";
+  const statusAnnouncement = useLiveAnnouncement(rawStatus, { delay: 0 });
 
   return (
     <div className="stack stack-lg">
+      <LiveStatus message={statusAnnouncement.message} />
       <div className="mh-toolbar" role="search">
         <Field label={t("models.cerca_modelli")} htmlFor="disc-q" className="mh-search">
           <Input
@@ -70,7 +85,7 @@ export function ModelSearch({
       </div>
 
       {search.isPending && (
-        <div className="mh-grid" role="status" aria-label={t("models.caricamento_dei_risultati")}>
+        <div className="mh-grid" aria-busy="true">
           {Array.from({ length: 6 }, (_, i) => (
             <Skeleton key={i} height={168} className="skeleton-card" />
           ))}
@@ -107,10 +122,7 @@ export function ModelSearch({
             ))}
           </div>
           <div className="row mh-more">
-            <span className="faint text-sm" role="status" aria-live="polite">
-              {items.length} {items.length === 1 ? t("models.risultato") : t("models.risultati")}
-              {search.hasNextPage ? t("models.finora") : ""}
-            </span>
+            <span className="faint text-sm">{countText}</span>
             {search.hasNextPage && (
               <Button icon="down" onClick={() => void search.fetchNextPage()} disabled={search.isFetchingNextPage}>
                 {search.isFetchingNextPage ? t("models.carico") : t("models.carica_altri")}

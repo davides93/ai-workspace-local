@@ -29,7 +29,7 @@ describe("InboxView automation hub", () => {
 
     // Suggestions tab shows briefing, proposals, and a single compact Workflows link — not TasksPanel, AutomationSafetyBar, or ScheduledRoutinesPanel.
     expect(await screen.findByLabelText("Da guardare")).toBeInTheDocument();
-    expect(screen.queryByRole("status", { name: "Sicurezza in background" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Sicurezza in background" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Lavori in background" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Routine programmate" })).toBeNull();
 
@@ -39,7 +39,7 @@ describe("InboxView automation hub", () => {
     // Clicking the Background tasks tab updates the route to #/inbox/tasks and mounts AutomationSafetyBar and TasksPanel.
     await user.click(tasksTab);
     expect(location.hash).toBe("#/inbox/tasks");
-    const bar = await screen.findByRole("status", { name: "Sicurezza in background" });
+    const bar = await screen.findByRole("region", { name: "Sicurezza in background" });
     expect(within(bar).getByText("Attiva")).toBeInTheDocument();
     expect(within(bar).getByText("Orario di silenzio spento")).toBeInTheDocument();
     expect(within(bar).getByText("Collegato")).toBeInTheDocument();
@@ -51,7 +51,7 @@ describe("InboxView automation hub", () => {
     await renderApp({ route: "/inbox/tasks", mode: "developer" });
     const tasksTab = await screen.findByRole("tab", { name: /^Lavori in background/ });
     expect(tasksTab).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByRole("status", { name: "Sicurezza in background" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Sicurezza in background" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Lavori in background" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Routine programmate" })).toBeNull();
   });
@@ -66,7 +66,7 @@ describe("InboxView automation hub", () => {
     expect(await screen.findByText("Assistente proattivo fermato dal Kill switch")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /^Lavori in background/ }));
-    const bar = await screen.findByRole("status", { name: "Sicurezza in background" });
+    const bar = await screen.findByRole("region", { name: "Sicurezza in background" });
     expect(within(bar).getByText(/Fermata dal pulsante di emergenza/)).toBeInTheDocument();
     expect(within(bar).queryByText(/impostazioni/i)).toBeNull();
     const resumeBtn = within(bar).getByRole("button", { name: "Riprendi" });

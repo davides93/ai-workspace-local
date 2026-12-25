@@ -3,8 +3,8 @@ import type { KbJob } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
-import { Button, Field, Icon, Input, LiveStatus, Meter } from "../../../shared/ui";
-import { useAddFiles, useAddPath, useCancelJob, useReindex } from "../api";
+import { Button, Field, Icon, LiveStatus, Meter, Textarea } from "../../../shared/ui";
+import { useAddFiles, useAddUrls, useCancelJob, useReindex } from "../api";
 import { isRunning, jobPercent, jobProgressText, jobSummary } from "../model/kb";
 
 interface Props {
@@ -13,18 +13,25 @@ interface Props {
   developer: boolean;
 }
 
-/** Adds files (picker or drag and drop) and, in developer mode, a folder by path; shows the jobs of the collection. */
+/** Adds files (picker or drag and drop) and, in developer mode, lets you reindex; shows the jobs of the collection. */
 export function AddDocuments({ collectionId, jobs, developer }: Props) {
   const add = useAddFiles();
-  const addPath = useAddPath();
+  const addUrls = useAddUrls();
   const reindex = useReindex();
   const cancel = useCancelJob();
   const picker = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [notes, setNotes] = useState<string[]>([]);
-  const [path, setPath] = useState("");
+  const [urlText, setUrlText] = useState("");
   const live = useLiveAnnouncement();
   const { announce } = live;
+  const activeCollectionRef = useRef<string | null>(collectionId);
+  useEffect(() => {
+    activeCollectionRef.current = collectionId;
+    return () => {
+      activeCollectionRef.current = null;
+    };
+  }, [collectionId]);
 
   const prevJobsRef = useRef<{ collectionId: string; states: Map<string, KbJob["state"]> } | null>(null);
   useEffect(() => {
@@ -50,10 +57,12 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
 
   const send = (files: File[]) => {
     if (files.length === 0) return;
+    const targetCollectionId = collectionId;
     add.mutate(
-      { collectionId, files },
+      { collectionId: targetCollectionId, files },
       {
         onSuccess: (r) => {
+          if (activeCollectionRef.current !== targetCollectionId) return;
           setNotes(r.errors);
           if (r.errors.length > 0) {
             announce(`${t("documents.file_lasciati_fuori_n", { n: r.errors.length })}: ${r.errors.join(" ")}`);
@@ -71,6 +80,14 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
   };
   const mine = jobs.filter((j) => j.collection_id === collectionId).slice(0, 3);
   const running = mine.some(isRunning);
+  const parsedUrls = urlText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const submitUrls = () => {
+    if (parsedUrls.length === 0 || addUrls.isPending) return;
+    addUrls.mutate({ collectionId, urls: parsedUrls }, { onSuccess: () => setUrlText("") });
+  };
 
   return (
     <section className="kb-add" aria-label={t("documents.aggiungi_documenti")}>
@@ -121,32 +138,47 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
         </ul>
       )}
 
-      {developer && (
-        <form
-          className="kb-path"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (path.trim()) addPath.mutate({ collectionId, path }, { onSuccess: () => setPath("") });
-          }}
+      <form
+        className="kb-url-card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submitUrls();
+        }}
+      >
+        <Field
+          label={t("documents.aggiungi_pagina_web")}
+          htmlFor="kb-url"
+          hint={t("documents.hint_pagina_web")}
+          error={addUrls.isError ? errorMessage(addUrls.error) : undefined}
         >
-          <Field
-            label={t("documents.aggiungi_una_cartella_o_un")}
-            htmlFor="kb-path"
-            hint={t("documents.percorso_assoluto_ad_esempio_home")}
-            error={addPath.isError ? errorMessage(addPath.error) : undefined}
-          >
-            <Input
-              id="kb-path"
-              mono
-              value={path}
-              placeholder={t("documents.esempio_cartella")}
-              onChange={(e) => setPath(e.target.value)}
+          <div className="kb-url-row">
+            <Textarea
+              id="kb-url"
+              rows={urlText.includes("\n") ? Math.min(4, urlText.split("\n").length) : 1}
+              className="kb-url-input mono"
+              value={urlText}
+              placeholder={t("documents.esempio_url")}
+              onChange={(e) => {
+                setUrlText(e.target.value);
+                if (addUrls.isError) addUrls.reset();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                  e.preventDefault();
+                  submitUrls();
+                }
+              }}
             />
-          </Field>
-          <div className="kb-path-actions">
-            <Button type="submit" icon="file" pending={addPath.isPending} disabled={!path.trim()}>
-              {t("documents.aggiungi_cartella")}
+            <Button type="submit" variant="primary" pending={addUrls.isPending} disabled={parsedUrls.length === 0}>
+              {t("documents.aggiungi_url")}
             </Button>
+          </div>
+        </Field>
+      </form>
+
+      {developer && (
+        <div className="kb-path">
+          <div className="kb-path-actions">
             <Button
               type="button"
               variant="ghost"
@@ -163,7 +195,7 @@ export function AddDocuments({ collectionId, jobs, developer }: Props) {
               {errorMessage(reindex.error)}
             </p>
           )}
-        </form>
+        </div>
       )}
 
       {mine.length > 0 && (
