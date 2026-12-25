@@ -3,6 +3,9 @@
 ## Non rilasciato
 
 - **Chat temporanee: parità completa in memoria e isolamento della memoria salvata.** Override di inferenza e prompt di sistema, esportazione (`json`/`md`/`txt` con segreti oscurati), riprova/rigenera/modifica e cronologia versioni dei turni funzionano ora in memoria sulle chat temporanee senza errori 404 né scritture SQLite (e sopravvivono a «Salva nella cronologia»); i branch temporanei copiano gli allegati in memoria dal padre; i run effimeri non richiamano né aggiornano la memoria persistente.
+- **Accessibilità del selettore documenti nel composer.** Quando il selettore delle raccolte si apre esternamente (per esempio dalla chat vuota), il focus entra automaticamente nell'elenco o nel pulsante «Gestisci documenti» senza che il campo di testo lo riprenda; `Shift+Tab` chiude il popover quando il focus esce dal dialogo e il pulsante di rimozione dei chip rispetta la dimensione minima di 24×24 px (40×40 px su schermi touch).
+- **Chat semplice: nessun avviso di pausa quando l'automazione è spenta.** `ProactiveStrip` non mostra più i banner di batteria, orari di silenzio o budget giornaliero quando `proactive.level` è `off` e non ci sono lavori in background aperti, routine in pausa o workflow pianificati attivi; gli avvisi reali (`workflow_skipped_reason`, kill switch, riepiloghi, proposte, lavori o routine in pausa) e `AutomationSafetyBar` restano invariati.
+- **Barra laterale: pulsante «Altro» in modalità Semplice e icone dei gruppi su tablet.** Il pulsante «Altro» con il badge delle proposte torna sempre visibile nella barra laterale desktop in modalità Semplice (Panoramica, Chat, Assistenti, Modelli e Impostazioni), mentre su tablet (701–1100 px) i gruppi collassati in modalità Sviluppatore mostrano icone distinte, conteggio delle sezioni e tooltip al passaggio del puntatore o da tastiera.
 
 ## 0.5.0-beta.18 - pre-release
 

@@ -17,6 +17,7 @@ pub use browser_live::{Frame as BrowserFrame, HumanInput as BrowserInput, LiveSt
 pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserViewStatus};
 pub mod channels;
 pub mod chat_io;
+mod client_limiter;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
