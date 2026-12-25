@@ -8,7 +8,15 @@ import { MockTransport } from "../api/mock";
 import type { KillResult } from "../api/types";
 import { ToastHost } from "../ui";
 import { qk } from "./keys";
-import { formatKillSummary, SYSTEM_POLL_MS, useConnection, useKill } from "./system";
+import {
+  formatKillSummary,
+  SYSTEM_POLL_MS,
+  TELEMETRY_POLL_MS,
+  useConnection,
+  useKill,
+  useSystemTelemetry,
+} from "./system";
+import { useWorkspaceEvents } from "./workspaceEvents";
 
 function makeClient() {
   return new QueryClient({
@@ -268,5 +276,105 @@ describe("useKill", () => {
     expect(invalidatedKeys).toContainEqual(qk.browser());
     expect(invalidatedKeys).toContainEqual(qk.proactive());
     expect(invalidatedKeys).toContainEqual(qk.sessions.all());
+    expect(invalidatedKeys).toContainEqual(qk.telemetry());
+  });
+});
+
+describe("useSystemTelemetry", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+  });
+
+  it("keeps polling every 3s while SSE is connected and pauses when the tab is hidden or disabled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const qc = makeClient();
+    const api = new MockTransport();
+    let sample = 1;
+    const telemetrySpy = vi.spyOn(api, "telemetry").mockImplementation(async () => ({
+      memory_mb: 65536,
+      available_memory_mb: 40000 - sample++ * 1024,
+      accelerators: [
+        {
+          kind: "cuda",
+          name: "NVIDIA GeForce RTX 4090",
+          memory_mb: 24564,
+          memory_used_mb: 10000 + sample * 1000,
+          memory_free_mb: 14564 - sample * 1000,
+        },
+      ],
+    }));
+
+    // biome-ignore lint/correctness/noComponentHookFactories: test-local component declared inside the test body
+    function Harness({ enabled }: { enabled: boolean }) {
+      const sseLive = useWorkspaceEvents(true);
+      const q = useSystemTelemetry({ enabled });
+      return (
+        <div>
+          <span data-testid="sse">{String(sseLive)}</span>
+          <span data-testid="avail">{q.data?.available_memory_mb ?? "pending"}</span>
+        </div>
+      );
+    }
+
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={api}>
+          <Harness enabled />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId("sse").textContent).toBe("true"));
+    await waitFor(() => expect(telemetrySpy).toHaveBeenCalledTimes(1));
+
+    // Even with SSE connected (MockTransport reports connected), telemetry keeps polling every 3s.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TELEMETRY_POLL_MS + 100);
+    });
+    await waitFor(() => expect(telemetrySpy).toHaveBeenCalledTimes(2));
+
+    // Hiding the tab pauses polling.
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "hidden",
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TELEMETRY_POLL_MS * 2 + 100);
+    });
+    expect(telemetrySpy).toHaveBeenCalledTimes(2);
+
+    // Becoming visible again resumes polling.
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      value: "visible",
+    });
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TELEMETRY_POLL_MS + 100);
+    });
+    await waitFor(() => expect(telemetrySpy.mock.calls.length).toBeGreaterThanOrEqual(3));
+    const countBeforeDisable = telemetrySpy.mock.calls.length;
+
+    // Disabling (e.g. when lost === true) stops polling.
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={api}>
+          <Harness enabled={false} />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TELEMETRY_POLL_MS * 2 + 100);
+    });
+    expect(telemetrySpy).toHaveBeenCalledTimes(countBeforeDisable);
   });
 });

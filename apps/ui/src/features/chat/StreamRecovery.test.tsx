@@ -1,10 +1,25 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "../../shared/api/http";
+import { ApiError, HttpTransport } from "../../shared/api/http";
 import { MockTransport } from "../../shared/api/mock";
 import type { RunSubscriptionCallbacks } from "../../shared/api/transport";
 import type { AgEvent } from "../../shared/api/types";
 import { renderApp } from "../../test-utils/render";
+
+const { invokeMock, listenMock } = vi.hoisted(() => ({
+  invokeMock: vi.fn(),
+  listenMock: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: listenMock,
+}));
+
+import { TauriTransport } from "../../shared/api/tauri";
 
 const box = () => screen.getByRole("textbox", { name: "Messaggio" });
 
@@ -266,5 +281,124 @@ describe("stream reconnect and active-run recovery", () => {
       await new Promise((r) => setTimeout(r, 30));
     });
     expect(screen.getByRole("button", { name: "Ferma" })).toBeInTheDocument();
+  });
+
+  it("manual retryStream reconnects with ?after=<lastSeq> on HttpTransport and resets the cursor on a new run", async () => {
+    class StubEventSource {
+      static instances: StubEventSource[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((e: { data: string; lastEventId: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      closed = false;
+      constructor(public url: string) {
+        StubEventSource.instances.push(this);
+      }
+      emit(seq: number, ev: AgEvent) {
+        this.onmessage?.({ data: JSON.stringify(ev), lastEventId: String(seq) });
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+
+    vi.stubGlobal("EventSource", StubEventSource);
+    try {
+      const api = new MockTransport();
+      const http = new HttpTransport("", null);
+      let activeRunId: string | null = "run_retry_http";
+
+      vi.spyOn(api, "activeRun").mockImplementation(async (sid) => (sid === "ses_pdf" ? activeRunId : null));
+      vi.spyOn(api, "subscribeRun").mockImplementation((runId, onEvent, callbacks) =>
+        http.subscribeRun(runId, onEvent, callbacks),
+      );
+
+      const { user } = await renderApp({ api, route: "/chat/ses_pdf", mode: "simple" });
+      await waitFor(() => expect(StubEventSource.instances).toHaveLength(1));
+      const firstEs = StubEventSource.instances[0];
+      expect(firstEs.url).toBe("/api/runs/run_retry_http/events");
+
+      act(() => {
+        firstEs.onopen?.();
+        firstEs.emit(0, { type: "RUN_STARTED", threadId: "ses_pdf", runId: "run_retry_http" });
+        firstEs.emit(1, { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" });
+        firstEs.emit(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Prima parte " });
+      });
+      expect(await screen.findByText("Prima parte")).toBeInTheDocument();
+
+      // Drop the stream so the reconnecting banner with the manual Retry ("Riprova") button appears.
+      act(() => {
+        firstEs.onerror?.();
+      });
+      const retryBtn = await screen.findByRole("button", { name: "Riprova" });
+      await user.click(retryBtn);
+
+      await waitFor(() => expect(StubEventSource.instances.length).toBeGreaterThanOrEqual(2));
+      const retryEs = StubEventSource.instances[StubEventSource.instances.length - 1];
+      expect(retryEs.url).toBe("/api/runs/run_retry_http/events?after=2");
+
+      // Deliver remaining events including RUN_FINISHED.
+      act(() => {
+        retryEs.onopen?.();
+        retryEs.emit(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "seconda parte" });
+        retryEs.emit(4, { type: "RUN_FINISHED", threadId: "ses_pdf", runId: "run_retry_http" });
+      });
+      expect(await screen.findByText("Prima parte seconda parte")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull());
+
+      // Starting a new run must reset the cursor and omit ?after=.
+      activeRunId = "run_next_http";
+      vi.spyOn(api, "startRun").mockResolvedValue({ run_id: "run_next_http" });
+      await user.type(box(), "Nuovo turno");
+      await user.click(screen.getByRole("button", { name: "Invia" }));
+
+      await waitFor(() =>
+        expect(StubEventSource.instances.some((es) => es.url === "/api/runs/run_next_http/events")).toBe(true),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("manual retryStream invokes aiw_run_events with { runId, after: lastSeq } on TauriTransport", async () => {
+    invokeMock.mockReset();
+    listenMock.mockReset();
+    listenMock.mockResolvedValue(vi.fn());
+
+    const api = new MockTransport();
+    const tauri = new TauriTransport();
+    let capturedCallbacks: RunSubscriptionCallbacks | undefined;
+
+    invokeMock
+      .mockResolvedValueOnce([
+        { seq: 0, event: { type: "RUN_STARTED", threadId: "ses_pdf", runId: "run_retry_tauri" } },
+        { seq: 1, event: { type: "TEXT_MESSAGE_START", messageId: "mt", role: "assistant" } },
+        { seq: 2, event: { type: "TEXT_MESSAGE_CONTENT", messageId: "mt", delta: "Tauri parte 1" } },
+      ])
+      .mockResolvedValueOnce([
+        { seq: 3, event: { type: "TEXT_MESSAGE_CONTENT", messageId: "mt", delta: " + parte 2" } },
+        { seq: 4, event: { type: "RUN_FINISHED", threadId: "ses_pdf", runId: "run_retry_tauri" } },
+      ]);
+
+    vi.spyOn(api, "activeRun").mockImplementation(async (sid) => (sid === "ses_pdf" ? "run_retry_tauri" : null));
+    vi.spyOn(api, "subscribeRun").mockImplementation((runId, onEvent, callbacks) => {
+      capturedCallbacks = callbacks;
+      return tauri.subscribeRun(runId, onEvent, callbacks);
+    });
+
+    const { user } = await renderApp({ api, route: "/chat/ses_pdf", mode: "simple" });
+    expect(await screen.findByText("Tauri parte 1")).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenNthCalledWith(1, "aiw_run_events", { runId: "run_retry_tauri" });
+
+    // Simulate a transport disconnect and click manual Retry ("Riprova").
+    act(() => {
+      capturedCallbacks?.onStatus?.("disconnected", { attempt: 1, maxAttempts: 1 });
+    });
+    const retryBtn = await screen.findByRole("button", { name: "Riprova" });
+    await user.click(retryBtn);
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenNthCalledWith(2, "aiw_run_events", { runId: "run_retry_tauri", after: 2 }),
+    );
+    expect(await screen.findByText("Tauri parte 1 + parte 2")).toBeInTheDocument();
   });
 });

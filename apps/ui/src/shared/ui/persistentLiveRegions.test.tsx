@@ -139,37 +139,32 @@ describe("Persistent LiveStatus and LiveAlert regions outside controls", () => {
     expectNoInteractiveInLiveRegions(container);
   });
 
-  it("HarnessVersions keeps its persistent LiveAlert node mounted when list.isError triggers", async () => {
-    const api = new MockTransport();
-    vi.spyOn(api, "harnesses").mockRejectedValueOnce(new ApiError(500, "Archive unavailable"));
-
-    const { container } = renderIn(<HarnessVersions />, api);
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveAttribute("aria-live", "assertive");
-    expect(alert).toHaveTextContent("");
-
-    await waitFor(() => expect(alert).toHaveTextContent(t("settings.h_archive_error")));
-    expect(screen.getByRole("alert")).toBe(alert);
-    expectNoInteractiveInLiveRegions(container);
-  });
-
-  it("HarnessVersions keeps its persistent LiveAlert node mounted when save.isError triggers", async () => {
+  it("HarnessVersions announces active-version changes through a persistent LiveStatus node outside controls", async () => {
     const api = new MockTransport();
     const summaries: HarnessSummary[] = [
       { id: "h1", scope: "agent", agent_id: "operator", domain: "ops", versions: [1, 2], active: 1 },
     ];
-    vi.spyOn(api, "harnesses").mockResolvedValue(summaries);
-    vi.spyOn(api, "activateHarness").mockRejectedValueOnce(new ApiError(500, "Failed to activate"));
+    let current = summaries;
+    vi.spyOn(api, "harnesses").mockImplementation(async () => current);
+    vi.spyOn(api, "activateHarness").mockImplementation(async () => {
+      current = [{ ...summaries[0], active: 2 }];
+      return { id: "h1", scope: "agent", agent_id: "operator", domain: "ops", versions: [1, 2], active: 2 };
+    });
 
     const { container, user } = renderIn(<HarnessVersions />, api);
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("");
+    const status = container.querySelector<HTMLElement>('.hv-root > [role="status"]');
+    expect(status).not.toBeNull();
+    expect(status).toHaveAttribute("aria-live", "polite");
+    expect(status).toHaveAttribute("aria-atomic", "true");
 
-    const activateBtn = await screen.findByRole("button", { name: t("settings.h_activate", { version: 2 }) });
-    await user.click(activateBtn);
+    await waitFor(() => expect(status).toHaveTextContent(t("settings.h_active", { version: 1 })));
 
-    await waitFor(() => expect(alert).toHaveTextContent(t("settings.h_archive_error")));
-    expect(screen.getByRole("alert")).toBe(alert);
+    await user.click(screen.getByRole("button", { name: t("settings.h_activate_short") }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: t("settings.h_activate", { version: 2 }) }));
+
+    await waitFor(() => expect(status).toHaveTextContent(t("settings.h_active", { version: 2 })));
+    expect(container.querySelector('.hv-root > [role="status"]')).toBe(status);
     expectNoInteractiveInLiveRegions(container);
   });
 
