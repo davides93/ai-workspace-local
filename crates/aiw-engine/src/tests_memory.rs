@@ -1036,7 +1036,13 @@ async fn concurrent_edit_to_already_visited_memory_is_reembedded_before_embed_pe
     assert!(e.memory(&first.id).unwrap().has_embedding, "edited row must be re-embedded before embed_pending returns");
 
     // Verify the stored vector reflects the NEW text ("micio" -> cat axis [1.0, 0.0, 0.0, 0.05]).
-    let vectors = e.0.store.memory_embeddings(&crate::store::MemoryFilter::default(), "temi").unwrap();
-    let first_vec = vectors.into_iter().find(|(id, _)| id == &first.id).unwrap().1;
-    assert_eq!(first_vec, vec![1.0, 0.0, 0.0, 0.05], "re-embedded vector must match updated text");
+    let mut first_vec = None;
+    e.0.store
+        .memory_scan_embeddings(&crate::store::MemoryFilter::default(), "temi", |id, vec| {
+            if id == first.id {
+                first_vec = Some(vec.to_vec());
+            }
+        })
+        .unwrap();
+    assert_eq!(first_vec.unwrap(), vec![1.0, 0.0, 0.0, 0.05], "re-embedded vector must match updated text");
 }

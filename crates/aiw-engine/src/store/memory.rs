@@ -671,7 +671,9 @@ mod tests {
         s.trace_sql(None);
 
         assert!(s.memory_missing_embeddings_after("m1", 0, 10).unwrap().is_empty());
-        assert_eq!(s.memory_embeddings(&MemoryFilter::default(), "m1").unwrap().len(), 4);
+        let mut embedded_count = 0;
+        s.memory_scan_embeddings(&MemoryFilter::default(), "m1", |_, _| embedded_count += 1).unwrap();
+        assert_eq!(embedded_count, 4);
 
         // Verify EXPLAIN QUERY PLAN uses INTEGER PRIMARY KEY and has no TEMP B-TREE sort.
         let conn = s.conn.lock().unwrap();
