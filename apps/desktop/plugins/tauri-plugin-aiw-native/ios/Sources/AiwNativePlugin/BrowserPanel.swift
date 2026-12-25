@@ -9,9 +9,8 @@ import WebKit
 /// A plain `WKWebView` (never a Tauri webview: pages must not reach the app's IPC) in a sheet the
 /// user can see, stop and use (logins). All its traffic goes through the policy proxy that the
 /// Rust side runs on 127.0.0.1: the proxy decides every HTTPS connection, so the agent's browser
-/// cannot reach the LAN or loopback. Needs iOS 17 (`proxyConfigurations`); older systems get a
-/// clear error and the browser tools stay unavailable.
-@available(iOS 17.0, *)
+/// cannot reach the LAN or loopback. Uses `WKWebsiteDataStore.proxyConfigurations` (iOS 17+, matching
+/// the app's minimum deployment target).
 final class BrowserPanel: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var webView: WKWebView!
     private var pending: ((Result<String, Error>) -> Void)?
@@ -220,7 +219,6 @@ extension AiwNativePlugin {
     }
 
     /// The panel, created and shown on demand (it keeps its page while the app lives).
-    @available(iOS 17.0, *)
     private func withPanel(_ invoke: Invoke, _ body: @escaping (BrowserPanel) -> Void) {
         DispatchQueue.main.async {
             if let existing = AiwNativePlugin.panel as? BrowserPanel, existing.presentingViewController != nil || existing.isBeingPresented {
@@ -252,16 +250,11 @@ extension AiwNativePlugin {
 
     @objc public func browserConfigure(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(BrowserConfigureArgs.self)
-        guard #available(iOS 17.0, *) else {
-            invoke.reject("Il browser dell'agente richiede iOS 17 o successivo")
-            return
-        }
         AiwNativePlugin.proxyPort = UInt16(clamping: args.proxyPort)
         invoke.resolve()
     }
 
     @objc public func browserNavigate(_ invoke: Invoke) throws {
-        guard #available(iOS 17.0, *) else { invoke.reject("Il browser dell'agente richiede iOS 17 o successivo"); return }
         let args = try invoke.parseArgs(BrowserNavigateArgs.self)
         guard let url = URL(string: args.url) else { invoke.reject("URL non valido"); return }
         withPanel(invoke) { panel in
@@ -275,7 +268,6 @@ extension AiwNativePlugin {
     }
 
     @objc public func browserEval(_ invoke: Invoke) throws {
-        guard #available(iOS 17.0, *) else { invoke.reject("Il browser dell'agente richiede iOS 17 o successivo"); return }
         let args = try invoke.parseArgs(BrowserEvalArgs.self)
         withPanel(invoke) { panel in
             panel.evaluate(args.js) { result in
@@ -288,7 +280,6 @@ extension AiwNativePlugin {
     }
 
     @objc public func browserScreenshot(_ invoke: Invoke) {
-        guard #available(iOS 17.0, *) else { invoke.reject("Il browser dell'agente richiede iOS 17 o successivo"); return }
         withPanel(invoke) { panel in
             panel.screenshot { result in
                 switch result {
@@ -301,7 +292,6 @@ extension AiwNativePlugin {
 
     /// The chat's "browser" button: brings the panel back (or opens it empty the first time).
     @objc public func browserShow(_ invoke: Invoke) {
-        guard #available(iOS 17.0, *) else { invoke.reject("Il browser dell'agente richiede iOS 17 o successivo"); return }
         withPanel(invoke) { _ in invoke.resolve() }
     }
 

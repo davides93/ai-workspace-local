@@ -30,6 +30,25 @@ Heavier checks (`cargo clippy --all-targets -- -D warnings`, `cargo test`, Playw
 
 Run the commands below to match `.github/workflows/ci.yml` locally before opening or updating a pull request.
 
+### Local CI Checks (CI Scripts)
+
+Self-tests and unit tests (`workflow-pins`, `workflow-lint`, and `ci-scripts` jobs):
+
+```sh
+bash scripts/ci/check-workflow-pins.sh --self-test
+bash scripts/ci/check-dockerfile-pins.sh --self-test
+bash scripts/ci/check-workflow-timeouts.sh --self-test
+node --test scripts/ci/testflight-ready.test.mjs
+```
+
+Live guardrail scans against the repository:
+
+```sh
+bash scripts/ci/check-workflow-pins.sh
+bash scripts/ci/check-dockerfile-pins.sh
+bash scripts/ci/check-workflow-timeouts.sh
+```
+
 ### Rust (`core` job)
 
 ```sh
@@ -86,8 +105,11 @@ npm --prefix tests/agui-copilotkit ci && npm --prefix tests/agui-copilotkit test
 
 ### Tauri desktop shell (`desktop-linux` job)
 
+Requires a built `apps/ui` bundle and WebKitGTK system libraries on Linux (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libxdo-dev`):
+
 ```sh
 npm ci --prefix apps/ui && npm run build --prefix apps/ui
+cargo clippy -p aiw-desktop -p tauri-plugin-aiw-native --all-targets -- -D warnings
 cargo build -p aiw-desktop -p tauri-plugin-aiw-native
 cargo test -p tauri-plugin-aiw-native
 ```
