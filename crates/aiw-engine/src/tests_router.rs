@@ -1405,6 +1405,7 @@ fn route_plan_preserves_cloud_fallback_outside_local_cap() {
         gpu_layers: None,
         remote: true,
         fallback_profile: true,
+        supports_vision: true,
     };
     let with_fb = RoutePlan::from_decision_with_fallback(base.decision.clone(), "local-qwen.gguf", vec![], Some(fb.clone())).unwrap();
     assert_eq!(with_fb.steps.len(), 1 + MAX_FALLBACKS + 1);
@@ -1427,6 +1428,7 @@ async fn build_routed_switches_to_fallback_profile_on_context_overflow_and_unsup
         gpu_layers: None,
         remote: true,
         fallback_profile: true,
+        supports_vision: true,
     };
     let p = RoutePlan::from_decision_with_fallback(plan(&["a", "b", "c"]).decision, "local-qwen", vec![], Some(fb_step)).unwrap();
     assert_eq!(p.steps.len(), 4);
@@ -1959,6 +1961,7 @@ async fn remembered_cloud_approval_does_not_bypass_deny_approvals() {
             gpu_layers: None,
             remote: true,
             fallback_profile: false,
+            supports_vision: true,
         }],
         block_count: None,
         escalation_reason: Some("test".into()),
@@ -3549,4 +3552,279 @@ async fn the_local_fallback_of_a_system_model_uses_its_saved_context() {
     e.save_profile(stored).unwrap();
     let plan = e.profile_routed("auto-test").unwrap().1.unwrap();
     assert_eq!(plan.steps.iter().find(|s| s.model == local).expect("local fallback step").context, 2048);
+}
+
+#[tokio::test]
+async fn build_routed_falls_back_from_embedded_to_sibling_local_vision_runtime() {
+    let make_plan = |with_remote: bool| {
+        let mut steps = vec![
+            RouteStep {
+                runtime_id: "llama-embedded".into(),
+                runtime_name: "llama.cpp (embedded)".into(),
+                model: "gemma3-vl-4b".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: false,
+            },
+            RouteStep {
+                runtime_id: "ort-genai".into(),
+                runtime_name: "ONNX Runtime".into(),
+                model: "gemma3-vl-4b".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: false,
+            },
+            RouteStep {
+                runtime_id: "llama-server".into(),
+                runtime_name: "llama.cpp server".into(),
+                model: "gemma3-vl-4b".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: true,
+            },
+        ];
+        if with_remote {
+            steps.push(RouteStep {
+                runtime_id: "remote-openai".into(),
+                runtime_name: "Cloud".into(),
+                model: "gpt-4o".into(),
+                context: 128_000,
+                gpu_layers: None,
+                remote: true,
+                fallback_profile: true,
+                supports_vision: true,
+            });
+        }
+        RoutePlan {
+            decision: aiw_core::api::RouteDecision {
+                model: "gemma3-vl-4b".into(),
+                wanted_context: 8192,
+                candidates: vec![],
+                excluded: vec![],
+                notes: vec![],
+            },
+            steps,
+            block_count: None,
+            escalation_reason: None,
+        }
+    };
+
+    // With a cloud fallback_profile present: EMBEDDED_VISION_UNSUPPORTED skips text-only sibling
+    // `ort-genai` and falls back to local vision-capable `llama-server` before `remote-openai`.
+    let (env, starts, notes) = scripted(vec![
+        ("llama-embedded", Behaviour::FailsOnFirstRequest(aiw_runtimes::textproto::EMBEDDED_VISION_UNSUPPORTED)),
+        ("ort-genai", Behaviour::Serves("should be skipped")),
+        ("llama-server", Behaviour::Serves("dal server locale")),
+        ("remote-openai", Behaviour::Serves("should not escalate")),
+    ]);
+    let b = build_routed(&make_plan(true), env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "dal server locale");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["llama-embedded", "llama-server"]);
+    assert!(notes.lock().unwrap()[0].contains("uso llama.cpp server"), "{:?}", notes.lock().unwrap());
+
+    // In local_only (no remote steps): still recovers locally on sibling `llama-server`.
+    let (env, starts, _notes) = scripted(vec![
+        ("llama-embedded", Behaviour::FailsOnFirstRequest(aiw_runtimes::textproto::EMBEDDED_VISION_UNSUPPORTED)),
+        ("ort-genai", Behaviour::Serves("should be skipped")),
+        ("llama-server", Behaviour::Serves("locale senza cloud")),
+    ]);
+    let b = build_routed(&make_plan(false), env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "locale senza cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["llama-embedded", "llama-server"]);
+}
+
+#[tokio::test]
+async fn build_routed_model_level_unsupported_capability_skips_sibling_local_runtimes() {
+    let p = RoutePlan {
+        decision: aiw_core::api::RouteDecision {
+            model: "qwen-text-only".into(),
+            wanted_context: 8192,
+            candidates: vec![],
+            excluded: vec![],
+            notes: vec![],
+        },
+        steps: vec![
+            RouteStep {
+                runtime_id: "llama-server".into(),
+                runtime_name: "llama.cpp server".into(),
+                model: "qwen-text-only".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: true,
+            },
+            RouteStep {
+                runtime_id: "ollama".into(),
+                runtime_name: "Ollama".into(),
+                model: "qwen-text-only".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: true,
+            },
+            RouteStep {
+                runtime_id: "remote-openai".into(),
+                runtime_name: "Cloud".into(),
+                model: "gpt-4o".into(),
+                context: 128_000,
+                gpu_layers: None,
+                remote: true,
+                fallback_profile: true,
+                supports_vision: true,
+            },
+        ],
+        block_count: None,
+        escalation_reason: None,
+    };
+
+    // A vision-capable runtime failing with a model-level vision error skips sibling local
+    // runtimes of the same model and jumps directly to `fallback_profile`.
+    let (env, starts, _notes) = scripted(vec![
+        ("llama-server", Behaviour::FailsOnFirstRequest("this model does not support vision")),
+        ("ollama", Behaviour::Serves("should be skipped")),
+        ("remote-openai", Behaviour::Serves("visione dal cloud")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "visione dal cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["llama-server", "remote-openai"]);
+}
+
+fn tiny_png_upload(name: &str) -> aiw_core::api::AttachmentUpload {
+    use base64::Engine as _;
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    aiw_core::api::AttachmentUpload {
+        name: name.into(),
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(PNG),
+    }
+}
+
+fn vision_gguf_model(id: &str) -> LocalModel {
+    LocalModel {
+        id: id.into(),
+        name: id.into(),
+        format: "gguf".into(),
+        size_bytes: 2 << 30,
+        quant: Some("Q4_K_M".into()),
+        path: Some(format!("/tmp/{id}.gguf")),
+        mmproj_path: Some("/tmp/mmproj-F16.gguf".into()),
+        capabilities: vec!["chat".into(), "vision".into()],
+        runtimes: vec!["llama-embedded".into(), "llama-server".into()],
+        ..Default::default()
+    }
+}
+
+fn has_image_part(msgs: &[aiw_runtimes::Msg]) -> bool {
+    msgs.iter().any(|m| {
+        matches!(
+            &m.content,
+            Some(aiw_runtimes::MsgContent::Parts(parts))
+                if parts.iter().any(|p| matches!(p, aiw_runtimes::ContentPart::ImageUrl { .. }))
+        )
+    })
+}
+
+#[tokio::test]
+async fn local_only_multiturn_vision_followup_stays_on_llama_server_and_returns_to_embedded_after_compaction() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    let embedded = ScriptedBackend::new(vec![ScriptedBackend::text_turn("embedded-post-compaction")]);
+    let server = ScriptedBackend::new(vec![ScriptedBackend::text_turn("server-turn-1"), ScriptedBackend::text_turn("server-turn-2")]);
+    e.register_native_runtime("llama-embedded", Arc::new(embedded.clone()));
+    e.register_native_runtime("llama-server", Arc::new(server.clone()));
+    // Mark `llama-server` as available (not yet running) so `llama-embedded` wins text-only turns
+    // via `ready`, while `llama-server` wins vision turns via `vision_ok`.
+    e.0.runtimes.set_status_for_test("llama-server", "available");
+    *e.0.models.write().unwrap() = vec![vision_gguf_model("gemma3-vl-4b")];
+    e.save_profile(auto_profile("gemma3-vl-4b")).unwrap();
+    let mut agent = e.agent("operator").unwrap();
+    agent.inference_profile = "auto-test".into();
+    e.save_agent(agent).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+
+    // Turn 1: image upload routes to llama-server.
+    let run1 = e.start_run_attach(&s.id, "Descrivi questa foto".into(), None, None, vec![tiny_png_upload("foto.png")]).await.unwrap();
+    crate::tests::wait_finished(&e, &run1).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 1, "Turn 1 must use llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 0);
+    assert!(has_image_part(&server.requests.lock().unwrap()[0].messages));
+
+    // Turn 2: text-only follow-up detects Turn 1 image in post-compaction history, stays on
+    // llama-server, and replays the Turn 1 image part.
+    let run2 = e.start_run(&s.id, "Che colore ha in alto a sinistra?".into()).await.unwrap();
+    crate::tests::wait_finished(&e, &run2).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 2, "Turn 2 follow-up must stay on llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 0, "Turn 2 must not misroute to llama-embedded");
+    assert!(has_image_part(&server.requests.lock().unwrap()[1].messages), "Turn 2 request to llama-server must include Turn 1 image part");
+
+    // Compact past Turn 1 + Turn 2 so no post-compaction image remains.
+    let max_seq = e.0.store.max_message_seq(&s.id).unwrap();
+    e.0.store.upsert_compaction_checkpoint(&s.id, max_seq, "Riassunto della foto discussa").unwrap();
+
+    // Turn 3: text-only follow-up after compaction no longer forces vision and returns to llama-embedded.
+    let run3 = e.start_run(&s.id, "Grazie, cambiamo argomento.".into()).await.unwrap();
+    crate::tests::wait_finished(&e, &run3).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 2, "post-compaction text turn should not force llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 1, "post-compaction text turn should return to llama-embedded");
+}
+
+#[tokio::test]
+async fn hybrid_multiturn_vision_followup_stays_local_without_cloud_escalation() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    e.set_config("global", "routing.cloud_roles", json!(["vision"])).unwrap();
+
+    let embedded = ScriptedBackend::new(vec![]);
+    let server =
+        ScriptedBackend::new(vec![ScriptedBackend::text_turn("server-hybrid-turn-1"), ScriptedBackend::text_turn("server-hybrid-turn-2")]);
+    let cloud = ScriptedBackend::new(vec![ScriptedBackend::text_turn("cloud-should-not-be-used")]);
+    e.register_native_runtime("llama-embedded", Arc::new(embedded.clone()));
+    e.register_native_runtime("llama-server", Arc::new(server.clone()));
+    e.register_native_runtime("remote-openai", Arc::new(cloud.clone()));
+    e.0.runtimes.set_status_for_test("llama-server", "available");
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({"default_model": "gpt-4o-mini", "vision_model": "gpt-4o"})).unwrap(),
+    )
+    .unwrap();
+
+    *e.0.models.write().unwrap() = vec![vision_gguf_model("gemma3-vl-4b")];
+    e.save_profile(auto_profile("gemma3-vl-4b")).unwrap();
+    let mut agent = e.agent("operator").unwrap();
+    agent.inference_profile = "auto-test".into();
+    e.save_agent(agent).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+
+    // Turn 1: image upload runs locally on llama-server.
+    let run1 = e.start_run_attach(&s.id, "Cosa vedi?".into(), None, None, vec![tiny_png_upload("foto.png")]).await.unwrap();
+    crate::tests::wait_finished(&e, &run1).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0);
+
+    // Verify hybrid_config for the resolved Turn 2 profile sets local_supports_vision = true.
+    let (resolved_turn2, _) = e.profile_routed_for_session_with_vision("auto-test", Some(&s.id), true).unwrap();
+    assert_eq!(resolved_turn2.runtime_id, "llama-server");
+    let policy = e.session_routing_policy(Some(&s.id));
+    let hc = e.hybrid_config(&resolved_turn2, policy).expect("hybrid config enabled");
+    assert!(hc.local_supports_vision, "Turn 2 resolved profile must report local_supports_vision = true");
+    assert!(hc.vision_profile.is_some(), "cloud vision_profile is configured");
+
+    // Turn 2: text-only follow-up stays on local llama-server and never escalates to cloud.
+    let run2 = e.start_run(&s.id, "Quante persone ci sono?".into()).await.unwrap();
+    crate::tests::wait_finished(&e, &run2).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 2, "Turn 2 must run locally on llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 0, "Turn 2 must not pick llama-embedded");
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0, "Turn 2 must not escalate to cloud vision_profile");
+    assert!(has_image_part(&server.requests.lock().unwrap()[1].messages));
 }

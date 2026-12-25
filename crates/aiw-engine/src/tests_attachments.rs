@@ -651,3 +651,79 @@ async fn replay_triggers_vision_routing_for_stored_image_attachments() {
     assert_eq!(embedded.requests.lock().unwrap().len(), 0, "vision turns must not route to non-vision llama-embedded");
     assert_eq!(server.requests.lock().unwrap().len(), 2, "both initial and replayed image turns must route to vision-capable llama-server");
 }
+
+#[test]
+fn history_replay_window_and_vision_blocked_track_recent_images() {
+    let img = |i: usize| att(&format!("att_{i}"), &format!("foto{i}.png"), "image/png", 10, AttachmentKind::Image);
+    let mut blocked = user("vietato", vec![img(99)]);
+    blocked.name = Some(BLOCKED_PROMPT_MESSAGE.into());
+
+    // Blocked prompts and text-only messages do not force vision.
+    let no_replay = vec![(1, blocked), (2, user("solo testo", vec![]))];
+    assert!(!history_has_replayable_images(&no_replay));
+
+    // Only the last HISTORY_IMAGE_MESSAGES user image messages stay in the replay window.
+    let stored = vec![(1, user("uno", vec![img(1)])), (2, user("due", vec![img(2)])), (3, user("tre", vec![img(3)]))];
+    assert!(history_has_replayable_images(&stored));
+    assert_eq!(recent_image_message_indices(&stored), vec![2, 1]);
+
+    // When vision is false, build_history_with_seqs reports vision_blocked = true.
+    let (_, _, vision_blocked) = build_history_with_seqs(&stored, false, &mut |m, want| {
+        assert!(!want, "images must not be loaded when vision is false");
+        m.attachments.as_ref().unwrap().iter().map(|a| file(a.clone(), None, false)).collect()
+    });
+    assert!(vision_blocked, "stripping replayable history images must set vision_blocked");
+
+    // When vision is true, build_history_with_seqs reports vision_blocked = false.
+    let (_, _, vision_blocked_ok) = build_history_with_seqs(&stored, true, &mut |m, want| {
+        m.attachments.as_ref().unwrap().iter().map(|a| file(a.clone(), None, want)).collect()
+    });
+    assert!(!vision_blocked_ok);
+}
+
+#[tokio::test]
+async fn text_only_model_emits_no_vision_warning_once_on_history_followup_and_combined_turn() {
+    let (e, _backend, _d, _w) = attach_engine(Some(vec!["chat", "vision"])).await;
+    // Provide three scripted turns on llama-server.
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::text_turn("turn1-vision"),
+        ScriptedBackend::text_turn("turn2-text-only"),
+        ScriptedBackend::text_turn("turn3-both-blocked"),
+    ]);
+    e.register_native_runtime("llama-server", Arc::new(backend.clone()));
+
+    let s = e.create_session("operator", None).unwrap();
+
+    // Turn 1: upload an image while the model supports vision -> no warning.
+    let run1 = e.start_run_attach(&s.id, "Guarda".into(), None, None, vec![upload("foto1.png", "", PNG)]).await.unwrap();
+    wait_finished(&e, &run1).await;
+    assert!(custom(&e, &run1, ATTACHMENTS_EVENT).is_empty());
+
+    // Switch the active model to text-only (no "vision" capability).
+    *e.0.models.write().unwrap() = vec![LocalModel {
+        id: "scripted".into(),
+        name: "Scripted Text Only".into(),
+        capabilities: vec!["chat".into()],
+        ..Default::default()
+    }];
+
+    // Turn 2: text-only follow-up strips prior history image and emits NO_VISION_WARNING once.
+    let run2 = e.start_run(&s.id, "Cosa c'era nella foto?".into()).await.unwrap();
+    wait_finished(&e, &run2).await;
+    let ev2 = custom(&e, &run2, ATTACHMENTS_EVENT);
+    assert_eq!(ev2.len(), 1, "expected exactly one NO_VISION_WARNING event on text-only follow-up: {ev2:?}");
+    assert_eq!(ev2[0]["warning"], NO_VISION_WARNING);
+    assert!(
+        request_messages(&backend, 1).iter().all(
+            |m| !matches!(&m.content, Some(MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, ContentPart::ImageUrl { .. })))
+        ),
+        "text-only model must not receive image parts from history"
+    );
+
+    // Turn 3: both history image AND current-turn image are blocked -> still only ONE warning event.
+    let run3 = e.start_run_attach(&s.id, "E questa?".into(), None, None, vec![upload("foto2.png", "", PNG)]).await.unwrap();
+    wait_finished(&e, &run3).await;
+    let ev3 = custom(&e, &run3, ATTACHMENTS_EVENT);
+    assert_eq!(ev3.len(), 1, "must not emit duplicate NO_VISION_WARNING events: {ev3:?}");
+    assert_eq!(ev3[0]["warning"], NO_VISION_WARNING);
+}

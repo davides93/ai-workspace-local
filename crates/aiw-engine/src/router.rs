@@ -810,6 +810,27 @@ fn candidate(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: 
     }
 }
 
+/// Whether a capability error specifically indicates missing image/vision support.
+fn is_vision_capability_error(error: &str) -> bool {
+    let e = error.to_lowercase();
+    [
+        "does not support vision",
+        "does not support image",
+        "does not support images",
+        "image input is not supported",
+        "image input not supported",
+        "images are not supported",
+        "vision is not supported",
+        "multimodal is not supported",
+        "mmproj",
+        "non supporta le immagini",
+        "non supporta la visione",
+        "vision / multimodal",
+    ]
+    .iter()
+    .any(|n| e.contains(n))
+}
+
 /// Whether a request error indicates the local model lacks a required capability (vision) or
 /// exceeded its context window — a reason to fall back to a remote/cloud step if one is in the plan.
 pub fn is_capability_or_context_error(error: &str) -> bool {
@@ -1045,6 +1066,8 @@ pub struct RouteStep {
     /// True when this step was appended from an explicit fallback profile (`fallback_profile_id`
     /// or `routing.cloud_fallback_profile`), preserved outside the `MAX_FALLBACKS` local cap.
     pub fallback_profile: bool,
+    /// True when this step's runtime declares the `"vision"` capability.
+    pub supports_vision: bool,
 }
 
 impl RoutePlan {
@@ -1074,6 +1097,7 @@ impl RoutePlan {
                     gpu_layers: c.gpu_layers,
                     remote: c.remote,
                     fallback_profile: false,
+                    supports_vision: false,
                 })
             })
             .collect();
@@ -1281,6 +1305,7 @@ impl crate::Engine {
     fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
         let runtime_name = self.0.runtimes.manifest(&p.runtime_id).map(|m| m.name).unwrap_or_else(|_| p.runtime_id.clone());
         let remote = self.is_remote_runtime(&p.runtime_id);
+        let supports_vision = self.runtime_supports_vision(&p.runtime_id).unwrap_or(false);
         RouteStep {
             runtime_id: p.runtime_id.clone(),
             runtime_name,
@@ -1290,6 +1315,7 @@ impl crate::Engine {
             gpu_layers: None,
             remote,
             fallback_profile,
+            supports_vision,
         }
     }
 
@@ -1402,6 +1428,7 @@ impl crate::Engine {
                     gpu_layers: c.gpu_layers,
                     remote: false,
                     fallback_profile: false,
+                    supports_vision: self.runtime_supports_vision(&c.runtime_id).unwrap_or(false),
                 }));
             }
         }
@@ -1421,6 +1448,9 @@ impl crate::Engine {
                 if why.is_empty() { ".".to_string() } else { format!(": {why}.") }
             )));
         };
+        for step in &mut plan.steps {
+            step.supports_vision = self.runtime_supports_vision(&step.runtime_id).unwrap_or(false);
+        }
         if plan.steps[0].remote && plan.escalation_reason.is_none() {
             plan.escalation_reason = Some(match task {
                 Some(AdviserTask::Vision) => "nessun modello locale installato supporta le immagini; escalation al modello remoto".into(),
@@ -1693,15 +1723,21 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                     }
                 }
 
-                // A missing capability (vision, tools) is a property of the model, so another
-                // local runtime of the same model is skipped. A context overflow is not: the next
-                // local candidate may have a larger window and must be tried before any cloud step.
+                // A missing capability (vision, tools) is usually a property of the model, so
+                // another local runtime of the same model is skipped. However, if the current local
+                // runtime itself does not declare `"vision"` (e.g. `llama-embedded` rejecting image
+                // parts), try a subsequent sibling local runtime that declares `"vision"` before
+                // jumping to `fallback_profile` or a `remote` step. A context overflow is never a
+                // model-only limit: the next local candidate may have a larger window and must be
+                // tried before any cloud step.
                 let next_from = if !step.remote && matches!(kind, FailureKind::UnsupportedCapability) {
-                    plan.steps
-                        .iter()
-                        .enumerate()
-                        .skip(current + 1)
-                        .find(|(_, s)| s.fallback_profile)
+                    let runtime_vision_fallback = if !step.supports_vision && is_vision_capability_error(&attempt.error) {
+                        plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| !s.remote && !s.fallback_profile && s.supports_vision)
+                    } else {
+                        None
+                    };
+                    runtime_vision_fallback
+                        .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.fallback_profile))
                         .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote))
                         .map(|(i, _)| i)?
                 } else if kind.should_fallback() || capability {

@@ -329,7 +329,7 @@ impl Engine {
             base_history.push(sum_asst);
             base_history_seqs.push(cp.up_to_seq);
         }
-        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, stored_after, any_vision).await?;
+        let (recent_msgs, recent_seqs, _) = self.history_with_attachments_seqs(session_id, stored_after, any_vision).await?;
         base_history.extend(recent_msgs);
         base_history_seqs.extend(recent_seqs);
 

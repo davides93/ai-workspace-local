@@ -4530,47 +4530,6 @@ impl Engine {
         // alternatives for the fallback.
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
         let chosen = if team.is_none() { session.profile.clone() } else { None };
-        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image)
-            || existing_user_msg
-                .as_ref()
-                .and_then(|(_, msg)| msg.attachments.as_ref())
-                .is_some_and(|atts| atts.iter().any(|a| a.kind == aiw_core::api::AttachmentKind::Image));
-        let (mut profile, route_plan) = match (&chosen, &routed) {
-            (Some(id), _) => {
-                self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
-            }
-            (None, Some((p, _))) => {
-                self.profile_routed_for_session_with_vision(&p.id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
-            }
-            (None, None) => self
-                .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
-                .map_err(|e| gone("il profilo", e))?,
-        };
-        // Apply inference parameter override precedence: RunBody > Session > AgentProfile > InferenceProfile.
-        let mut effective_response_format = None;
-        if let Some(agent_ov) = &agent.inference_overrides {
-            agent_ov.apply_to(&mut profile.params);
-            effective_response_format = agent_ov.response_format.clone();
-        }
-        if let Some(sess_ov) = session.inference_overrides.as_ref() {
-            sess_ov.apply_to(&mut profile.params);
-            if sess_ov.response_format.is_some() {
-                effective_response_format = sess_ov.response_format.clone();
-            }
-        }
-        if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
-            run_ov.apply_to(&mut profile.params);
-            if run_ov.response_format.is_some() {
-                effective_response_format = run_ov.response_format.clone();
-            }
-        }
-        let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
-        if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
-            return Err(Error::Invalid(format!(
-                "Il profilo \"{}\" non ha un modello: scaricane uno da Modelli e selezionalo in Agenti → Profili.",
-                profile.name
-            )));
-        }
         let run_id = new_id("run");
         let cancel = CancellationToken::new();
         let saving_guard;
@@ -4624,6 +4583,63 @@ impl Engine {
             saving_guard = SavingGuard::new(self.clone(), run_id.clone(), session_id);
         }
         let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
+        // Load the post-compaction history snapshot under the active session run lock so both
+        // runtime selection (`require_vision`) and history replay inspect the exact same window.
+        let (checkpoint, mut stored_after) = if is_temporary {
+            let temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            let cp = entry.compaction.clone();
+            let after_seq = cp.as_ref().map_or(0, |c| c.up_to_seq);
+            let msgs = entry.messages_after_seq(after_seq);
+            (cp, msgs)
+        } else {
+            let cp = self.0.store.compaction_checkpoint(session_id)?;
+            let after_seq = cp.as_ref().map_or(0, |c| c.up_to_seq);
+            let msgs = self.0.store.messages_with_seq(session_id, after_seq)?;
+            (cp, msgs)
+        };
+        if let Some((existing_seq, _)) = &existing_user_msg {
+            stored_after.retain(|(s, _)| *s < *existing_seq);
+        }
+        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image)
+            || existing_user_msg.as_ref().is_some_and(|(_, m)| attachments::has_image(m))
+            || attachments::history_has_replayable_images(&stored_after);
+        let (mut profile, route_plan) = match (&chosen, &routed) {
+            (Some(id), _) => {
+                self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
+            }
+            (None, Some((p, _))) => {
+                self.profile_routed_for_session_with_vision(&p.id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
+            }
+            (None, None) => self
+                .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
+                .map_err(|e| gone("il profilo", e))?,
+        };
+        // Apply inference parameter override precedence: RunBody > Session > AgentProfile > InferenceProfile.
+        let mut effective_response_format = None;
+        if let Some(agent_ov) = &agent.inference_overrides {
+            agent_ov.apply_to(&mut profile.params);
+            effective_response_format = agent_ov.response_format.clone();
+        }
+        if let Some(sess_ov) = session.inference_overrides.as_ref() {
+            sess_ov.apply_to(&mut profile.params);
+            if sess_ov.response_format.is_some() {
+                effective_response_format = sess_ov.response_format.clone();
+            }
+        }
+        if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
+            run_ov.apply_to(&mut profile.params);
+            if run_ov.response_format.is_some() {
+                effective_response_format = run_ov.response_format.clone();
+            }
+        }
+        let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
+        if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
+            return Err(Error::Invalid(format!(
+                "Il profilo \"{}\" non ha un modello: scaricane uno da Modelli e selezionalo in Agenti → Profili.",
+                profile.name
+            )));
+        }
         // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
         // escalation is enabled for this session, in which case `runner.rs` needs the image parts
         // to escalate the turn to `vision_profile`.
@@ -4669,22 +4685,6 @@ impl Engine {
         if let Some(plan) = &route_plan {
             self.emit(&run_id, AgEvent::Custom { name: router::RUNTIME_EVENT.into(), value: router::runtime_event(plan, None) });
         }
-        let (checkpoint, mut stored_after) = if is_temporary {
-            let temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
-            let cp = entry.compaction.clone();
-            let after_seq = cp.as_ref().map_or(0, |c| c.up_to_seq);
-            let msgs = entry.messages_after_seq(after_seq);
-            (cp, msgs)
-        } else {
-            let cp = self.0.store.compaction_checkpoint(session_id)?;
-            let after_seq = cp.as_ref().map_or(0, |c| c.up_to_seq);
-            let msgs = self.0.store.messages_with_seq(session_id, after_seq)?;
-            (cp, msgs)
-        };
-        if let Some((existing_seq, _)) = &existing_user_msg {
-            stored_after.retain(|(s, _)| *s < *existing_seq);
-        }
         let (mut history, mut history_seqs) = (Vec::new(), Vec::new());
         if let Some(cp) = &checkpoint {
             let [sum_user, sum_asst] = aiw_agent::summary_history_msgs(&cp.summary);
@@ -4693,7 +4693,8 @@ impl Engine {
             history.push(sum_asst);
             history_seqs.push(cp.up_to_seq);
         }
-        let (recent_msgs, recent_seqs) = self.history_with_attachments_seqs(session_id, stored_after, vision).await?;
+        let (recent_msgs, recent_seqs, history_vision_blocked) =
+            self.history_with_attachments_seqs(session_id, stored_after, vision).await?;
         history.extend(recent_msgs);
         history_seqs.extend(recent_seqs);
         let (user_msg, user_msg_seq) = if let Some((seq, msg)) = existing_user_msg {
@@ -4774,18 +4775,17 @@ impl Engine {
             run_input.knowledge_collections = Some(turn_knowledge);
         }
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
+        let mut current_vision_blocked = false;
         if !attached_files.is_empty() {
             let (extra, vision_blocked) = attachments::user_extra(&attached_files, vision);
             run_input.user_extra = extra;
-            if vision_blocked {
-                self.emit(
-                    &run_id,
-                    AgEvent::Custom {
-                        name: attachments::ATTACHMENTS_EVENT.into(),
-                        value: json!({"warning": attachments::NO_VISION_WARNING}),
-                    },
-                );
-            }
+            current_vision_blocked = vision_blocked;
+        }
+        if history_vision_blocked || current_vision_blocked {
+            self.emit(
+                &run_id,
+                AgEvent::Custom { name: attachments::ATTACHMENTS_EVENT.into(), value: json!({"warning": attachments::NO_VISION_WARNING}) },
+            );
         }
         // A proactive run cannot be talked into more than reading: only `deny` rules survive (an `allow` rule
         // would lift plan mode) and nobody is there to answer a confirmation.
