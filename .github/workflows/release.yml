@@ -76,6 +76,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            apps/ui/package-lock.json
+            apps/desktop/package-lock.json
       # Windows arm64: rustup and an arm64-native libclang (bindgen) before the toolchain action.
       - name: Rust e libclang (Windows arm64)
         if: matrix.arm && runner.os == 'Windows'
@@ -353,9 +357,16 @@ jobs:
         shell: pwsh
         run: ./scripts/ci/setup-windows-arm64.ps1 -Step rust
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Short target dir (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $targetDir = [System.IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE '..\..\..\..\t'))
+          Add-Content $env:GITHUB_ENV "CARGO_TARGET_DIR=$targetDir"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: daemon-arm64
+          workspaces: ${{ runner.os == 'Windows' && '. -> ../../../../t' || '.' }}
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libclang-dev
@@ -375,7 +386,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          CARGO_TARGET_DIR: C:\t
           CMAKE_GENERATOR: Ninja
         run: cargo build --release -p aiw-cli --features llama-embedded
       - name: Build
@@ -387,7 +397,7 @@ jobs:
         run: |
           mkdir -p dist
           src=target/release/aiw
-          if [ "$RUNNER_OS" = "Windows" ]; then src=/c/t/release/aiw.exe; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then src="$(cygpath -u "$CARGO_TARGET_DIR")/release/aiw.exe"; fi
           cp "$src" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -423,9 +433,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Short target dir (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $targetDir = [System.IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE '..\..\..\..\t'))
+          Add-Content $env:GITHUB_ENV "CARGO_TARGET_DIR=$targetDir"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: cuda12
+          workspaces: ${{ runner.os == 'Windows' && '. -> ../../../../t' || '.' }}
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libclang-dev
@@ -456,7 +473,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          CARGO_TARGET_DIR: C:\t
           CMAKE_GENERATOR: Ninja
         run: |
           nvcc --version
@@ -473,7 +489,7 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            dumpbin //dependents C:/t/release/aiw.exe | grep -iE "cuda|cublas|nvcuda" || true
+            dumpbin //dependents "$(cygpath -m "$CARGO_TARGET_DIR")/release/aiw.exe" | grep -iE "cuda|cublas|nvcuda" || true
           else
             ldd target/release/aiw | tee /dev/stderr | grep -iE "libcuda|libcudart|libcublas" || true
             if ldd target/release/aiw | grep -iE "libcudart|libcublas"; then
@@ -486,7 +502,7 @@ jobs:
         run: |
           mkdir -p dist
           src=target/release/aiw
-          if [ "$RUNNER_OS" = "Windows" ]; then src=/c/t/release/aiw.exe; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then src="$(cygpath -u "$CARGO_TARGET_DIR")/release/aiw.exe"; fi
           cp "$src" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -513,9 +529,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Short target dir (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $targetDir = [System.IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE '..\..\..\..\t'))
+          Add-Content $env:GITHUB_ENV "CARGO_TARGET_DIR=$targetDir"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: vulkan
+          workspaces: ${{ runner.os == 'Windows' && '. -> ../../../../t' || '.' }}
       - name: Linux dependencies (headers, loader, glslc)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libclang-dev libvulkan-dev glslc spirv-headers
@@ -577,7 +600,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         env:
-          CARGO_TARGET_DIR: C:\t
           CMAKE_GENERATOR: Ninja
         run: cargo build --release -p aiw-cli --features llama-vulkan
       - name: Build (Linux)
@@ -588,7 +610,7 @@ jobs:
         run: |
           mkdir -p dist
           src=target/release/aiw
-          if [ "$RUNNER_OS" = "Windows" ]; then src=/c/t/release/aiw.exe; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then src="$(cygpath -u "$CARGO_TARGET_DIR")/release/aiw.exe"; fi
           cp "$src" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -672,7 +694,7 @@ jobs:
       # The repository has immutable releases: files can only be attached while the release is a
       # draft, and publishing locks it (and its tag) for good. So the release is created as a draft
       # with every file, and published only afterwards.
-      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
         id: release
         with:
           draft: true
@@ -698,6 +720,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/docker.yml
     with:
       tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.tag }}
