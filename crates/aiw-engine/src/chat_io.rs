@@ -8,7 +8,10 @@
 
 use crate::traces::Redactor;
 use aiw_core::{
-    api::{Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, RUN_ERROR_MESSAGE},
+    api::{
+        Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, CLOUD_NOTICE_MESSAGE,
+        PRIVACY_NOTICE_MESSAGE, RUN_ERROR_MESSAGE,
+    },
     datetime::{format_rfc3339_utc, parse_rfc3339, SecondsFormat},
     error::{Error, Result},
     ids::new_id,
@@ -147,8 +150,9 @@ fn slugify_filename(title: &str) -> String {
     }
 }
 
-fn is_run_error_message(m: &ChatMessage) -> bool {
-    m.role == "system" && m.name.as_deref() == Some(RUN_ERROR_MESSAGE)
+/// Stored system messages that hold UI notices as JSON: not part of the readable exports.
+fn is_internal_message(m: &ChatMessage) -> bool {
+    m.role == "system" && matches!(m.name.as_deref(), Some(RUN_ERROR_MESSAGE | CLOUD_NOTICE_MESSAGE | PRIVACY_NOTICE_MESSAGE))
 }
 
 fn role_label(role: &str) -> &str {
@@ -171,7 +175,7 @@ fn render_markdown(session: &Session, messages: &[ChatMessage]) -> String {
     }
     out.push('\n');
 
-    for m in messages.iter().filter(|m| !is_run_error_message(m)) {
+    for m in messages.iter().filter(|m| !is_internal_message(m)) {
         out.push_str(&format!("## {}", role_label(&m.role)));
         if let Some(name) = m.name.as_deref().filter(|s| !s.trim().is_empty()) {
             out.push_str(&format!(" ({name})"));
@@ -219,7 +223,7 @@ fn render_plain_text(session: &Session, messages: &[ChatMessage]) -> String {
     }
     out.push_str(&format!("{}\n\n", "=".repeat(48)));
 
-    for m in messages.iter().filter(|m| !is_run_error_message(m)) {
+    for m in messages.iter().filter(|m| !is_internal_message(m)) {
         out.push_str(&format!("[{}]", role_label(&m.role)));
         if let Some(name) = m.name.as_deref().filter(|s| !s.trim().is_empty()) {
             out.push_str(&format!(" ({name})"));
@@ -1131,6 +1135,17 @@ mod tests {
         assert!(md.content.contains("Check migrations first."));
         assert!(md.content.contains("deploy.pdf"));
         assert!(!md.content.contains("internal transient error"));
+
+        // The stored cloud and privacy notices are internal JSON: not part of the readable text.
+        let mut with_notices = msgs.clone();
+        for name in [aiw_core::api::CLOUD_NOTICE_MESSAGE, aiw_core::api::PRIVACY_NOTICE_MESSAGE] {
+            with_notices.push(ChatMessage { role: "system".into(), name: Some(name.into()), ..msgs[0].clone() });
+            with_notices.last_mut().unwrap().content = format!("{{\"notice\":\"{name}\"}}");
+        }
+        for format in [ChatExportFormat::Markdown, ChatExportFormat::Text] {
+            let out = export_single(&s, &with_notices, format).unwrap().content;
+            assert!(!out.contains("notice"), "{out}");
+        }
 
         let txt = export_single(&s, &msgs, ChatExportFormat::Text).unwrap();
         assert_eq!(txt.file_name, "release-plan-2026.txt");

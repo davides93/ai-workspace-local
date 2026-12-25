@@ -255,7 +255,7 @@ describe("ProactiveDrawer", () => {
       const { user } = renderIn(<ProactiveDrawer onClose={onClose} />, api);
       const drawer = await screen.findByRole("dialog", { name: "From your assistant" });
 
-      const safetyBar = await within(drawer).findByRole("status", { name: "Background safety" });
+      const safetyBar = await within(drawer).findByRole("region", { name: "Background safety" });
       expect(within(safetyBar).getByText("Active")).toBeInTheDocument();
       expect(within(safetyBar).getByText("Quiet hours active (22:00-07:00)")).toBeInTheDocument();
       expect(within(safetyBar).getByText("On battery")).toBeInTheDocument();

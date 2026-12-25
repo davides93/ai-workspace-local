@@ -1,13 +1,14 @@
 //! SQLite persistence: documents (agents, profiles, workflows, MCP servers, settings), sessions,
 //! messages, run events (replay), audit trail and workflow runs.
 
-use aiw_core::api::{AuditEntry, ChatMessage, Feedback, Session, WorkflowRun};
+use aiw_core::api::{AuditEntry, ChatMessage, Feedback, Session, SessionSearchHit, WorkflowRun};
 use aiw_core::events::SeqEvent;
 use aiw_core::sealed::{is_sealed, SecretCodec, SecretRead};
 use aiw_core::{Error, Result};
 use aiw_workflow::WorkflowState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -40,6 +41,93 @@ pub struct TurnVersionRow {
     pub version_index: i64,
     pub created_at: String,
     pub messages_json: String,
+    pub content_hash: String,
+}
+
+/// Compact metadata projection for one persisted turn snapshot (`turn_versions` without `messages_json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnVersionMeta {
+    pub id: String,
+    pub anchor_message_id: String,
+    pub version_index: i64,
+    pub created_at: String,
+    pub content_hash: String,
+}
+
+const TURN_VERSION_EMPTY_TAG: &[u8] = b"aiw.turn_version.empty.v1";
+const TURN_VERSION_MSG_TAG: &[u8] = b"aiw.turn_version.msg.v1:";
+const TURN_VERSION_SUFFIX_TAG: &[u8] = b"aiw.turn_version.suffix.v1:";
+
+fn hex_encode_digest(digest: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &b in digest {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn empty_turn_suffix_digest() -> [u8; 32] {
+    Sha256::digest(TURN_VERSION_EMPTY_TAG).into()
+}
+
+fn hash_turn_message(msg: &ChatMessage, buf: &mut Vec<u8>) -> Result<[u8; 32]> {
+    buf.clear();
+    serde_json::to_writer(&mut *buf, msg)?;
+    let mut h = Sha256::new();
+    h.update(TURN_VERSION_MSG_TAG);
+    h.update(&buf);
+    Ok(h.finalize().into())
+}
+
+fn fold_turn_suffix(msg_digest: &[u8; 32], next_suffix: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(TURN_VERSION_SUFFIX_TAG);
+    h.update(msg_digest);
+    h.update(next_suffix);
+    h.finalize().into()
+}
+
+/// Deterministic suffix SHA-256 digest over a slice of turn messages.
+///
+/// Each message's canonical JSON is hashed once and folded backward from the last message so that
+/// `H(msgs[i..])` depends only on `H(msgs[i])` and `H(msgs[i+1..])`.
+pub fn turn_messages_content_hash(messages: &[ChatMessage]) -> Result<String> {
+    turn_messages_content_hash_iter(messages.iter())
+}
+
+/// Deterministic suffix SHA-256 digest over any double-ended iterator of message references,
+/// without cloning the messages.
+pub(crate) fn turn_messages_content_hash_iter<'a, I>(messages: I) -> Result<String>
+where
+    I: DoubleEndedIterator<Item = &'a ChatMessage>,
+{
+    let mut acc = empty_turn_suffix_digest();
+    let mut buf = Vec::with_capacity(512);
+    for msg in messages.rev() {
+        let msg_digest = hash_turn_message(msg, &mut buf)?;
+        acc = fold_turn_suffix(&msg_digest, &acc);
+    }
+    Ok(hex_encode_digest(&acc))
+}
+
+/// Computes suffix content hashes for every index in `start_idx..msgs.len()` in a single reverse pass,
+/// returning a `Vec<String>` where element `k` is the suffix digest of `msgs[start_idx + k..]`.
+pub(crate) fn turn_suffix_hashes_from(msgs: &[(i64, ChatMessage)], start_idx: usize) -> Result<Vec<String>> {
+    if start_idx >= msgs.len() {
+        return Ok(Vec::new());
+    }
+    let len = msgs.len() - start_idx;
+    let mut out = vec![String::new(); len];
+    let mut acc = empty_turn_suffix_digest();
+    let mut buf = Vec::with_capacity(512);
+    for (offset, (_, msg)) in msgs[start_idx..].iter().enumerate().rev() {
+        let msg_digest = hash_turn_message(msg, &mut buf)?;
+        acc = fold_turn_suffix(&msg_digest, &acc);
+        out[offset] = hex_encode_digest(&acc);
+    }
+    Ok(out)
 }
 
 mod memory;
@@ -49,7 +137,7 @@ mod kb;
 mod migration_tests;
 mod proposals;
 mod tokens;
-pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbIngestOutcome, KbPreparedContent, KbPreparedDocument};
+pub use kb::{KbChunkRow, KbCollectionRef, KbFilter, KbFolderDocMeta, KbIngestOutcome, KbPreparedContent, KbPreparedDocument, KbRagParams};
 pub use tokens::TokenRow;
 
 /// Refusals of a comparison resolution, shared by the check made before asking a model and by the one made while writing.
@@ -76,15 +164,19 @@ pub struct CompareResolution<'a> {
 
 /// Body of [`Store::save_turn_version`], to be part of a larger transaction too.
 fn insert_turn_version(tx: &Connection, session_id: &str, anchor_message_id: &str, messages: &[ChatMessage]) -> Result<TurnVersionRow> {
+    let content_hash = turn_messages_content_hash(messages)?;
     let messages_json = serde_json::to_string(messages)?;
-    let existing: Option<TurnVersionRow> = tx
-        .query_row(
-            "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
-             FROM turn_versions
-             WHERE session_id=?1 AND anchor_message_id=?2 AND messages_json=?3
-             LIMIT 1",
-            params![session_id, anchor_message_id, &messages_json],
-            |r| {
+    let existing: Option<TurnVersionRow> = {
+        let mut st = tx
+            .prepare(
+                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json, content_hash
+                 FROM turn_versions
+                 WHERE session_id=?1 AND anchor_message_id=?2 AND content_hash=?3
+                 ORDER BY version_index ASC",
+            )
+            .map_err(db)?;
+        let mut rows = st
+            .query_map(params![session_id, anchor_message_id, &content_hash], |r| {
                 Ok(TurnVersionRow {
                     id: r.get(0)?,
                     session_id: r.get(1)?,
@@ -92,11 +184,20 @@ fn insert_turn_version(tx: &Connection, session_id: &str, anchor_message_id: &st
                     version_index: r.get(3)?,
                     created_at: r.get(4)?,
                     messages_json: r.get(5)?,
+                    content_hash: r.get(6)?,
                 })
-            },
-        )
-        .optional()
-        .map_err(db)?;
+            })
+            .map_err(db)?;
+        let mut matched = None;
+        for row in rows.by_ref() {
+            let row = row.map_err(db)?;
+            if row.messages_json == messages_json {
+                matched = Some(row);
+                break;
+            }
+        }
+        matched
+    };
     if let Some(row) = existing {
         return Ok(row);
     }
@@ -114,11 +215,20 @@ fn insert_turn_version(tx: &Connection, session_id: &str, anchor_message_id: &st
         version_index: next_idx,
         created_at: aiw_core::now_rfc3339(),
         messages_json,
+        content_hash,
     };
     tx.execute(
-        "INSERT INTO turn_versions(id, session_id, anchor_message_id, version_index, created_at, messages_json)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-        params![&row.id, &row.session_id, &row.anchor_message_id, row.version_index, &row.created_at, &row.messages_json],
+        "INSERT INTO turn_versions(id, session_id, anchor_message_id, version_index, created_at, messages_json, content_hash)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            &row.id,
+            &row.session_id,
+            &row.anchor_message_id,
+            row.version_index,
+            &row.created_at,
+            &row.messages_json,
+            &row.content_hash
+        ],
     )
     .map_err(db)?;
     Ok(row)
@@ -174,7 +284,7 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 20;
 
 type Step = fn(&Connection) -> Result<()>;
 
@@ -213,14 +323,14 @@ CREATE TABLE IF NOT EXISTS compare_candidates (
 CREATE INDEX IF NOT EXISTS compare_candidates_group
     ON compare_candidates(group_id, slot_index);";
 
-/// Partial-index predicate and expression shared by `migrate_v17` and `channel_kinds_for_sessions`
+/// Partial-index predicate and expression shared by `migrate_v20` and `channel_kinds_for_sessions`
 /// so SQLite matches `documents_channel_session_id` while safely ignoring legacy malformed JSON rows.
 const CHANNEL_DOC_KINDS_PREDICATE: &str = "kind IN ('channel_conv', 'channel_context') AND json_valid(json)";
 const CHANNEL_SESSION_ID_EXPR: &str = "CASE WHEN json_valid(json) THEN json_extract(json, '$.session_id') END";
 
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 17] = [
+const MIGRATIONS: [(i64, &str, Step); 20] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -239,8 +349,11 @@ const MIGRATIONS: [(i64, &str, Step); 17] = [
     (13, "indice degli eventi immagine per sessione", migrate_v13),
     (14, "indice su run_id e ts per audit", migrate_v14),
     (15, "versioni dei turni per modifica e rigenerazione", migrate_v15),
-    (16, "confronto tra modelli per turno (compare_groups e compare_candidates)", migrate_v16),
-    (17, "convergenza schema v16 e indici su documents(id, kind) e session_id dei canali", migrate_v17),
+    (16, "cartelle collegate e metadati di sincronizzazione incrementale per la base di conoscenza", kb::migrate_watched_folders),
+    (17, "confronto tra modelli per turno (compare_groups e compare_candidates)", migrate_v17),
+    (18, "hash del contenuto e indice di deduplicazione per turn_versions", migrate_v18),
+    (19, "parametri RAG per raccolta (chunk_size, chunk_overlap, top_k, min_similarity)", kb::migrate_rag_settings),
+    (20, "convergenza degli schemi v16 e indici su documents(id, kind) e session_id dei canali", migrate_v20),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -383,6 +496,88 @@ fn fts_match_query(raw: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
+fn escape_like(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Safe marker delimiters used in search snippets (STX / ETX) so the UI can render `<mark>` spans without HTML parsing.
+pub const SNIPPET_MARK_START: char = '\u{0002}';
+pub const SNIPPET_MARK_END: char = '\u{0003}';
+
+fn sanitize_snippet_text(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| c != SNIPPET_MARK_START && c != SNIPPET_MARK_END)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn build_fallback_snippet(content: &str, needle: &str) -> String {
+    let clean = sanitize_snippet_text(content);
+    if clean.is_empty() {
+        return String::new();
+    }
+    let clean_chars: Vec<char> = clean.chars().collect();
+    let needle_lower: Vec<char> = sanitize_snippet_text(needle).to_lowercase().chars().collect();
+    let match_pos = if needle_lower.is_empty() {
+        None
+    } else {
+        let lower_chars: Vec<char> = clean_chars.iter().flat_map(|c| c.to_lowercase()).collect();
+        if lower_chars.len() == clean_chars.len() {
+            lower_chars.windows(needle_lower.len()).position(|w| w == needle_lower.as_slice())
+        } else {
+            None
+        }
+    };
+
+    const CONTEXT_BEFORE: usize = 48;
+    const CONTEXT_AFTER: usize = 72;
+    const MAX_PLAIN: usize = 120;
+
+    let Some(start_idx) = match_pos else {
+        let mut out: String = clean_chars.iter().take(MAX_PLAIN).collect();
+        if clean_chars.len() > MAX_PLAIN {
+            out.push('…');
+        }
+        return out;
+    };
+
+    let end_idx = (start_idx + needle_lower.len()).min(clean_chars.len());
+    let win_start = start_idx.saturating_sub(CONTEXT_BEFORE);
+    let win_end = (end_idx + CONTEXT_AFTER).min(clean_chars.len());
+    let mut out = String::new();
+    if win_start > 0 {
+        out.push('…');
+    }
+    for &c in &clean_chars[win_start..start_idx] {
+        out.push(c);
+    }
+    out.push(SNIPPET_MARK_START);
+    for &c in &clean_chars[start_idx..end_idx] {
+        out.push(c);
+    }
+    out.push(SNIPPET_MARK_END);
+    for &c in &clean_chars[end_idx..win_end] {
+        out.push(c);
+    }
+    if win_end < clean_chars.len() {
+        out.push('…');
+    }
+    out
+}
+
 const SESSION_COLUMNS: &str =
     "id, title, agent_id, created_at, updated_at, last_status, kind, parent_id, fork_message_id, topic, pinned_at, archived_at";
 
@@ -473,17 +668,17 @@ fn migrate_v15(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
-fn migrate_v16(conn: &Connection) -> Result<()> {
+fn migrate_v17(conn: &Connection) -> Result<()> {
     conn.execute_batch(COMPARE_SCHEMA_DDL).map_err(db)
 }
 
-/// Convergent migration to v17:
-/// - Ensures `compare_groups` / `compare_candidates` exist (for DBs already at v16 from PR #433).
-/// - Ensures `documents_id_kind` exists (for DBs already at v16 from PR #442 or <= v15).
-/// - Drops and recreates `documents_channel_session_id` with `json_valid(json)` guard so that
-///   both fresh/v15/v16-#442 DBs and legacy v16-#433 DBs (whose earlier index lacked `json_valid`)
-///   converge to the exact same malformed-JSON-safe partial index.
-fn migrate_v17(conn: &Connection) -> Result<()> {
+/// Convergent migration to v20, for the databases that a development build stamped 16 with other tables:
+/// - Ensures the linked folders (v16) and `compare_groups` / `compare_candidates` (v17) exist.
+/// - Ensures `documents_id_kind` exists.
+/// - Drops and recreates `documents_channel_session_id` with the `json_valid(json)` guard, so an earlier index
+///   without it converges to the same malformed-JSON-safe partial index.
+fn migrate_v20(conn: &Connection) -> Result<()> {
+    kb::migrate_watched_folders(conn)?;
     let sql = format!(
         "{COMPARE_SCHEMA_DDL}
          CREATE INDEX IF NOT EXISTS documents_id_kind ON documents(id, kind);
@@ -500,6 +695,46 @@ fn text_col(r: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Option<String
         rusqlite::types::ValueRef::Text(bytes) => Ok(std::str::from_utf8(bytes).ok().map(str::to_owned)),
         _ => Ok(None),
     }
+}
+
+fn migrate_v18(conn: &Connection) -> Result<()> {
+    let existing_cols: std::collections::HashSet<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(turn_versions)").map_err(db)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)?
+    };
+    if !existing_cols.contains("content_hash") {
+        conn.execute_batch("ALTER TABLE turn_versions ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''").map_err(db)?;
+    }
+    // The column is read one row at a time: a BLOB or bytes that are not UTF-8 are that row's error, not the query's.
+    let pending: Vec<(String, rusqlite::Result<String>)> = {
+        let mut st = conn.prepare("SELECT id, messages_json FROM turn_versions WHERE content_hash = ''").map_err(db)?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)))).map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?
+    };
+    if !pending.is_empty() {
+        let mut upd = conn.prepare("UPDATE turn_versions SET content_hash = ?1 WHERE id = ?2").map_err(db)?;
+        for (id, messages_json) in pending {
+            // A row that cannot be read is left without a hash: it fails when opened, as before, and nothing else does.
+            let read = messages_json
+                .map_err(|e| e.to_string())
+                .and_then(|text| serde_json::from_str::<Vec<ChatMessage>>(&text).map_err(|e| e.to_string()));
+            let msgs = match read {
+                Ok(msgs) => msgs,
+                Err(e) => {
+                    tracing::warn!("versione salvata {id} illeggibile, lasciata senza hash del contenuto: {e}");
+                    continue;
+                }
+            };
+            let hash = turn_messages_content_hash(&msgs)?;
+            upd.execute(params![hash, id]).map_err(db)?;
+        }
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS turn_versions_session_anchor_hash ON turn_versions(session_id, anchor_message_id, content_hash);
+         CREATE INDEX IF NOT EXISTS turn_versions_session_meta ON turn_versions(session_id, anchor_message_id, version_index, id, created_at, content_hash);",
+    )
+    .map_err(db)
 }
 
 fn user_version(conn: &Connection) -> Result<i64> {
@@ -1453,6 +1688,234 @@ impl Store {
         let rows = st.query_map(params![like], session_row).map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
+
+    /// Full-text search across user messages (with FTS5 `snippet()` and `bm25()` ranking) plus
+    /// substring fallback for punctuation/symbol queries and title/topic-only session matches.
+    pub fn search_messages(
+        &self,
+        query: &str,
+        limit: usize,
+        include_archived: bool,
+        include_internal: bool,
+    ) -> Result<Vec<SessionSearchHit>> {
+        #[cfg(test)]
+        self.count_query();
+        let trimmed = query.trim();
+        if trimmed.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let c = self.conn.lock().unwrap();
+        let mut conds: Vec<&str> = Vec::new();
+        if !include_internal {
+            conds.push("s.kind = 'user'");
+        }
+        if !include_archived {
+            conds.push("s.archived_at IS NULL");
+        }
+        let base_where = if conds.is_empty() { "1=1".to_string() } else { conds.join(" AND ") };
+        let like = format!("%{}%", escape_like(&trimmed.to_lowercase()));
+        let mut hits: Vec<SessionSearchHit> = Vec::new();
+        let mut seen = std::collections::HashSet::<String>::new();
+
+        if self.msg_fts {
+            if let Some(fts_q) = fts_match_query(trimmed) {
+                let sql = format!(
+                    "WITH raw AS (
+                       SELECT
+                         messages_fts.session_id AS session_id,
+                         messages_fts.message_id AS message_id,
+                         snippet(messages_fts, 2, char(2), char(3), '…', 18) AS snippet,
+                         bm25(messages_fts) AS rank,
+                         s.title AS session_title,
+                         s.agent_id AS agent_id,
+                         s.updated_at AS updated_at
+                       FROM messages_fts
+                       JOIN sessions s ON s.id = messages_fts.session_id
+                       WHERE {base_where}
+                         AND messages_fts MATCH ?1
+                     ),
+                     ranked AS (
+                       SELECT
+                         session_id,
+                         session_title,
+                         agent_id,
+                         message_id,
+                         snippet,
+                         updated_at,
+                         rank,
+                         ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY rank ASC, message_id DESC) AS rn,
+                         COUNT(*) OVER (PARTITION BY session_id) AS match_count
+                       FROM raw
+                     )
+                     SELECT session_id, session_title, agent_id, message_id, snippet, updated_at, match_count
+                     FROM ranked
+                     WHERE rn = 1
+                     ORDER BY rank ASC, updated_at DESC
+                     LIMIT ?2"
+                );
+                let mut st = c.prepare(&sql).map_err(db)?;
+                let rows = st
+                    .query_map(params![fts_q, limit as i64], |r| {
+                        Ok(SessionSearchHit {
+                            session_id: r.get(0)?,
+                            session_title: r.get(1)?,
+                            agent_id: r.get(2)?,
+                            message_id: r.get(3)?,
+                            snippet: r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                            updated_at: r.get(5)?,
+                            match_count: r.get::<_, i64>(6)?.max(1) as usize,
+                        })
+                    })
+                    .map_err(db)?;
+                for row in rows {
+                    let hit = row.map_err(db)?;
+                    seen.insert(hit.session_id.clone());
+                    hits.push(hit);
+                }
+            } else {
+                // Punctuation/symbol-only query: fall back to case-insensitive substring matching on message contents.
+                let sql = format!(
+                    "SELECT s.id, s.title, s.agent_id, m.id, COALESCE(json_extract(m.json, '$.content'), ''), s.updated_at
+                     FROM messages m
+                     JOIN sessions s ON s.id = m.session_id
+                     WHERE {base_where}
+                       AND LOWER(COALESCE(json_extract(m.json, '$.content'), '')) LIKE ?1 ESCAPE '\\'
+                     ORDER BY s.updated_at DESC, m.seq DESC"
+                );
+                let mut st = c.prepare(&sql).map_err(db)?;
+                let rows = st
+                    .query_map(params![&like], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
+                        ))
+                    })
+                    .map_err(db)?;
+                let mut by_session: HashMap<String, usize> = HashMap::new();
+                for row in rows {
+                    let (session_id, session_title, agent_id, message_id, content, updated_at) = row.map_err(db)?;
+                    if let Some(&idx) = by_session.get(&session_id) {
+                        hits[idx].match_count += 1;
+                    } else if hits.len() < limit {
+                        let idx = hits.len();
+                        by_session.insert(session_id.clone(), idx);
+                        seen.insert(session_id.clone());
+                        hits.push(SessionSearchHit {
+                            session_id,
+                            session_title,
+                            agent_id,
+                            message_id,
+                            snippet: build_fallback_snippet(&content, trimmed),
+                            updated_at,
+                            match_count: 1,
+                        });
+                    }
+                }
+            }
+        } else {
+            // FTS5 unavailable: substring matching on message contents.
+            let sql = format!(
+                "SELECT s.id, s.title, s.agent_id, m.id, COALESCE(json_extract(m.json, '$.content'), ''), s.updated_at
+                 FROM messages m
+                 JOIN sessions s ON s.id = m.session_id
+                 WHERE {base_where}
+                   AND LOWER(COALESCE(json_extract(m.json, '$.content'), '')) LIKE ?1 ESCAPE '\\'
+                 ORDER BY s.updated_at DESC, m.seq DESC"
+            );
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let rows = st
+                .query_map(params![&like], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                    ))
+                })
+                .map_err(db)?;
+            let mut by_session: HashMap<String, usize> = HashMap::new();
+            for row in rows {
+                let (session_id, session_title, agent_id, message_id, content, updated_at) = row.map_err(db)?;
+                if let Some(&idx) = by_session.get(&session_id) {
+                    hits[idx].match_count += 1;
+                } else if hits.len() < limit {
+                    let idx = hits.len();
+                    by_session.insert(session_id.clone(), idx);
+                    seen.insert(session_id.clone());
+                    hits.push(SessionSearchHit {
+                        session_id,
+                        session_title,
+                        agent_id,
+                        message_id,
+                        snippet: build_fallback_snippet(&content, trimmed),
+                        updated_at,
+                        match_count: 1,
+                    });
+                }
+            }
+        }
+
+        // Also include sessions whose title, topic, or agent_id match when not already present via message hits.
+        if hits.len() < limit {
+            let remaining = limit - hits.len();
+            let sql = format!(
+                "SELECT s.id, s.title, s.agent_id, COALESCE(s.topic, ''), s.updated_at
+                 FROM sessions s
+                 WHERE {base_where}
+                   AND (
+                     LOWER(s.title) LIKE ?1 ESCAPE '\\'
+                     OR LOWER(COALESCE(s.topic, '')) LIKE ?1 ESCAPE '\\'
+                     OR LOWER(s.agent_id) LIKE ?1 ESCAPE '\\'
+                   )
+                 ORDER BY s.updated_at DESC
+                 LIMIT ?2"
+            );
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let rows = st
+                .query_map(params![&like, (remaining + seen.len()) as i64], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                    ))
+                })
+                .map_err(db)?;
+            for row in rows {
+                if hits.len() >= limit {
+                    break;
+                }
+                let (session_id, session_title, agent_id, topic, updated_at) = row.map_err(db)?;
+                if !seen.insert(session_id.clone()) {
+                    continue;
+                }
+                let source = if !topic.is_empty() && topic.to_lowercase().contains(&trimmed.to_lowercase()) {
+                    topic.as_str()
+                } else {
+                    session_title.as_str()
+                };
+                let snippet = build_fallback_snippet(source, trimmed);
+                hits.push(SessionSearchHit {
+                    session_id,
+                    session_title,
+                    agent_id,
+                    message_id: String::new(),
+                    snippet,
+                    updated_at,
+                    match_count: 1,
+                });
+            }
+        }
+
+        Ok(hits)
+    }
     /// Every session, most recently active first (no cap, includes internal and archived): for exports and diagnostics.
     pub fn all_sessions(&self) -> Result<Vec<Session>> {
         self.all_sessions_filtered(None, None)
@@ -1994,10 +2457,12 @@ impl Store {
 
     /// Lists persisted turn versions for `(session_id, anchor_message_id)` ordered by `version_index ASC`.
     pub fn turn_versions(&self, session_id: &str, anchor_message_id: &str) -> Result<Vec<TurnVersionRow>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c
             .prepare(
-                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
+                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json, content_hash
                  FROM turn_versions
                  WHERE session_id=?1 AND anchor_message_id=?2
                  ORDER BY version_index ASC",
@@ -2012,18 +2477,75 @@ impl Store {
                     version_index: r.get(3)?,
                     created_at: r.get(4)?,
                     messages_json: r.get(5)?,
+                    content_hash: r.get(6)?,
                 })
             })
             .map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
-    /// Looks up a specific persisted turn version by id.
+    /// Lists compact metadata for all persisted turn versions in `session_id`,
+    /// ordered by `(anchor_message_id ASC, version_index ASC)` without reading `messages_json`.
+    pub fn session_turn_version_metas(&self, session_id: &str) -> Result<Vec<TurnVersionMeta>> {
+        #[cfg(test)]
+        self.count_query();
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, anchor_message_id, version_index, created_at, content_hash
+                 FROM turn_versions
+                 WHERE session_id=?1
+                 ORDER BY anchor_message_id ASC, version_index ASC",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map(params![session_id], |r| {
+                Ok(TurnVersionMeta {
+                    id: r.get(0)?,
+                    anchor_message_id: r.get(1)?,
+                    version_index: r.get(2)?,
+                    created_at: r.get(3)?,
+                    content_hash: r.get(4)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
+    /// Lists compact metadata for persisted turn versions of `(session_id, anchor_message_id)`,
+    /// ordered by `version_index ASC` without reading `messages_json`.
+    pub fn turn_version_metas(&self, session_id: &str, anchor_message_id: &str) -> Result<Vec<TurnVersionMeta>> {
+        #[cfg(test)]
+        self.count_query();
+        let c = self.conn.lock().unwrap();
+        let mut st = c
+            .prepare(
+                "SELECT id, anchor_message_id, version_index, created_at, content_hash
+                 FROM turn_versions
+                 WHERE session_id=?1 AND anchor_message_id=?2
+                 ORDER BY version_index ASC",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map(params![session_id, anchor_message_id], |r| {
+                Ok(TurnVersionMeta {
+                    id: r.get(0)?,
+                    anchor_message_id: r.get(1)?,
+                    version_index: r.get(2)?,
+                    created_at: r.get(3)?,
+                    content_hash: r.get(4)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+    }
+    /// Looks up a specific persisted turn version by id (including `messages_json` for restoration).
     pub fn turn_version(&self, session_id: &str, anchor_message_id: &str, version_id: &str) -> Result<Option<TurnVersionRow>> {
+        #[cfg(test)]
+        self.count_query();
         self.conn
             .lock()
             .unwrap()
             .query_row(
-                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json
+                "SELECT id, session_id, anchor_message_id, version_index, created_at, messages_json, content_hash
                  FROM turn_versions
                  WHERE session_id=?1 AND anchor_message_id=?2 AND id=?3",
                 params![session_id, anchor_message_id, version_id],
@@ -2035,6 +2557,7 @@ impl Store {
                         version_index: r.get(3)?,
                         created_at: r.get(4)?,
                         messages_json: r.get(5)?,
+                        content_hash: r.get(6)?,
                     })
                 },
             )
@@ -2043,6 +2566,8 @@ impl Store {
     }
     /// Distinct anchor message IDs in `session_id` that have at least one saved turn version.
     pub fn session_turn_version_anchors(&self, session_id: &str) -> Result<Vec<String>> {
+        #[cfg(test)]
+        self.count_query();
         let c = self.conn.lock().unwrap();
         let mut st = c.prepare("SELECT DISTINCT anchor_message_id FROM turn_versions WHERE session_id=?1").map_err(db)?;
         let rows = st.query_map(params![session_id], |r| r.get::<_, String>(0)).map_err(db)?;
@@ -2748,7 +3273,141 @@ mod tests {
     }
 
     #[test]
-    fn session_hydration_and_channel_lookup_use_v17_indexes() {
+    fn events_from_uses_primary_key_and_skips_earlier_rows() {
+        let s = Store::in_memory().unwrap();
+        let plan: String = {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare("EXPLAIN QUERY PLAN SELECT seq,json FROM events WHERE run_id='run_1' AND seq>=10 ORDER BY seq").unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+        assert!(plan.contains("SEARCH events USING"), "expected indexed search on events: {plan}");
+        assert!(plan.contains("run_id=? AND seq>?"), "expected (run_id, seq) range predicate in query plan: {plan}");
+        assert!(!plan.contains("SCAN events"), "unexpected full table scan: {plan}");
+        assert!(!plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {plan}");
+
+        // Insert malformed JSON for seq 0..=2 and valid events for seq 3..=4.
+        // If events_from ever scans or parses rows with seq < from_seq, serde_json will fail.
+        let valid_ev = |delta: &str| {
+            serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::TextMessageContent {
+                message_id: "m1".into(),
+                delta: delta.into(),
+            }))
+            .unwrap()
+        };
+        {
+            let c = s.conn.lock().unwrap();
+            for seq in 0..=2i64 {
+                c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", seq, "{corrupt-json"]).unwrap();
+            }
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 3i64, valid_ev("a")]).unwrap();
+            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 4i64, valid_ev("b")]).unwrap();
+        }
+
+        // Full read hits the malformed earlier rows, proving the trap works.
+        assert!(s.events("run_1").is_err(), "full Store::events should fail on corrupt early rows");
+
+        // Offset read skips seq 0..=2 completely and parses only seq >= 3.
+        let tail = s.events_from("run_1", 3).unwrap();
+        let seqs: Vec<u64> = tail.iter().map(|e| e.seq).collect();
+        assert_eq!(seqs, vec![3, 4]);
+
+        // Past-the-end and u64::MAX offsets return empty without wrapping to negative i64.
+        assert!(s.events_from("run_1", 5).unwrap().is_empty());
+        assert!(s.events_from("run_1", u64::MAX).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_messages_returns_fts5_snippets_counts_and_respects_filters() {
+        let s = Store::in_memory().unwrap();
+        let mk_msg = |id: &str, role: &str, content: &str| ChatMessage {
+            id: id.into(),
+            role: role.into(),
+            content: content.into(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            created_at: aiw_core::now_rfc3339(),
+            error_code: None,
+            error_params: None,
+        };
+        let s1 = Session {
+            id: "ses_1".into(),
+            title: "Riordino PDF in Downloads".into(),
+            agent_id: "operator".into(),
+            created_at: "2026-01-01T10:00:00Z".into(),
+            updated_at: "2026-01-01T12:00:00Z".into(),
+            last_status: Some("succeeded".into()),
+            kind: "user".into(),
+            parent_id: None,
+            fork_message_id: None,
+            topic: Some("Documenti".into()),
+            pinned_at: None,
+            archived_at: None,
+            topic_suggestion: None,
+            worktree: None,
+            channel: None,
+            profile: None,
+            mode: None,
+            routing_mode: None,
+            ephemeral: false,
+            inference_overrides: None,
+            system_prompt: None,
+        };
+        let mut s_arch = s1.clone();
+        s_arch.id = "ses_arch".into();
+        s_arch.title = "Archivio casa".into();
+        s_arch.archived_at = Some("2026-01-01T11:00:00Z".into());
+        let mut s_internal = s1.clone();
+        s_internal.id = "ses_int".into();
+        s_internal.title = "Proactive check".into();
+        s_internal.kind = "internal".into();
+
+        s.upsert_session(&s1).unwrap();
+        s.upsert_session(&s_arch).unwrap();
+        s.upsert_session(&s_internal).unwrap();
+
+        s.append_messages(
+            "ses_1",
+            &[
+                mk_msg("m1", "user", "Controlla progetto-casa-2026.pdf nei download"),
+                mk_msg("m2", "assistant", "Il file progetto-casa-2026.pdf pesa 12.8 MB e usa :: separator"),
+            ],
+        )
+        .unwrap();
+        s.append_messages("ses_arch", &[mk_msg("m_a1", "user", "Vecchio progetto-casa archiviato")]).unwrap();
+        s.append_messages("ses_int", &[mk_msg("m_i1", "assistant", "progetto-casa interno")]).unwrap();
+
+        // Default excludes archived and internal sessions, returns snippet markers and match_count = 2.
+        let hits = s.search_messages("progetto-casa", 10, false, false).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].session_id, "ses_1");
+        assert_eq!(hits[0].match_count, 2);
+        assert!(hits[0].message_id == "m1" || hits[0].message_id == "m2");
+        assert!(hits[0].snippet.contains(SNIPPET_MARK_START), "snippet should contain start marker: {:?}", hits[0].snippet);
+        assert!(hits[0].snippet.contains(SNIPPET_MARK_END), "snippet should contain end marker: {:?}", hits[0].snippet);
+
+        // include_archived=true surfaces the archived session while still hiding internal sessions.
+        let with_archived = s.search_messages("progetto-casa", 10, true, false).unwrap();
+        assert_eq!(with_archived.len(), 2);
+        assert!(with_archived.iter().any(|h| h.session_id == "ses_arch"));
+        assert!(!with_archived.iter().any(|h| h.session_id == "ses_int"));
+
+        // Punctuation-only query falls back to substring matching with markers.
+        let punct = s.search_messages("::", 10, false, false).unwrap();
+        assert_eq!(punct.len(), 1);
+        assert_eq!(punct[0].session_id, "ses_1");
+        assert_eq!(punct[0].message_id, "m2");
+        assert!(punct[0].snippet.contains(&format!("{SNIPPET_MARK_START}::{SNIPPET_MARK_END}")));
+
+        // Empty/whitespace query returns empty list.
+        assert!(s.search_messages("   ", 10, false, false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn session_hydration_and_channel_lookup_use_v20_indexes() {
         let s = Store::in_memory().unwrap();
         let explain = |sql: &str| -> String {
             let c = s.conn.lock().unwrap();
@@ -2872,50 +3531,5 @@ mod tests {
         assert_eq!(got.get("ses_tg").map(String::as_str), Some("telegram"));
         assert!(!got.contains_key("ses_none"));
         assert!(!got.contains_key("ses_ignored"));
-    }
-
-    #[test]
-    fn events_from_uses_primary_key_and_skips_earlier_rows() {
-        let s = Store::in_memory().unwrap();
-        let plan: String = {
-            let c = s.conn.lock().unwrap();
-            let mut st = c.prepare("EXPLAIN QUERY PLAN SELECT seq,json FROM events WHERE run_id='run_1' AND seq>=10 ORDER BY seq").unwrap();
-            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
-            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
-        };
-        assert!(plan.contains("SEARCH events USING"), "expected indexed search on events: {plan}");
-        assert!(plan.contains("run_id=? AND seq>?"), "expected (run_id, seq) range predicate in query plan: {plan}");
-        assert!(!plan.contains("SCAN events"), "unexpected full table scan: {plan}");
-        assert!(!plan.contains("USE TEMP B-TREE"), "unexpected temp B-tree: {plan}");
-
-        // Insert malformed JSON for seq 0..=2 and valid events for seq 3..=4.
-        // If events_from ever scans or parses rows with seq < from_seq, serde_json will fail.
-        let valid_ev = |delta: &str| {
-            serde_json::to_string(&aiw_core::events::TimedEvent::now(aiw_core::events::AgEvent::TextMessageContent {
-                message_id: "m1".into(),
-                delta: delta.into(),
-            }))
-            .unwrap()
-        };
-        {
-            let c = s.conn.lock().unwrap();
-            for seq in 0..=2i64 {
-                c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", seq, "{corrupt-json"]).unwrap();
-            }
-            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 3i64, valid_ev("a")]).unwrap();
-            c.execute("INSERT INTO events(run_id,seq,json) VALUES(?1,?2,?3)", params!["run_1", 4i64, valid_ev("b")]).unwrap();
-        }
-
-        // Full read hits the malformed earlier rows, proving the trap works.
-        assert!(s.events("run_1").is_err(), "full Store::events should fail on corrupt early rows");
-
-        // Offset read skips seq 0..=2 completely and parses only seq >= 3.
-        let tail = s.events_from("run_1", 3).unwrap();
-        let seqs: Vec<u64> = tail.iter().map(|e| e.seq).collect();
-        assert_eq!(seqs, vec![3, 4]);
-
-        // Past-the-end and u64::MAX offsets return empty without wrapping to negative i64.
-        assert!(s.events_from("run_1", 5).unwrap().is_empty());
-        assert!(s.events_from("run_1", u64::MAX).unwrap().is_empty());
     }
 }

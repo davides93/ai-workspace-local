@@ -24,6 +24,7 @@ import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
 import {
   type ApprovalItem,
+  ESCALATION_EVENT,
   HANDOFF,
   type Item,
   type QuestionItem,
@@ -32,6 +33,7 @@ import {
 } from "./model/items";
 import { localAttachments, type PendingFile, toUploads } from "./model/pending";
 import { parseImageEvent, reduceBatch, settle } from "./model/reduce";
+import { holdStart, watchRunFailures } from "./runWrites";
 export type HistoryState = { status: "loading" | "ready" | "error"; error?: unknown; title?: string };
 export type StreamStatus = "idle" | "connected" | "reconnecting" | "disconnected";
 type ReconcileOutcome = "cleared" | "switched" | "active" | "unreachable" | "stale";
@@ -198,7 +200,29 @@ export function useConversation(
       }
       if (e.type === "RUN_STARTED") rememberRun(e.runId, forSession);
       // A member of a team sends a snapshot with only the shared state: merge, so the plan and usage stay.
-      if (e.type === "STATE_SNAPSHOT") setRunState((prev) => ({ ...prev, ...e.snapshot }));
+      // Avoid reverting an already-resolved concrete runtime back to "auto" on subsequent usage/todo snapshots.
+      if (e.type === "STATE_SNAPSHOT") {
+        setRunState((prev) => {
+          const next = { ...prev, ...e.snapshot };
+          if (e.snapshot.runtime === "auto" && prev.runtime && prev.runtime !== "auto") {
+            next.runtime = prev.runtime;
+            if (prev.model) next.model = prev.model;
+          }
+          return next;
+        });
+      }
+      if (e.type === "CUSTOM" && (e.name === "aiw.runtime" || e.name === ESCALATION_EVENT)) {
+        const v = (e.value ?? {}) as { runtime?: unknown; model?: unknown };
+        const runtime = typeof v.runtime === "string" && v.runtime.trim() ? v.runtime.trim() : undefined;
+        const model = typeof v.model === "string" && v.model.trim() ? v.model.trim() : undefined;
+        if (runtime || model) {
+          setRunState((prev) => ({
+            ...prev,
+            ...(runtime ? { runtime } : {}),
+            ...(model ? { model } : {}),
+          }));
+        }
+      }
       if (e.type === "CUSTOM" && e.name === HANDOFF) handoffSeen.current = true;
       if (e.type === "CUSTOM" && e.name === "aiw.image") {
         const img = parseImageEvent(e.value);
@@ -508,7 +532,7 @@ export function useConversation(
     }
     setHistory({ status: "loading" });
     let alive = true;
-    // Launch all four independent session-open fetches concurrently in the same turn.
+    // Launch all five independent session-open fetches concurrently in the same turn.
     const messagesPromise = qc.fetchQuery({
       queryKey: qk.sessions.messages(sessionId),
       queryFn: () => api.messages(sessionId),
@@ -525,19 +549,6 @@ export function useConversation(
     void versionsPromise.then((storedVersions) => {
       if (!alive || current.current !== sessionId) return;
       setVersions(storedVersions);
-    });
-
-    void comparesPromise.then((storedCompares) => {
-      if (!alive || current.current !== sessionId) return;
-      setCompares(storedCompares);
-      for (const group of storedCompares) {
-        if (
-          group.status === "running" ||
-          group.candidates.some((c) => c.status === "queued" || c.status === "running")
-        ) {
-          attachCompareGroup(group, sessionId);
-        }
-      }
     });
 
     void imagesPromise.then((stored) => {
@@ -558,6 +569,12 @@ export function useConversation(
         void activeRunPromise.then((running) => {
           if (!alive || current.current !== sessionId) return;
           if (running && !activeRunRef.current) attach(running, sessionId);
+        });
+        void comparesPromise.then((stored) => {
+          if (!alive || current.current !== sessionId || stored.length === 0) return;
+          // A comparison started while this list was loading stays.
+          setCompares((prev) => [...stored.filter((g) => !prev.some((p) => p.id === g.id)), ...prev]);
+          for (const group of stored) attachCompareGroup(group, sessionId);
         });
       } catch (e) {
         if (!alive || current.current !== sessionId) return;
@@ -641,14 +658,27 @@ export function useConversation(
       }
       let uploads: AttachmentUpload[] = [];
       if (files.length > 0) {
+        const choiceFailed = watchRunFailures(qc, sid);
         try {
           uploads = await toUploads(files);
         } catch (e) {
           onRejected?.();
           return void toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
         }
-        // The conversation changed while the files were read.
-        if (current.current !== sid) return void onRejected?.();
+        // The conversation changed while the files were read, or a choice made meanwhile could not be saved.
+        if (current.current !== sid || choiceFailed()) return void onRejected?.();
+      }
+      // Last before starting: the approval mode just chosen must be saved, the server reads it now.
+      const hold = holdStart(qc, sid);
+      if (hold === false) return void onRejected?.();
+      if (hold) {
+        try {
+          await hold;
+        } catch (e) {
+          onRejected?.();
+          return void toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+        }
+        if (!mounted.current || current.current !== sid) return void onRejected?.();
       }
       const superseding = !!rid && (!!oq || !!os);
       const tempId = `u-${Date.now()}`;
@@ -674,7 +704,9 @@ export function useConversation(
           },
         ];
       });
-      start.mutate(
+      // The promise, not `onError`: that one is skipped once the page is left or another message is sent, and a
+      // refused message would be lost.
+      const starting = start.mutateAsync(
         {
           sessionId: sid,
           input: text,
@@ -691,33 +723,42 @@ export function useConversation(
             }
             join(run_id, sid);
           },
-          onError: (e) => {
-            setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
-            onRejected?.();
-            if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-            toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
-          },
         },
       );
+      void starting.catch((e) => {
+        setItems((prev) => prev.filter((i) => !(i.kind === "user" && i.id === tempId)));
+        onRejected?.();
+        if (isNotFound(e) && mounted.current && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
+      });
     },
     [api, qc],
   );
 
-  const sendAction = useCallback((a: A2uiAction) => {
-    const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
-    if (!sid || rid) return;
-    setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
-    start.mutate(
-      { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
-      {
-        onSuccess: ({ run_id }) => join(run_id, sid),
-        onError: (e) => {
-          if (isNotFound(e) && onGone.current) return void onGone.current(sid);
-          toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
-        },
-      },
-    );
-  }, []);
+  const sendAction = useCallback(
+    (a: A2uiAction) => {
+      const { sessionId: sid, runId: rid, startRun: start, attach: join } = latest.current;
+      if (!sid || rid) return;
+      const failed = (e: unknown) => {
+        if (isNotFound(e) && onGone.current) return void onGone.current(sid);
+        toast(t("chat.impossibile_inviare_l_azione", { error: errorMessage(e) }), "crit");
+      };
+      const go = () => {
+        setItems((prev) => [...prev, { kind: "action", id: `a-${Date.now()}`, name: a.name, context: a.context }]);
+        start.mutate(
+          { sessionId: sid, input: actionText(a), kind: "a2ui.action", thinking: thinking.current },
+          { onSuccess: ({ run_id }) => join(run_id, sid), onError: failed },
+        );
+      };
+      const hold = holdStart(qc, sid);
+      if (hold === false) return;
+      if (!hold) return go();
+      void hold.then(() => {
+        if (mounted.current && current.current === sid) go();
+      }, failed);
+    },
+    [qc],
+  );
 
   const stop = useCallback(() => {
     const { sessionId: sid, runId: rid, cancelRun: cancel } = latest.current;
@@ -796,6 +837,12 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
         const { run_id } = await api.editMessage(sid, messageId, content, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
@@ -815,7 +862,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Regenerates an assistant reply in place and streams a new variant. */
@@ -824,6 +871,12 @@ export function useConversation(
       const { sessionId: sid, runId: rid, attach: join } = latest.current;
       if (!sid || rid) return false;
       try {
+        const hold = holdStart(qc, sid);
+        if (hold === false) return false;
+        if (hold) {
+          await hold;
+          if (!mounted.current || current.current !== sid) return false;
+        }
         const { run_id } = await api.regenerateMessage(sid, messageId, thinking.current, webSearch.current);
         if (current.current !== sid) return false;
         setItems((prev) => {
@@ -849,7 +902,7 @@ export function useConversation(
         return false;
       }
     },
-    [api],
+    [api, qc],
   );
 
   /** Clears trailing errors/partial output and restarts the last user prompt in place. */
@@ -857,6 +910,12 @@ export function useConversation(
     const { sessionId: sid, runId: rid, attach: join } = latest.current;
     if (!sid || rid) return false;
     try {
+      const hold = holdStart(qc, sid);
+      if (hold === false) return false;
+      if (hold) {
+        await hold;
+        if (!mounted.current || current.current !== sid) return false;
+      }
       const { run_id } = await api.retryRun(sid, thinking.current, webSearch.current);
       if (current.current !== sid) return false;
       setItems((prev) => {
@@ -879,7 +938,7 @@ export function useConversation(
       toast(t("chat.impossibile_riprovare_run", { error: errorMessage(e) }), "crit");
       return false;
     }
-  }, [api]);
+  }, [api, qc]);
 
   /** Switches a turn to a saved version snapshot and reloads the conversation. */
   const switchVersion = useCallback(

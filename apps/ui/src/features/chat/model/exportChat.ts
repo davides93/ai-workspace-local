@@ -1,4 +1,13 @@
-import { type ChatMessage, RUN_ERROR_MESSAGE, type Session } from "../../../shared/api/types";
+import {
+  type ChatMessage,
+  CLOUD_NOTICE_MESSAGE,
+  PRIVACY_NOTICE_MESSAGE,
+  RUN_ERROR_MESSAGE,
+  type Session,
+} from "../../../shared/api/types";
+
+/** Stored system messages that hold UI notices as JSON: not part of the printed chat. */
+const INTERNAL_MESSAGES = [RUN_ERROR_MESSAGE, CLOUD_NOTICE_MESSAGE, PRIVACY_NOTICE_MESSAGE];
 
 function escapeHtml(raw: string): string {
   return raw
@@ -24,7 +33,7 @@ function roleLabel(role: ChatMessage["role"]): string {
 
 /** Builds a clean, self-contained HTML document suitable for saving as PDF via the browser print dialog. */
 export function buildPrintableChatHtml(session: Session, messages: ChatMessage[]): string {
-  const visible = messages.filter((m) => !(m.role === "system" && m.name === RUN_ERROR_MESSAGE));
+  const visible = messages.filter((m) => !(m.role === "system" && INTERNAL_MESSAGES.includes(m.name ?? "")));
   const body = visible
     .map((m) => {
       const role = escapeHtml(roleLabel(m.role));

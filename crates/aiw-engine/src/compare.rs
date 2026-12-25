@@ -345,7 +345,7 @@ impl Engine {
         };
         let memory = self.memory_prompt(&agent.id, &input).await;
         let kb_extra = self.kb_prompt_scoped(&agent, (!turn_knowledge.is_empty()).then_some(turn_knowledge.as_slice()));
-        let effective_web = self.effective_web_search(session_id, web_search);
+        let effective_web = self.effective_web_search(Some(session_id), web_search);
 
         // No `.await` from here to the spawn: a request dropped by the client cannot leave a half-written turn.
         let user_msg = ChatMessage {

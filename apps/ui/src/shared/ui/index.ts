@@ -23,7 +23,7 @@ export { FormSection, FormSections } from "./FormSection";
 export { Icon, type IconName } from "./Icon";
 export { InlineText } from "./InlineText";
 export { KeyValueEditor } from "./KeyValueEditor";
-export { LiveStatus, type LiveStatusProps } from "./LiveStatus";
+export { LiveAlert, type LiveAlertProps, LiveStatus, type LiveStatusProps } from "./LiveStatus";
 export { BackLink, KeyValue, MasterDetail, Page, PageHeader, Panel, Section } from "./layout";
 export { Markdown } from "./Markdown";
 export { Meter } from "./Meter";
