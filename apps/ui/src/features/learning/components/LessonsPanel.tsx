@@ -4,6 +4,8 @@ import type { Lesson } from "../../../shared/api/types";
 import { MAX_LESSON_CONTENT_CHARS, MAX_LESSON_TITLE_CHARS } from "../../../shared/api/types";
 import { errorMessage } from "../../../shared/lib/errors";
 import { relTime } from "../../../shared/lib/format";
+import { useInlineFocus } from "../../../shared/lib/useInlineFocus";
+import { useListRemovalFocus } from "../../../shared/lib/useListRemovalFocus";
 import { Button, Field, Input, Markdown, Panel, Pill, QueryState, Textarea } from "../../../shared/ui";
 import { useApproveLesson, useLessons, useRejectLesson } from "../api";
 import { checkLessonEdit, editOf, KIND_DESTINATION, KIND_LABEL } from "../model/lessons";
@@ -29,6 +31,9 @@ function LessonCard({
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(lesson.title);
   const [content, setContent] = useState(lesson.content);
+  const { triggerRef: editTriggerRef, targetRef: titleInputRef } = useInlineFocus<HTMLButtonElement, HTMLInputElement>(
+    editing,
+  );
   const check = checkLessonEdit(title, content);
 
   const approve = () => {
@@ -60,6 +65,7 @@ function LessonCard({
             error={!check.ok && !title.trim() ? check.error : undefined}
           >
             <Input
+              ref={titleInputRef}
               id={`${id}-ti`}
               value={title}
               maxLength={MAX_LESSON_TITLE_CHARS}
@@ -89,7 +95,14 @@ function LessonCard({
         </p>
       )}
       <div className="ln-actions">
-        <Button size="sm" variant="primary" icon="check" disabled={busy || !check.ok} onClick={approve}>
+        <Button
+          size="sm"
+          variant="primary"
+          icon="check"
+          data-lesson-action=""
+          disabled={busy || !check.ok}
+          onClick={approve}
+        >
           {editing ? t("learning.approva_con_le_modifiche") : t("learning.approva")}
         </Button>
         {editing ? (
@@ -97,7 +110,7 @@ function LessonCard({
             {t("learning.annulla_le_modifiche")}
           </Button>
         ) : (
-          <Button size="sm" icon="edit" onClick={() => setEditing(true)} disabled={busy}>
+          <Button ref={editTriggerRef} size="sm" icon="edit" onClick={() => setEditing(true)} disabled={busy}>
             {t("learning.modifica")}
           </Button>
         )}
@@ -120,6 +133,10 @@ export function LessonsPanel() {
   const busyId = approve.isPending ? approve.variables?.id : reject.isPending ? reject.variables : undefined;
   const failed = approve.isError ? approve.variables?.id : reject.isError ? reject.variables : undefined;
   const failure = approve.isError ? approve.error : reject.error;
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLDivElement, HTMLParagraphElement>(
+    lessons.data?.length ?? 0,
+    { selector: "[data-lesson-action]" },
+  );
   return (
     <Panel
       title={t("learning.lezioni_da_rivedere")}
@@ -129,17 +146,25 @@ export function LessonsPanel() {
       <QueryState query={lessons}>
         {(list) =>
           list.length === 0 ? (
-            <p className="muted text-sm">{t("learning.nessuna_lezione_in_attesa_dopo")}</p>
+            <p ref={fallbackRef} tabIndex={-1} className="muted text-sm">
+              {t("learning.nessuna_lezione_in_attesa_dopo")}
+            </p>
           ) : (
-            <div className="stack stack-lg">
-              {list.map((l) => (
+            <div ref={listRef} className="stack stack-lg">
+              {list.map((l, idx) => (
                 <LessonCard
                   key={l.id}
                   lesson={l}
                   busy={busyId === l.id}
                   error={failed === l.id ? failure : undefined}
-                  onApprove={(edit) => approve.mutate({ id: l.id, ...edit })}
-                  onReject={() => reject.mutate(l.id)}
+                  onApprove={(edit) => {
+                    markRemoved(idx);
+                    approve.mutate({ id: l.id, ...edit });
+                  }}
+                  onReject={() => {
+                    markRemoved(idx);
+                    reject.mutate(l.id);
+                  }}
                 />
               ))}
             </div>

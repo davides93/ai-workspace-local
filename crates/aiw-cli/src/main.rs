@@ -792,6 +792,7 @@ async fn main() -> Result<()> {
                     adapters: adapter.into_iter().map(|path| aiw_core::api::AdapterRef { path, scale: None }).collect(),
                     allow_remote: false,
                     fallback_profile_id: None,
+                    ..Default::default()
                 },
             })?;
             println!("Profilo {} → {} · {}", p.id, p.runtime_id, p.model);
@@ -1308,7 +1309,7 @@ async fn kb_cmd(engine: &Engine, cmd: KbCmd) -> Result<()> {
             let col = match engine.kb_collection(&collection) {
                 Ok(c) => c,
                 Err(aiw_core::Error::NotFound(_)) => {
-                    let c = engine.kb_create_collection(KbCollectionCreate { name: collection.clone(), description: None })?;
+                    let c = engine.kb_create_collection(KbCollectionCreate { name: collection.clone(), ..Default::default() })?;
                     println!("Creata la raccolta «{}».", c.name);
                     c
                 }
@@ -1316,8 +1317,10 @@ async fn kb_cmd(engine: &Engine, cmd: KbCmd) -> Result<()> {
             };
             for p in paths {
                 let path = std::fs::canonicalize(&p).with_context(|| format!("il percorso {} non esiste", p.display()))?;
-                let job =
-                    engine.kb_add(&col.id, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()) }, true).await?.job;
+                let job = engine
+                    .kb_add(&col.id, KbAddBody { files: None, path: Some(path.to_string_lossy().into_owned()), urls: None }, true)
+                    .await?
+                    .job;
                 let mut shown = usize::MAX;
                 let done = loop {
                     let j = engine.kb_job(&job.id).unwrap_or_else(|| job.clone());

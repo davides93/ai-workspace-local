@@ -468,7 +468,7 @@ test.describe("downloads", () => {
     await expect(strip.locator("[aria-live], [role=status], [role=alert]")).toHaveCount(0);
     await expect(strip).toBeHidden({ timeout: 30_000 });
     // The toast that says it is done is plain text: nothing to follow to the Modelli page.
-    await expect(page.getByText(/Download completato/)).toBeVisible();
+    await expect(page.locator(".toast-text", { hasText: /Download completato/ })).toBeVisible();
     expect(linksOutsideChat(await appLinks(page))).toEqual([]);
   });
 
@@ -578,7 +578,7 @@ test.describe("proactive assistant in simple chat", () => {
     await expect(killDialog).toBeVisible();
     await killDialog.getByRole("button", { name: "Ferma tutto" }).click();
     await expect(killDialog).toHaveCount(0);
-    await expect(menu.getByText("Assistente proattivo fermato dal Kill switch")).toBeVisible();
+    await expect(menu.getByText("Assistente proattivo fermato dal Kill switch", { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
 
     const strip = page.getByRole("region", { name: "Aggiornamenti dall'assistente" });

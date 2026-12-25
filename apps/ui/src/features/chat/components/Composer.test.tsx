@@ -185,6 +185,10 @@ const sampleCollections: KbCollection[] = [
     documents: 3,
     chunks: 12,
     embedded_chunks: 12,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_2",
@@ -194,6 +198,10 @@ const sampleCollections: KbCollection[] = [
     documents: 5,
     chunks: 20,
     embedded_chunks: 20,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_3",
@@ -203,6 +211,10 @@ const sampleCollections: KbCollection[] = [
     documents: 1,
     chunks: 4,
     embedded_chunks: 4,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
 ];
 
@@ -593,5 +605,31 @@ describe("Composer web search toggle", () => {
     expect(btn).toBeDisabled();
     expect(btn).toHaveAttribute("aria-pressed", "false");
     expect(btn).toHaveAttribute("title", "Ricerca web disattivata in Solo locale");
+  });
+
+  it("locks the developer mode web search selector to off with the privacy reason tooltip", () => {
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple={false}
+        webSearch={{
+          value: "auto",
+          onChange: vi.fn(),
+          disabled: true,
+          disabledReason: "Ricerca web disattivata in modalità privacy «Rigorosa».",
+        }}
+      />,
+    );
+    const select = screen.getByRole("combobox", { name: "Ricerca web" });
+    expect(select).toBeDisabled();
+    expect(select).toHaveValue("off");
+    expect(select.closest("label")).toHaveAttribute("title", "Ricerca web disattivata in modalità privacy «Rigorosa».");
   });
 });

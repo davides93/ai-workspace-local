@@ -18,6 +18,7 @@ pub use browser_view::{ViewRequest as BrowserViewRequest, ViewStatus as BrowserV
 pub mod channels;
 pub mod chat_io;
 mod client_limiter;
+pub mod compare;
 mod dataset;
 pub mod defaults;
 pub mod diagnostics;
@@ -197,6 +198,26 @@ impl Drop for RunCleanupGuard {
     }
 }
 
+/// Marks a run whose answer is not saved yet: its end event, and the removal of its handle, come first.
+/// Released on drop, so also by a panic or an aborted task.
+pub(crate) struct SavingGuard {
+    engine: Engine,
+    run_id: String,
+}
+
+impl SavingGuard {
+    pub(crate) fn new(engine: Engine, run_id: String, session_id: &str) -> Self {
+        engine.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).insert(run_id.clone(), session_id.into());
+        Self { engine, run_id }
+    }
+}
+
+impl Drop for SavingGuard {
+    fn drop(&mut self) {
+        self.engine.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.run_id);
+    }
+}
+
 /// Where a top-level run came from and what that caller may do through the agent. Only the
 /// handlers of the server set it (a chat message, an AG-UI request); a run started any other way
 /// (channels, the proactive assistant, workflows, the MCP server, sub-agents) has none, and the
@@ -280,6 +301,11 @@ pub struct HooksDoc {
 /// How long a live `available_memory_mb` probe result is cached on [`Engine::device`].
 const MEMORY_REFRESH_TTL: Duration = Duration::from_secs(2);
 
+/// How long a live host RAM + GPU VRAM telemetry sample is cached on [`Engine::telemetry`].
+const TELEMETRY_REFRESH_TTL: Duration = Duration::from_secs(2);
+
+type VramProbeFn = Arc<dyn Fn(&DeviceProfile, u64) -> Vec<aiw_core::api::AcceleratorMemory> + Send + Sync>;
+
 pub(crate) struct DeviceState {
     profile: DeviceProfile,
     /// `true` when the profile was probed from the host (`EngineOptions::device` was `None` and
@@ -289,6 +315,9 @@ pub(crate) struct DeviceState {
     memory_refreshed_at: Instant,
     memory_ttl: Duration,
     memory_probe: Arc<dyn Fn() -> u64 + Send + Sync>,
+    telemetry_cache: Option<(Instant, aiw_core::api::SystemTelemetry)>,
+    telemetry_ttl: Duration,
+    vram_probe: VramProbeFn,
 }
 
 impl DeviceState {
@@ -299,6 +328,29 @@ impl DeviceState {
             memory_refreshed_at: Instant::now(),
             memory_ttl: MEMORY_REFRESH_TTL,
             memory_probe: Arc::new(aiw_hw::available_memory_mb),
+            telemetry_cache: None,
+            telemetry_ttl: TELEMETRY_REFRESH_TTL,
+            vram_probe: Arc::new(aiw_hw::sample_vram_usage),
+        }
+    }
+
+    fn synthetic_telemetry(&self) -> aiw_core::api::SystemTelemetry {
+        aiw_core::api::SystemTelemetry {
+            memory_mb: self.profile.memory_mb,
+            available_memory_mb: self.profile.available_memory_mb,
+            accelerators: self
+                .profile
+                .accelerators
+                .iter()
+                .filter(|a| a.kind != "cpu")
+                .map(|a| aiw_core::api::AcceleratorMemory {
+                    kind: a.kind.clone(),
+                    name: a.name.clone(),
+                    memory_mb: a.memory_mb,
+                    memory_used_mb: a.memory_used_mb,
+                    memory_free_mb: a.memory_free_mb,
+                })
+                .collect(),
         }
     }
 }
@@ -387,8 +439,18 @@ pub(crate) struct Inner {
     /// The key of the secrets at rest and what it says about them (see [`vault`]).
     pub vault: Arc<vault::Vault>,
     pub runs: Mutex<HashMap<String, RunHandle>>,
+    /// Active multi-model compare groups keyed by `group_id`.
+    pub(crate) active_compares: Mutex<HashMap<String, compare::ActiveCompare>>,
+    /// Runs (`run_id` -> `session_id`) still saving what they produced (see [`SavingGuard`]).
+    pub(crate) saving_runs: Mutex<HashMap<String, String>>,
+    /// Per-local-runtime concurrency semaphores used by compare turns to avoid GPU OOM.
+    pub(crate) runtime_gates: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
     pub turn_thinking: Mutex<HashMap<String, ThinkingMode>>,
+    /// Web search mode chosen for a user message, reused on edit/regenerate/retry when not overridden.
+    pub turn_web_search: Mutex<HashMap<String, WebSearchMode>>,
+    /// Knowledge base collection IDs chosen for a user message, reused on edit/regenerate/retry when not overridden.
+    pub turn_knowledge: Mutex<HashMap<String, Vec<String>>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
     /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
@@ -499,6 +561,93 @@ fn hidden_paths(dirs: &DataDirs, cfg: &LayeredConfig, bridge_home: Option<&Path>
         hidden.extend(deny.iter().filter_map(|e| e.trim().strip_prefix("~/")).map(|rest| aiw_core::paths::normalize(&home.join(rest))));
     }
     hidden
+}
+
+/// Batched session patch applied by [`Engine::patch_session`] with a single final hydration.
+#[derive(Debug, Default, Clone)]
+pub struct SessionPatch {
+    pub title: Option<String>,
+    /// `Some(Some(id))` sets the profile override; `Some(None)` clears it.
+    pub profile: Option<Option<String>>,
+    /// `Some(Some(mode))` sets the approval mode override; `Some(None)` clears it.
+    pub mode: Option<Option<String>>,
+    /// `Some(Some(mode))` sets the hybrid routing override; `Some(None)` clears it.
+    pub routing_mode: Option<Option<String>>,
+    /// `Some(Some(ov))` sets sampling/context overrides; `Some(None)` clears them.
+    pub inference_overrides: Option<Option<aiw_core::api::InferenceOverrides>>,
+    /// `Some(Some(prompt))` sets the system prompt override; `Some(None)` clears it.
+    pub system_prompt: Option<Option<String>>,
+    pub pinned: Option<bool>,
+    pub archived: Option<bool>,
+    /// `Some(Some(topic))` sets the topic; `Some(None)` clears it.
+    pub topic: Option<Option<String>>,
+    pub dismiss_topic_suggestion: Option<bool>,
+}
+
+impl SessionPatch {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.profile.is_none()
+            && self.mode.is_none()
+            && self.routing_mode.is_none()
+            && self.inference_overrides.is_none()
+            && self.system_prompt.is_none()
+            && self.pinned.is_none()
+            && self.archived.is_none()
+            && self.topic.is_none()
+            && self.dismiss_topic_suggestion.is_none()
+    }
+}
+
+const SESSION_META_DOC_KINDS: [&str; 7] = [
+    "worktree",
+    "session_profile",
+    "session_mode",
+    "session_routing_mode",
+    "session_inference_overrides",
+    "session_system_prompt",
+    "session_topic_suggestion",
+];
+
+fn apply_session_meta_doc(s: &mut Session, kind: &str, value: serde_json::Value) {
+    match kind {
+        "worktree" => {
+            if let Ok(wt) = serde_json::from_value::<WorktreeInfo>(value) {
+                s.worktree = Some(wt);
+            }
+        }
+        "session_profile" => {
+            if let Ok(p) = serde_json::from_value::<String>(value) {
+                s.profile = Some(p);
+            }
+        }
+        "session_mode" => {
+            if let Ok(m) = serde_json::from_value::<String>(value) {
+                s.mode = Some(m);
+            }
+        }
+        "session_routing_mode" => {
+            if let Ok(rm) = serde_json::from_value::<String>(value) {
+                s.routing_mode = Some(rm);
+            }
+        }
+        "session_inference_overrides" => {
+            if let Ok(ov) = serde_json::from_value::<aiw_core::api::InferenceOverrides>(value) {
+                s.inference_overrides = Some(ov);
+            }
+        }
+        "session_system_prompt" => {
+            if let Ok(sp) = serde_json::from_value::<String>(value) {
+                s.system_prompt = Some(sp);
+            }
+        }
+        "session_topic_suggestion" => {
+            if let Ok(ts) = serde_json::from_value::<TopicSuggestion>(value) {
+                s.topic_suggestion = Some(ts);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Engine {
@@ -639,6 +788,9 @@ impl Engine {
             temporary: Default::default(),
             vault,
             runs: Default::default(),
+            active_compares: Default::default(),
+            saving_runs: Default::default(),
+            runtime_gates: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
             session_image_consent: Default::default(),
@@ -664,6 +816,8 @@ impl Engine {
             updater: update::Updater::new(opts.update_api_base.clone(), &updater_os, &updater_arch, updates_dir),
             train: Default::default(),
             turn_thinking: Default::default(),
+            turn_web_search: Default::default(),
+            turn_knowledge: Default::default(),
             secrets_cache: Default::default(),
             current_version: semver::Version::parse(opts.current_version.as_deref().unwrap_or(aiw_core::VERSION))
                 .map_err(|e| Error::Invalid(format!("versione non valida: {e}")))?,
@@ -830,6 +984,23 @@ impl Engine {
                 let _ = e.connect_mcp(cfg).await;
             }
         });
+        // Idle local model reaper: checks every 30 s against `runtimes.idle_ttl_minutes`.
+        let e_reaper = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let mins = e_reaper.0.config.get("runtimes.idle_ttl_minutes").and_then(|v| v.as_u64()).unwrap_or(60);
+                if mins == 0 {
+                    continue;
+                }
+                let unloaded = e_reaper.0.runtimes.reap_idle(Duration::from_secs(mins.saturating_mul(60))).await;
+                if !unloaded.is_empty() {
+                    e_reaper.notify(WorkspaceTopic::System);
+                }
+            }
+        });
         // Workflow scheduler + periodic runtime detection.
         let e = self.clone();
         tokio::spawn(async move {
@@ -843,6 +1014,14 @@ impl Engine {
                 if tick % 3 == 0 {
                     e.0.runtimes.refresh().await;
                 }
+            }
+        });
+        // Knowledge Base watched folders polling loop (every 30 seconds).
+        let e = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(crate::kb::WATCH_POLL_INTERVAL).await;
+                let _ = e.kb_sync_due_folders().await;
             }
         });
     }
@@ -909,11 +1088,50 @@ impl Engine {
         }
         guard.profile.clone()
     }
+    /// Lightweight live host RAM and GPU VRAM telemetry, cached for [`TELEMETRY_REFRESH_TTL`].
+    /// Refreshes off async worker threads so external GPU probes never block the Tokio runtime.
+    pub async fn telemetry(&self) -> aiw_core::api::SystemTelemetry {
+        let (profile, memory_probe, vram_probe) = {
+            let guard = self.0.device.read().unwrap();
+            if !guard.live_memory {
+                return guard.synthetic_telemetry();
+            }
+            if let Some((refreshed_at, cached)) = &guard.telemetry_cache {
+                if refreshed_at.elapsed() < guard.telemetry_ttl {
+                    return cached.clone();
+                }
+            }
+            (guard.profile.clone(), guard.memory_probe.clone(), guard.vram_probe.clone())
+        };
+        let fallback_avail = profile.available_memory_mb;
+        let memory_mb = profile.memory_mb;
+        let sampled = tokio::task::spawn_blocking(move || {
+            let available_memory_mb = (memory_probe)();
+            let accelerators = (vram_probe)(&profile, available_memory_mb);
+            aiw_core::api::SystemTelemetry { memory_mb, available_memory_mb, accelerators }
+        })
+        .await
+        .unwrap_or_else(|_| aiw_core::api::SystemTelemetry {
+            memory_mb,
+            available_memory_mb: fallback_avail,
+            accelerators: vec![],
+        });
+        let mut guard = self.0.device.write().unwrap();
+        if !guard.live_memory {
+            return guard.synthetic_telemetry();
+        }
+        let now = Instant::now();
+        guard.profile.available_memory_mb = sampled.available_memory_mb;
+        guard.memory_refreshed_at = now;
+        guard.telemetry_cache = Some((now, sampled.clone()));
+        sampled
+    }
     /// Lets platform plugins add accelerators (NNAPI/QNN/ANE…) discovered natively.
     pub fn set_device(&self, d: DeviceProfile) {
         let mut guard = self.0.device.write().unwrap();
         guard.profile = d;
         guard.live_memory = false;
+        guard.telemetry_cache = None;
     }
     #[cfg(test)]
     pub(crate) fn set_live_memory_probe(&self, probe: Arc<dyn Fn() -> u64 + Send + Sync>, ttl: Duration) {
@@ -922,6 +1140,21 @@ impl Engine {
         guard.memory_ttl = ttl;
         guard.live_memory = true;
         guard.memory_refreshed_at = Instant::now() - ttl;
+        guard.telemetry_cache = None;
+    }
+    #[cfg(test)]
+    pub(crate) fn set_live_telemetry_probes(
+        &self,
+        memory_probe: Arc<dyn Fn() -> u64 + Send + Sync>,
+        vram_probe: VramProbeFn,
+        ttl: Duration,
+    ) {
+        let mut guard = self.0.device.write().unwrap();
+        guard.memory_probe = memory_probe;
+        guard.vram_probe = vram_probe;
+        guard.telemetry_ttl = ttl;
+        guard.live_memory = true;
+        guard.telemetry_cache = None;
     }
     /// Registers an in-process backend (native plugin or embedded engine) for a runtime id.
     pub fn register_native_runtime(&self, id: &str, backend: Arc<dyn ChatBackend>) {
@@ -1124,6 +1357,9 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ runtimes
+    pub fn runtime_registry(&self) -> &RuntimeRegistry {
+        &self.0.runtimes
+    }
     pub fn runtimes(&self) -> Vec<RuntimeInfo> {
         self.runtimes_for(Locale::It)
     }
@@ -1154,6 +1390,7 @@ impl Engine {
                 self.0.runtimes.start_for(id, model, ctx, &adapters).await
             }
             "stop" => self.0.runtimes.stop(id).await,
+            "unload" => self.0.runtimes.unload(id).await,
             "refresh" => self.0.runtimes.refresh_one(id).await,
             other => Err(Error::Invalid(format!("azione sconosciuta: {other}"))),
         }?;
@@ -1289,7 +1526,8 @@ impl Engine {
         let avail = defaults::Availability::from_runtimes(&self.0.runtimes.list());
         let candidates = adviser::ranked_installed_profiles(task, &device, &local, &self.catalog_entries(), &avail, allow_remote);
         let mut last_err: Option<Error> = None;
-        for p in candidates {
+        for mut p in candidates {
+            self.apply_saved_context(&mut p);
             match self.resolve_runtime_with_options(p, mode, want_vision) {
                 Ok(routed) => return Ok(routed),
                 Err(e) => {
@@ -1418,7 +1656,8 @@ impl Engine {
         use aiw_core::api::AdviserTask;
         let allow_remote = mode.allows_remote() && self.allow_cloud_models();
         let rec = self.live_recommendations();
-        if let Some(p) = adviser::auto_profile(task, &rec, allow_remote) {
+        if let Some(mut p) = adviser::auto_profile(task, &rec, allow_remote) {
+            self.apply_saved_context(&mut p);
             return Ok(p);
         }
         if task != AdviserTask::Vision {
@@ -1523,6 +1762,9 @@ impl Engine {
         if let Some(schema) = &a.output_schema {
             aiw_agent::schema::check_schema(schema).map_err(|e| Error::Invalid(format!("output_schema non valido: {e}")))?;
         }
+        if let Some(ov) = &a.inference_overrides {
+            ov.validate().map_err(Error::Invalid)?;
+        }
         // `auto:<task>` is resolved when a run starts: nothing to look up (or to be installed) yet.
         if adviser::parse_auto_profile(&a.inference_profile).is_none()
             && self.0.store.get_doc::<InferenceProfile>("profile", &a.inference_profile)?.is_none()
@@ -1551,6 +1793,9 @@ impl Engine {
             return Err(Error::Invalid(format!("documenti: la raccolta «{missing}» non esiste")));
         }
         let mut a = a;
+        if a.inference_overrides.as_ref().is_some_and(InferenceOverrides::is_empty) {
+            a.inference_overrides = None;
+        }
         let is_new = self.0.store.get_doc::<AgentProfile>("agent", &a.id).ok().flatten().is_none();
         self.check_isolation(&mut a)?;
         let explicit_harness = a.harness.is_some();
@@ -1684,6 +1929,7 @@ impl Engine {
                     delegate_tools: vec![],
                     isolation: None,
                     harness: None,
+                    inference_overrides: None,
                 }
             }
         };
@@ -1917,31 +2163,73 @@ impl Engine {
         });
     }
 
+    #[doc(hidden)]
+    pub fn store_query_count(&self) -> usize {
+        self.0.store.query_count()
+    }
+
+    #[doc(hidden)]
+    pub fn reset_store_query_count(&self) {
+        self.0.store.reset_query_count();
+    }
+
+    fn hydrate_sessions(&self, sessions: &mut [Session]) {
+        if sessions.is_empty() {
+            return;
+        }
+        let (docs, mut channels) = {
+            let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+            let docs = self.0.store.list_docs_by_ids_and_kinds(&ids, &SESSION_META_DOC_KINDS).unwrap_or_default();
+            let channels = self.channel_session_kinds_for(&ids);
+            (docs, channels)
+        };
+        if sessions.len() == 1 {
+            let s = &mut sessions[0];
+            for (id, kind, value) in docs {
+                if id == s.id {
+                    apply_session_meta_doc(s, &kind, value);
+                }
+            }
+            s.channel = channels.remove(&s.id);
+            return;
+        }
+        let idx_by_id: HashMap<String, usize> = sessions.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+        for (id, kind, value) in docs {
+            if let Some(&idx) = idx_by_id.get(&id) {
+                apply_session_meta_doc(&mut sessions[idx], &kind, value);
+            }
+        }
+        for s in sessions {
+            s.channel = channels.remove(&s.id);
+        }
+    }
+
     pub fn sessions(&self) -> Result<Vec<Session>> {
         self.sessions_filtered(None, false)
     }
     pub fn sessions_filtered(&self, query: Option<&str>, include_archived: bool) -> Result<Vec<Session>> {
         let mut list = self.0.store.sessions_query(query, include_archived, false)?;
-        let mut channels = self.channel_session_kinds();
-        let mut worktrees = self.0.store.list_docs_map::<WorktreeInfo>("worktree").unwrap_or_default();
-        let mut profiles = self.0.store.list_docs_map::<String>("session_profile").unwrap_or_default();
-        let mut modes = self.0.store.list_docs_map::<String>("session_mode").unwrap_or_default();
-        let mut routing_modes = self.0.store.list_docs_map::<String>("session_routing_mode").unwrap_or_default();
-        let mut inference_overrides =
-            self.0.store.list_docs_map::<aiw_core::api::InferenceOverrides>("session_inference_overrides").unwrap_or_default();
-        let mut system_prompts = self.0.store.list_docs_map::<String>("session_system_prompt").unwrap_or_default();
-        let mut topic_suggestions = self.0.store.list_docs_map::<TopicSuggestion>("session_topic_suggestion").unwrap_or_default();
-        for s in &mut list {
-            s.worktree = worktrees.remove(&s.id);
-            s.channel = channels.remove(&s.id);
-            s.profile = profiles.remove(&s.id);
-            s.mode = modes.remove(&s.id);
-            s.routing_mode = routing_modes.remove(&s.id);
-            s.inference_overrides = inference_overrides.remove(&s.id);
-            s.system_prompt = system_prompts.remove(&s.id);
-            s.topic_suggestion = topic_suggestions.remove(&s.id);
-        }
+        self.hydrate_sessions(&mut list);
         Ok(list)
+    }
+    pub fn search_messages(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        include_archived: bool,
+    ) -> Result<Vec<aiw_core::api::SessionSearchHit>> {
+        let capped = limit.unwrap_or(20).clamp(1, 100);
+        self.0.store.search_messages(query, capped, include_archived, false)
+    }
+    /// Returns whether `id` exists either as an active in-memory temporary session or in SQLite,
+    /// without hydrating metadata documents or channel bindings.
+    pub fn session_exists(&self, id: &str) -> Result<bool> {
+        self.evict_expired_temporary_sessions();
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
+            entry.touch();
+            return Ok(true);
+        }
+        self.0.store.session_exists(id)
     }
     pub fn session(&self, id: &str) -> Result<Session> {
         self.evict_expired_temporary_sessions();
@@ -1950,43 +2238,8 @@ impl Engine {
             return Ok(entry.session.clone());
         }
         let mut s = self.0.store.session(id)?;
-        s.worktree = self.worktree_info(id);
-        s.channel = self.channel_session_kinds().remove(id);
-        s.profile = self.session_profile(id);
-        s.mode = self.session_mode(id);
-        s.routing_mode = self.session_routing_mode(id);
-        s.inference_overrides = self.session_inference_overrides(id);
-        s.system_prompt = self.session_system_prompt(id);
-        s.topic_suggestion = self.session_topic_suggestion(id);
+        self.hydrate_sessions(std::slice::from_mut(&mut s));
         Ok(s)
-    }
-    /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
-    fn session_profile(&self, session_id: &str) -> Option<String> {
-        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
-            return entry.session.profile.clone();
-        }
-        self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
-    }
-    /// The approval mode chosen for this conversation alone, if any.
-    fn session_mode(&self, session_id: &str) -> Option<String> {
-        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
-            return entry.session.mode.clone();
-        }
-        self.0.store.get_doc::<String>("session_mode", session_id).ok().flatten()
-    }
-    /// Sampling and context overrides chosen for this conversation alone, if any.
-    fn session_inference_overrides(&self, session_id: &str) -> Option<aiw_core::api::InferenceOverrides> {
-        self.0.store.get_doc::<aiw_core::api::InferenceOverrides>("session_inference_overrides", session_id).ok().flatten()
-    }
-    /// System prompt override chosen for this conversation alone, if any.
-    fn session_system_prompt(&self, session_id: &str) -> Option<String> {
-        self.0.store.get_doc::<String>("session_system_prompt", session_id).ok().flatten()
-    }
-    fn session_topic_suggestion(&self, session_id: &str) -> Option<TopicSuggestion> {
-        if self.0.temporary.lock().unwrap().contains(session_id) {
-            return None;
-        }
-        self.0.store.get_doc::<TopicSuggestion>("session_topic_suggestion", session_id).ok().flatten()
     }
     /// The hybrid routing override chosen for this conversation alone, if any.
     pub(crate) fn session_routing_mode(&self, session_id: &str) -> Option<String> {
@@ -1995,11 +2248,8 @@ impl Engine {
         }
         self.0.store.get_doc::<String>("session_routing_mode", session_id).ok().flatten()
     }
-    /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
-    /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
-    pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        let s = self.session(id)?;
-        let next = match mode {
+    fn validate_session_routing_mode(&self, mode: Option<&str>) -> Result<Option<String>> {
+        match mode {
             Some(m) => {
                 let parsed = aiw_core::config::RoutingMode::parse_strict(m).ok_or_else(|| {
                     Error::Invalid(format!("modalità di routing sconosciuta `{m}` (usa local_only, hybrid_ask o hybrid_auto)"))
@@ -2012,11 +2262,236 @@ impl Engine {
                         parsed.as_str()
                     )));
                 }
-                Some(parsed.as_str().to_string())
+                Ok(Some(parsed.as_str().to_string()))
             }
+            None => Ok(None),
+        }
+    }
+    fn validate_session_profile(&self, agent_id: &str, profile_id: Option<&str>) -> Result<()> {
+        if let Some(p) = profile_id {
+            if agent_id.starts_with(TEAM_PREFIX) {
+                return Err(Error::Invalid("un team usa i profili dei suoi membri: il modello non si cambia da qui".into()));
+            }
+            self.profile(p).map_err(|_| Error::Invalid(format!("il profilo di inferenza `{p}` non esiste")))?;
+        }
+        Ok(())
+    }
+    fn validate_session_mode(&self, agent_id: &str, mode: Option<&str>, owner: bool) -> Result<()> {
+        if let Some(m) = mode {
+            if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
+                return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
+            }
+            if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+                if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
+                    return Err(Error::Denied(format!(
+                        "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
+                    )));
+                }
+            }
+            if !owner {
+                let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
+                let agent_mode = self.agent(agent_id).ok().map(|a| a.mode);
+                let ceiling = match agent_mode.as_deref() {
+                    Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
+                    _ => policy_mode.as_str(),
+                };
+                if host::mode_rank(m) > host::mode_rank(ceiling) {
+                    return Err(Error::Denied(format!(
+                        "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+    /// `None` or empty overrides clear them.
+    fn validate_session_overrides(
+        overrides: Option<aiw_core::api::InferenceOverrides>,
+    ) -> Result<Option<aiw_core::api::InferenceOverrides>> {
+        let next = overrides.filter(|ov| !ov.is_empty());
+        if let Some(ov) = &next {
+            ov.validate().map_err(Error::Invalid)?;
+        }
+        Ok(next)
+    }
+    /// `None` or a blank prompt clears it.
+    fn validate_session_prompt(prompt: Option<String>) -> Result<Option<String>> {
+        let next = prompt.filter(|p| !p.trim().is_empty());
+        if let Some(p) = &next {
+            aiw_core::api::validate_session_system_prompt(p).map_err(Error::Invalid)?;
+        }
+        Ok(next)
+    }
+    fn validate_session_title(title: &str) -> Result<String> {
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            return Err(Error::Invalid("il titolo non può essere vuoto".into()));
+        }
+        if title.chars().count() > MAX_TITLE_CHARS {
+            return Err(Error::Invalid(format!("il titolo supera i {MAX_TITLE_CHARS} caratteri")));
+        }
+        Ok(title)
+    }
+    fn validate_session_topic(topic: Option<&str>) -> Result<Option<String>> {
+        let cleaned = topic.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        if let Some(t) = &cleaned {
+            if t.chars().count() > 80 {
+                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
+            }
+        }
+        Ok(cleaned)
+    }
+    /// Applies multiple session updates in one call, validating all fields and hydrating the
+    /// returned [`Session`] once at the end instead of once per field.
+    pub fn patch_session(&self, id: &str, patch: SessionPatch, owner: bool) -> Result<Session> {
+        if patch.is_empty() {
+            return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()));
+        }
+        // The system prompt replaces the agent's own prompt, which only the owner can edit (agents are `FULL`): a paired
+        // device could otherwise rewrite what the agent is told to do.
+        if patch.system_prompt.is_some() && !owner {
+            return Err(Error::Denied("il prompt di sistema di una conversazione lo cambia solo il proprietario".into()));
+        }
+        let cleaned_title = patch.title.as_deref().map(Self::validate_session_title).transpose()?;
+        let cleaned_topic = match &patch.topic {
+            Some(t) => Some(Self::validate_session_topic(t.as_deref())?),
             None => None,
         };
-        if s.ephemeral {
+
+        self.evict_expired_temporary_sessions();
+        let temp_agent_id = { self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone()) };
+        if let Some(agent_id) = temp_agent_id {
+            if let Some(profile) = &patch.profile {
+                self.validate_session_profile(&agent_id, profile.as_deref())?;
+            }
+            if let Some(mode) = &patch.mode {
+                self.validate_session_mode(&agent_id, mode.as_deref(), owner)?;
+            }
+            let next_routing = match &patch.routing_mode {
+                Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
+                None => None,
+            };
+            let next_overrides = patch.inference_overrides.map(Self::validate_session_overrides).transpose()?;
+            let next_system_prompt = patch.system_prompt.map(Self::validate_session_prompt).transpose()?;
+            if patch.pinned.is_some() {
+                return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per fissarla".into()));
+            }
+            if patch.archived.is_some() {
+                return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per archiviarla".into()));
+            }
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
+            if let Some(title) = cleaned_title {
+                entry.session.title = title;
+            }
+            if let Some(profile) = patch.profile {
+                entry.session.profile = profile;
+            }
+            if let Some(mode) = patch.mode {
+                entry.session.mode = mode;
+            }
+            if let Some(rm) = next_routing {
+                entry.session.routing_mode = rm;
+            }
+            if let Some(ov) = next_overrides {
+                entry.session.inference_overrides = ov;
+            }
+            if let Some(sp) = next_system_prompt {
+                entry.session.system_prompt = sp;
+            }
+            if let Some(topic) = cleaned_topic {
+                entry.session.topic = topic;
+            }
+            if patch.dismiss_topic_suggestion == Some(true) {
+                entry.session.topic_suggestion = None;
+            }
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
+
+        let base = self.0.store.session(id)?;
+        if let Some(profile) = &patch.profile {
+            self.validate_session_profile(&base.agent_id, profile.as_deref())?;
+        }
+        if let Some(mode) = &patch.mode {
+            self.validate_session_mode(&base.agent_id, mode.as_deref(), owner)?;
+        }
+        let next_routing = match &patch.routing_mode {
+            Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
+            None => None,
+        };
+        let next_overrides = patch.inference_overrides.map(Self::validate_session_overrides).transpose()?;
+        let next_system_prompt = patch.system_prompt.map(Self::validate_session_prompt).transpose()?;
+
+        if let Some(title) = cleaned_title {
+            self.0.store.rename_session(id, &title)?;
+        }
+        if let Some(profile) = patch.profile {
+            match profile {
+                Some(p) => self.0.store.put_doc("session_profile", id, &p)?,
+                None => {
+                    self.0.store.delete_doc("session_profile", id)?;
+                }
+            }
+        }
+        if let Some(mode) = patch.mode {
+            match mode {
+                Some(m) => self.0.store.put_doc("session_mode", id, &m)?,
+                None => {
+                    self.0.store.delete_doc("session_mode", id)?;
+                }
+            }
+        }
+        if let Some(rm) = next_routing {
+            match rm {
+                Some(val) => self.0.store.put_doc("session_routing_mode", id, &val)?,
+                None => {
+                    self.0.store.delete_doc("session_routing_mode", id)?;
+                }
+            }
+        }
+        if let Some(ov) = next_overrides {
+            match ov {
+                Some(val) => self.0.store.put_doc("session_inference_overrides", id, &val)?,
+                None => {
+                    self.0.store.delete_doc("session_inference_overrides", id)?;
+                }
+            }
+        }
+        if let Some(sp) = next_system_prompt {
+            match sp {
+                Some(val) => self.0.store.put_doc("session_system_prompt", id, &val)?,
+                None => {
+                    self.0.store.delete_doc("session_system_prompt", id)?;
+                }
+            }
+        }
+        if let Some(pinned) = patch.pinned {
+            let ts = pinned.then(now_rfc3339);
+            self.0.store.set_session_pinned(id, ts.as_deref())?;
+        }
+        if let Some(archived) = patch.archived {
+            let ts = archived.then(now_rfc3339);
+            self.0.store.set_session_archived(id, ts.as_deref())?;
+        }
+        if let Some(topic) = cleaned_topic {
+            self.0.store.set_session_topic(id, topic.as_deref())?;
+        }
+        if patch.dismiss_topic_suggestion == Some(true) {
+            let _ = self.0.store.delete_doc("session_topic_suggestion", id);
+        }
+        self.session(id)
+    }
+    /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
+    pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
+        self.evict_expired_temporary_sessions();
+        let is_temp = self.0.temporary.lock().unwrap().contains(id);
+        if !is_temp && !self.0.store.session_exists(id)? {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        let next = self.validate_session_routing_mode(mode)?;
+        if is_temp {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
             entry.session.routing_mode = next;
@@ -2034,14 +2509,14 @@ impl Engine {
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
     pub fn set_session_profile(&self, id: &str, profile_id: Option<&str>) -> Result<Session> {
-        let s = self.session(id)?;
-        if let Some(p) = profile_id {
-            if s.agent_id.starts_with(TEAM_PREFIX) {
-                return Err(Error::Invalid("un team usa i profili dei suoi membri: il modello non si cambia da qui".into()));
-            }
-            self.profile(p).map_err(|_| Error::Invalid(format!("il profilo di inferenza `{p}` non esiste")))?;
-        }
-        if s.ephemeral {
+        self.evict_expired_temporary_sessions();
+        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
+        let (agent_id, ephemeral) = match temp_agent_id {
+            Some(aid) => (aid, true),
+            None => (self.0.store.session(id)?.agent_id, false),
+        };
+        self.validate_session_profile(&agent_id, profile_id)?;
+        if ephemeral {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
             entry.session.profile = profile_id.map(String::from);
@@ -2063,33 +2538,14 @@ impl Engine {
     /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
     /// stricter of the effective `policy.mode` and the session's agent mode).
     pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
-        let s = self.session(id)?;
-        if let Some(m) = mode {
-            if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
-                return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
-            }
-            if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
-                if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
-                    return Err(Error::Denied(format!(
-                        "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
-                    )));
-                }
-            }
-            if !owner {
-                let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
-                let agent_mode = self.agent(&s.agent_id).ok().map(|a| a.mode);
-                let ceiling = match agent_mode.as_deref() {
-                    Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
-                    _ => policy_mode.as_str(),
-                };
-                if host::mode_rank(m) > host::mode_rank(ceiling) {
-                    return Err(Error::Denied(format!(
-                        "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
-                    )));
-                }
-            }
-        }
-        if s.ephemeral {
+        self.evict_expired_temporary_sessions();
+        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
+        let (agent_id, ephemeral) = match temp_agent_id {
+            Some(aid) => (aid, true),
+            None => (self.0.store.session(id)?.agent_id, false),
+        };
+        self.validate_session_mode(&agent_id, mode, owner)?;
+        if ephemeral {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
             entry.session.mode = mode.map(String::from);
@@ -2107,13 +2563,18 @@ impl Engine {
     /// Sets or clears sampling and context overrides for a single conversation.
     /// `None` or an empty `InferenceOverrides` clears all overrides and returns to the profile defaults.
     pub fn set_session_inference_overrides(&self, id: &str, overrides: Option<aiw_core::api::InferenceOverrides>) -> Result<Session> {
-        self.0.store.session(id)?;
-        match overrides {
-            Some(ov) if !ov.is_empty() => {
-                ov.validate().map_err(Error::Invalid)?;
-                self.0.store.put_doc("session_inference_overrides", id, &ov)?;
-            }
-            _ => {
+        let is_temporary = self.known_session_is_temporary(id)?;
+        let next = Self::validate_session_overrides(overrides)?;
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
+            entry.session.inference_overrides = next;
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
+        match next {
+            Some(ov) => self.0.store.put_doc("session_inference_overrides", id, &ov)?,
+            None => {
                 self.0.store.delete_doc("session_inference_overrides", id)?;
             }
         }
@@ -2122,12 +2583,17 @@ impl Engine {
     /// Sets or clears the system prompt override for a single conversation.
     /// `None` or an empty/whitespace-only string clears the override and returns to the agent's own system prompt.
     pub fn set_session_system_prompt(&self, id: &str, prompt: Option<&str>) -> Result<Session> {
-        self.0.store.session(id)?;
-        match prompt.filter(|p| !p.trim().is_empty()) {
-            Some(p) => {
-                aiw_core::api::validate_session_system_prompt(p).map_err(Error::Invalid)?;
-                self.0.store.put_doc("session_system_prompt", id, &p.to_string())?;
-            }
+        let is_temporary = self.known_session_is_temporary(id)?;
+        let next = Self::validate_session_prompt(prompt.map(str::to_owned))?;
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
+            entry.session.system_prompt = next;
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
+        match next {
+            Some(p) => self.0.store.put_doc("session_system_prompt", id, &p)?,
             None => {
                 self.0.store.delete_doc("session_system_prompt", id)?;
             }
@@ -2237,6 +2703,7 @@ impl Engine {
             &entry.runs,
             &entry.run_events,
             &entry.feedback,
+            &entry.turn_versions,
         ) {
             for p in &written_attachments {
                 let _ = std::fs::remove_file(p);
@@ -2251,13 +2718,7 @@ impl Engine {
     }
     /// Renames a session; the title is a single trimmed line of at most [`MAX_TITLE_CHARS`].
     pub fn rename_session(&self, id: &str, title: &str) -> Result<Session> {
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        if title.is_empty() {
-            return Err(Error::Invalid("il titolo non può essere vuoto".into()));
-        }
-        if title.chars().count() > MAX_TITLE_CHARS {
-            return Err(Error::Invalid(format!("il titolo supera i {MAX_TITLE_CHARS} caratteri")));
-        }
+        let title = Self::validate_session_title(title)?;
         if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
             entry.session.title = title;
             entry.touch();
@@ -2286,12 +2747,7 @@ impl Engine {
     }
     /// Sets or clears the lightweight topic label of a session.
     pub fn set_session_topic(&self, id: &str, topic: Option<&str>) -> Result<Session> {
-        let cleaned = topic.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
-        if let Some(t) = &cleaned {
-            if t.chars().count() > 80 {
-                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
-            }
-        }
+        let cleaned = Self::validate_session_topic(topic)?;
         if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
             entry.session.topic = cleaned;
             entry.touch();
@@ -2307,7 +2763,9 @@ impl Engine {
             entry.touch();
             return Ok(entry.session.clone());
         }
-        self.0.store.session(id)?;
+        if !self.0.store.session_exists(id)? {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
         let _ = self.0.store.delete_doc("session_topic_suggestion", id);
         self.session(id)
     }
@@ -2381,7 +2839,21 @@ impl Engine {
                 .collect();
             entry.append_messages(&cloned);
         }
-        self.0.temporary.lock().unwrap().insert(entry);
+        let mut temp = self.0.temporary.lock().unwrap();
+        if let Some(parent_entry) = temp.get(&parent.id) {
+            for (_, m) in &entry.messages {
+                if let Some(atts) = &m.attachments {
+                    for a in atts {
+                        if !entry.attachments.contains_key(&a.id) {
+                            if let Some(att) = parent_entry.attachments.get(&a.id) {
+                                entry.attachments.insert(a.id.clone(), att.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        temp.insert(entry);
         Ok(child)
     }
     /// Unified session forking supporting `prefix` (copy history up to a fork point) and
@@ -2521,9 +2993,7 @@ impl Engine {
     }
     pub fn delete_session(&self, id: &str) -> Result<()> {
         if self.is_temporary_session(id) {
-            if let Some(run) = self.active_run(id) {
-                let _ = self.cancel_run(&run);
-            }
+            self.cancel_session_runs(id);
             self.0.temporary.lock().unwrap().remove(id);
             self.0.runs.lock().unwrap().retain(|_, h| h.session_id.as_deref() != Some(id));
             self.0.session_allow.lock().unwrap().remove(id);
@@ -2532,9 +3002,7 @@ impl Engine {
         }
         self.0.store.session(id)?; // not found: 404, like every other route of a session
                                    // A run still going would keep executing tools for a session that no longer exists.
-        if let Some(run) = self.active_run(id) {
-            let _ = self.cancel_run(&run);
-        }
+        self.cancel_session_runs(id);
         if let Some(wt) = self.worktree_info(id) {
             if let Err(e) = worktree::remove(&wt) {
                 tracing::warn!("worktree {}: {e}", wt.path);
@@ -2553,6 +3021,22 @@ impl Engine {
         self.remove_agui_threads_of(id);
         self.0.session_image_consent.lock().unwrap().remove(id);
         Ok(())
+    }
+
+    /// Stops every run of a session: a comparison has one per model, `active_run` names only one of them.
+    fn cancel_session_runs(&self, session_id: &str) {
+        let mut tokens: Vec<CancellationToken> = (self.0.runs.lock().unwrap().values())
+            .filter(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+            .map(|h| h.cancel.clone())
+            .collect();
+        tokens.extend(
+            (self.0.active_compares.lock().unwrap().values())
+                .filter(|c| c.session_id == session_id)
+                .flat_map(|c| c.cancels.iter().cloned()),
+        );
+        for token in tokens {
+            token.cancel();
+        }
     }
 
     // ------------------------------------------------------------------ worktrees
@@ -2624,36 +3108,31 @@ impl Engine {
         let mut session = self.session(session_id)?;
         let redactor = self.redactor();
         session.title = redactor.apply(&session.title);
-        let messages = chat_io::redact_messages(&redactor, self.0.store.messages(session_id)?);
+        let messages = chat_io::redact_messages(&redactor, self.messages(session_id)?);
         chat_io::export_single(&session, &messages, fmt)
     }
     /// Exports all user sessions and their ordered messages into one portable JSON file.
     /// Excludes internal proactive sessions by default; archived sessions are included only when requested.
     pub fn export_all_sessions(&self, include_archived: bool) -> Result<ChatExportFile> {
-        let sessions = self.0.store.all_sessions()?;
+        let exported = self.0.store.exportable_sessions_with_messages(include_archived)?;
         let redactor = self.redactor();
-        let mut items = Vec::new();
-        for mut s in sessions {
-            if s.kind == "internal" || s.agent_id.starts_with(proactive::PROACTIVE_PREFIX) {
-                continue;
-            }
-            if !include_archived && s.archived_at.is_some() {
-                continue;
-            }
-            s.title = redactor.apply(&s.title);
-            let msgs = chat_io::redact_messages(&redactor, self.0.store.messages(&s.id)?);
-            items.push((s, msgs));
-        }
+        let items = exported
+            .into_iter()
+            .map(|(mut s, msgs)| {
+                s.title = redactor.apply(&s.title);
+                let msgs = chat_io::redact_messages(&redactor, msgs);
+                (s, msgs)
+            })
+            .collect();
         chat_io::export_bulk(items)
     }
     /// Imports chats from portable workspace JSON, Open WebUI JSON (standard or legacy), or ChatGPT JSON.
     /// Validates JSON before writing, assigns fresh IDs, binds to the chosen or default agent, and persists
-    /// each session + its messages in one SQLite transaction so FTS5 indexes them automatically.
+    /// all sessions + their messages in one SQLite transaction with per-session savepoints so FTS5 indexes them automatically.
     pub fn import_sessions(&self, req: &ChatImportRequest) -> Result<ChatImportReport> {
         let target_agent = self.resolve_import_agent(req.agent_id.as_deref())?;
         let batch = chat_io::parse_import_payload(&req.content)?;
-        let report = chat_io::materialize_and_persist(batch, &target_agent, |s, msgs| self.0.store.import_session_with_messages(s, msgs));
-        Ok(report)
+        chat_io::materialize_and_persist_batch(batch, &target_agent, |items| self.0.store.import_sessions_with_messages(items))
     }
     fn resolve_import_agent(&self, requested: Option<&str>) -> Result<String> {
         if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
@@ -2699,27 +3178,98 @@ impl Engine {
             .ok_or_else(|| Error::Invalid("nessun messaggio utente precedente per questo turno".into()))
     }
 
+    /// Whether a run of this session has yet to save what it produced.
+    pub(crate) fn is_saving_a_run(&self, session_id: &str) -> bool {
+        self.0.saving_runs.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| s == session_id)
+    }
+
     fn ensure_no_active_run(&self, session_id: &str) -> Result<()> {
-        if self.active_run(session_id).is_some() {
+        if self.active_run(session_id).is_some() || self.active_compare_for_session(session_id).is_some() {
             return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
         }
         Ok(())
     }
 
-    fn build_turn_versions(
-        &self,
-        session_id: &str,
-        msgs: &[(i64, ChatMessage)],
-        anchor_idx: usize,
-    ) -> Result<aiw_core::api::TurnVersionsResponse> {
-        let anchor_id = &msgs[anchor_idx].1.id;
-        let live_tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
-        let live_json = serde_json::to_string(&live_tail)?;
-        let saved = self.0.store.turn_versions(session_id, anchor_id)?;
+    /// Whether the chat lives only in memory; an unknown chat is an error.
+    fn known_session_is_temporary(&self, id: &str) -> Result<bool> {
+        if !self.session_exists(id)? {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        Ok(self.is_temporary_session(id))
+    }
+
+    fn session_messages_with_seq(&self, session_id: &str, is_temporary: bool) -> Result<Vec<(i64, ChatMessage)>> {
+        if is_temporary {
+            let temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            return Ok(entry.messages.clone());
+        }
+        self.0.store.messages_with_seq(session_id, 0)
+    }
+
+    fn save_session_turn_version(&self, session_id: &str, is_temporary: bool, anchor_id: &str, tail: &[ChatMessage]) -> Result<()> {
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.save_turn_version(anchor_id, tail)?;
+            return Ok(());
+        }
+        self.0.store.save_turn_version(session_id, anchor_id, tail)?;
+        Ok(())
+    }
+
+    fn replace_session_message(&self, session_id: &str, is_temporary: bool, msg: &ChatMessage) -> Result<()> {
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.replace_message(msg);
+            return Ok(());
+        }
+        self.0.store.replace_message(session_id, msg)
+    }
+
+    fn remove_session_messages_from(&self, session_id: &str, is_temporary: bool, message_id: &str) -> Result<Vec<ChatMessage>> {
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            return Ok(entry.remove_messages_from(message_id));
+        }
+        self.0.store.remove_messages_from(session_id, message_id)
+    }
+
+    fn invalidate_session_compaction_from(&self, session_id: &str, is_temporary: bool, from_seq: i64) -> Result<()> {
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.invalidate_compaction_checkpoint_from(from_seq);
+            return Ok(());
+        }
+        self.0.store.invalidate_compaction_checkpoint_from(session_id, from_seq)
+    }
+
+    /// Saved versions of one turn (`Some(anchor)`) or of the whole chat, without their messages.
+    fn session_version_metas(&self, session_id: &str, is_temporary: bool, anchor_id: Option<&str>) -> Result<Vec<store::TurnVersionMeta>> {
+        if is_temporary {
+            let temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            return Ok(entry.turn_version_metas(anchor_id));
+        }
+        match anchor_id {
+            Some(anchor) => self.0.store.turn_version_metas(session_id, anchor),
+            None => self.0.store.session_turn_version_metas(session_id),
+        }
+    }
+
+    fn build_turn_versions_from_metas(
+        anchor_id: &str,
+        live_hash: &str,
+        last_created_at: Option<&str>,
+        saved: &[store::TurnVersionMeta],
+    ) -> aiw_core::api::TurnVersionsResponse {
         let mut versions = Vec::with_capacity(saved.len() + 1);
         let mut active_index = None;
         for (i, row) in saved.iter().enumerate() {
-            let active = row.messages_json == live_json;
+            let active = row.content_hash == live_hash;
             if active {
                 active_index = Some(i + 1);
             }
@@ -2732,31 +3282,48 @@ impl Engine {
         }
         if active_index.is_none() {
             let idx = saved.len() + 1;
-            let created_at = live_tail.last().map(|m| m.created_at.clone()).unwrap_or_else(now_rfc3339);
+            let created_at = last_created_at.map(str::to_owned).unwrap_or_else(now_rfc3339);
             versions.push(aiw_core::api::TurnVersionSummary { id: "current".into(), index: idx, created_at, active: true });
             active_index = Some(idx);
         }
-        Ok(aiw_core::api::TurnVersionsResponse {
-            anchor_message_id: anchor_id.clone(),
+        aiw_core::api::TurnVersionsResponse {
+            anchor_message_id: anchor_id.to_owned(),
             active_index: active_index.unwrap_or(1),
             total: versions.len(),
             versions,
-        })
+        }
     }
 
-    /// Snapshots the replaced tail, edits a persisted user message in place, truncates later rows,
+    fn build_turn_versions(
+        &self,
+        session_id: &str,
+        is_temporary: bool,
+        msgs: &[(i64, ChatMessage)],
+        anchor_idx: usize,
+    ) -> Result<aiw_core::api::TurnVersionsResponse> {
+        let anchor_id = &msgs[anchor_idx].1.id;
+        let live_hash = store::turn_messages_content_hash_iter(msgs[anchor_idx..].iter().map(|(_, m)| m))?;
+        let saved = self.session_version_metas(session_id, is_temporary, Some(anchor_id))?;
+        let last_created_at = msgs.last().map(|(_, m)| m.created_at.as_str());
+        Ok(Self::build_turn_versions_from_metas(anchor_id, &live_hash, last_created_at, &saved))
+    }
+
+    /// Snapshots the replaced tail, edits a user message in place, truncates later rows,
     /// invalidates any stale compaction checkpoint, and starts a new run without duplicating the user bubble.
+    #[allow(clippy::too_many_arguments)]
     pub async fn edit_message(
         &self,
         session_id: &str,
         message_id: &str,
         content: String,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
-        self.0.store.session(session_id)?;
+        let is_temporary = self.known_session_is_temporary(session_id)?;
         self.ensure_no_active_run(session_id)?;
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let msgs = self.session_messages_with_seq(session_id, is_temporary)?;
         let idx = msgs
             .iter()
             .position(|(_, m)| m.id == message_id)
@@ -2769,31 +3336,37 @@ impl Engine {
             return Err(Error::Invalid("messaggio vuoto".into()));
         }
         let tail: Vec<ChatMessage> = msgs[idx..].iter().map(|(_, m)| m.clone()).collect();
-        self.0.store.save_turn_version(session_id, message_id, &tail)?;
+        self.save_session_turn_version(session_id, is_temporary, message_id, &tail)?;
 
         let (user_seq, mut updated) = msgs[idx].clone();
         updated.content = content;
         if updated.name.as_deref() == Some(BLOCKED_PROMPT_MESSAGE) {
             updated.name = None;
         }
-        self.0.store.replace_message(session_id, &updated)?;
+        self.replace_session_message(session_id, is_temporary, &updated)?;
         if let Some((_, next_msg)) = msgs.get(idx + 1) {
-            self.0.store.remove_messages_from(session_id, &next_msg.id)?;
+            self.remove_session_messages_from(session_id, is_temporary, &next_msg.id)?;
         }
-        self.0.store.invalidate_compaction_checkpoint_from(session_id, user_seq)?;
+        self.invalidate_session_compaction_from(session_id, is_temporary, user_seq)?;
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(message_id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(message_id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(message_id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             updated.content.clone(),
             updated.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((user_seq, updated)),
         )
@@ -2802,17 +3375,19 @@ impl Engine {
 
     /// Snapshots the target assistant turn, truncates from that turn's assistant output onward,
     /// invalidates any stale compaction checkpoint, and re-runs the preceding user prompt with its
-    /// original attachments and thinking mode.
+    /// original attachments, thinking mode, and web search mode.
     pub async fn regenerate_message(
         &self,
         session_id: &str,
         message_id: &str,
         thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
         origin: Option<RunOrigin>,
     ) -> Result<String> {
-        self.0.store.session(session_id)?;
+        let is_temporary = self.known_session_is_temporary(session_id)?;
         self.ensure_no_active_run(session_id)?;
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let msgs = self.session_messages_with_seq(session_id, is_temporary)?;
         let idx = msgs
             .iter()
             .position(|(_, m)| m.id == message_id)
@@ -2823,25 +3398,31 @@ impl Engine {
         let anchor_idx = Self::resolve_turn_anchor(&msgs, message_id)?;
         let (anchor_seq, anchor_msg) = msgs[anchor_idx].clone();
         let tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
-        self.0.store.save_turn_version(session_id, &anchor_msg.id, &tail)?;
+        self.save_session_turn_version(session_id, is_temporary, &anchor_msg.id, &tail)?;
 
         if let Some((cut_seq, cut_msg)) = msgs.get(anchor_idx + 1) {
-            self.0.store.remove_messages_from(session_id, &cut_msg.id)?;
-            self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
+            self.remove_session_messages_from(session_id, is_temporary, &cut_msg.id)?;
+            self.invalidate_session_compaction_from(session_id, is_temporary, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(&anchor_msg.id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((anchor_seq, anchor_msg)),
         )
@@ -2850,10 +3431,17 @@ impl Engine {
 
     /// Removes trailing `aiw.run_error` rows and incomplete assistant/tool output after the last user prompt,
     /// invalidates any stale compaction checkpoint, and restarts the last user prompt in place.
-    pub async fn retry_run(&self, session_id: &str, thinking: Option<ThinkingMode>, origin: Option<RunOrigin>) -> Result<String> {
-        self.0.store.session(session_id)?;
+    pub async fn retry_run(
+        &self,
+        session_id: &str,
+        thinking: Option<ThinkingMode>,
+        web_search: Option<WebSearchMode>,
+        knowledge_collections: Vec<String>,
+        origin: Option<RunOrigin>,
+    ) -> Result<String> {
+        let is_temporary = self.known_session_is_temporary(session_id)?;
         self.ensure_no_active_run(session_id)?;
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let msgs = self.session_messages_with_seq(session_id, is_temporary)?;
         let anchor_idx = msgs
             .iter()
             .rposition(|(_, m)| Self::is_real_user_message(m))
@@ -2861,25 +3449,31 @@ impl Engine {
         let (anchor_seq, mut anchor_msg) = msgs[anchor_idx].clone();
         if anchor_msg.name.as_deref() == Some(BLOCKED_PROMPT_MESSAGE) {
             anchor_msg.name = None;
-            self.0.store.replace_message(session_id, &anchor_msg)?;
+            self.replace_session_message(session_id, is_temporary, &anchor_msg)?;
         }
         if let Some((cut_seq, cut_msg)) = msgs.get(anchor_idx + 1) {
-            self.0.store.remove_messages_from(session_id, &cut_msg.id)?;
-            self.0.store.invalidate_compaction_checkpoint_from(session_id, *cut_seq)?;
+            self.remove_session_messages_from(session_id, is_temporary, &cut_msg.id)?;
+            self.invalidate_session_compaction_from(session_id, is_temporary, *cut_seq)?;
         }
         let effective_thinking = thinking.or_else(|| self.0.turn_thinking.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_web_search = web_search.or_else(|| self.0.turn_web_search.lock().unwrap().get(&anchor_msg.id).copied());
+        let effective_knowledge = if knowledge_collections.iter().any(|s| !s.trim().is_empty()) {
+            knowledge_collections
+        } else {
+            self.0.turn_knowledge.lock().unwrap().get(&anchor_msg.id).cloned().unwrap_or_default()
+        };
         self.start_run_body(
             session_id,
             anchor_msg.content.clone(),
             anchor_msg.name.clone(),
             0,
             effective_thinking,
-            None,
+            effective_web_search,
             vec![],
             origin,
             None,
             None,
-            vec![],
+            effective_knowledge,
             None,
             Some((anchor_seq, anchor_msg)),
         )
@@ -2888,31 +3482,42 @@ impl Engine {
 
     /// Lists saved and active versions for the turn containing `message_id`.
     pub fn message_versions(&self, session_id: &str, message_id: &str) -> Result<aiw_core::api::TurnVersionsResponse> {
-        self.0.store.session(session_id)?;
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let is_temporary = self.known_session_is_temporary(session_id)?;
+        let msgs = self.session_messages_with_seq(session_id, is_temporary)?;
         let anchor_idx = Self::resolve_turn_anchor(&msgs, message_id)?;
-        self.build_turn_versions(session_id, &msgs, anchor_idx)
+        self.build_turn_versions(session_id, is_temporary, &msgs, anchor_idx)
     }
 
     /// Batch map of message ID -> version metadata for turns in `session_id` that have > 1 version.
     pub fn session_versions(&self, session_id: &str) -> Result<HashMap<String, aiw_core::api::TurnVersionsResponse>> {
-        self.0.store.session(session_id)?;
-        let anchors = self.0.store.session_turn_version_anchors(session_id)?;
-        if anchors.is_empty() {
+        let is_temporary = self.known_session_is_temporary(session_id)?;
+        let metas = self.session_version_metas(session_id, is_temporary, None)?;
+        if metas.is_empty() {
             return Ok(HashMap::new());
         }
-        let anchor_set: HashSet<String> = anchors.into_iter().collect();
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let mut by_anchor: HashMap<String, Vec<store::TurnVersionMeta>> = HashMap::new();
+        for meta in metas {
+            by_anchor.entry(meta.anchor_message_id.clone()).or_default().push(meta);
+        }
+        let msgs = self.session_messages_with_seq(session_id, is_temporary)?;
+        let anchor_positions: Vec<usize> =
+            msgs.iter().enumerate().filter_map(|(i, (_, m))| by_anchor.contains_key(&m.id).then_some(i)).collect();
+        if anchor_positions.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let min_anchor = anchor_positions[0];
+        let suffix_hashes = store::turn_suffix_hashes_from(&msgs, min_anchor)?;
+        let last_created_at = msgs.last().map(|(_, m)| m.created_at.as_str());
         let mut out = HashMap::new();
-        for (i, (_, m)) in msgs.iter().enumerate() {
-            if !anchor_set.contains(&m.id) {
-                continue;
-            }
-            let info = self.build_turn_versions(session_id, &msgs, i)?;
+        for &i in &anchor_positions {
+            let anchor_id = &msgs[i].1.id;
+            let saved = &by_anchor[anchor_id];
+            let live_hash = &suffix_hashes[i - min_anchor];
+            let info = Self::build_turn_versions_from_metas(anchor_id, live_hash, last_created_at, saved);
             if info.total <= 1 {
                 continue;
             }
-            out.insert(m.id.clone(), info.clone());
+            out.insert(anchor_id.clone(), info.clone());
             for (_, follower) in msgs.iter().skip(i + 1) {
                 if Self::is_real_user_message(follower) {
                     break;
@@ -2932,29 +3537,41 @@ impl Engine {
         message_id: &str,
         version_id: &str,
     ) -> Result<aiw_core::api::TurnVersionsResponse> {
-        let mut session = self.0.store.session(session_id)?;
+        let mut session = self.session(session_id)?;
+        let is_temporary = session.ephemeral;
         self.ensure_no_active_run(session_id)?;
-        let msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let msgs = self.session_messages_with_seq(session_id, is_temporary)?;
         let anchor_idx = Self::resolve_turn_anchor(&msgs, message_id)?;
         let (anchor_seq, anchor_msg) = msgs[anchor_idx].clone();
         let live_tail: Vec<ChatMessage> = msgs[anchor_idx..].iter().map(|(_, m)| m.clone()).collect();
-        self.0.store.save_turn_version(session_id, &anchor_msg.id, &live_tail)?;
+        self.save_session_turn_version(session_id, is_temporary, &anchor_msg.id, &live_tail)?;
 
-        let row = self
-            .0
-            .store
-            .turn_version(session_id, &anchor_msg.id, version_id)?
-            .ok_or_else(|| Error::NotFound(format!("versione {version_id} non trovata")))?;
+        let row = if is_temporary {
+            let temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.turn_version(&anchor_msg.id, version_id)
+        } else {
+            self.0.store.turn_version(session_id, &anchor_msg.id, version_id)?
+        }
+        .ok_or_else(|| Error::NotFound(format!("versione {version_id} non trovata")))?;
         let target_msgs: Vec<ChatMessage> = serde_json::from_str(&row.messages_json)?;
-        self.0.store.remove_messages_from(session_id, &anchor_msg.id)?;
-        self.0.store.invalidate_compaction_checkpoint_from(session_id, anchor_seq)?;
-        self.0.store.append_messages(session_id, &target_msgs)?;
+        self.remove_session_messages_from(session_id, is_temporary, &anchor_msg.id)?;
+        self.invalidate_session_compaction_from(session_id, is_temporary, anchor_seq)?;
         session.updated_at = now_rfc3339();
-        self.0.store.upsert_session(&session)?;
+        if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.append_messages(&target_msgs);
+            entry.session.updated_at = session.updated_at;
+            entry.touch();
+        } else {
+            self.0.store.append_messages(session_id, &target_msgs)?;
+            self.0.store.upsert_session(&session)?;
+        }
 
-        let updated_msgs = self.0.store.messages_with_seq(session_id, 0)?;
+        let updated_msgs = self.session_messages_with_seq(session_id, is_temporary)?;
         let updated_anchor = Self::resolve_turn_anchor(&updated_msgs, &anchor_msg.id)?;
-        self.build_turn_versions(session_id, &updated_msgs, updated_anchor)
+        self.build_turn_versions(session_id, is_temporary, &updated_msgs, updated_anchor)
     }
 
     #[doc(hidden)]
@@ -3134,6 +3751,19 @@ impl Engine {
         }
         self.0.store.events(run_id).unwrap_or_default()
     }
+    /// Events of a run with `seq >= from_seq` and whether the run is already finished.
+    /// Active runs read the unseen slice and `done` flag atomically under `self.0.runs`;
+    /// temporary sessions and SQLite only hold finished runs, so they return `done = true`.
+    pub fn run_events_from(&self, run_id: &str, from_seq: u64) -> (Vec<SeqEvent>, bool) {
+        if let Some(h) = self.0.runs.lock().unwrap().get(run_id) {
+            let start = h.events.partition_point(|e| e.seq < from_seq);
+            return (h.events[start..].to_vec(), h.done);
+        }
+        if let Some(evs) = self.0.temporary.lock().unwrap().run_events_from(run_id, from_seq) {
+            return (evs, true);
+        }
+        (self.0.store.events_from(run_id, from_seq).unwrap_or_default(), true)
+    }
     /// The screenshots tools produced in the runs of a session, oldest first. Events come from memory
     /// or the database (so they survive a restart); the total is capped at
     /// [`MAX_SESSION_IMAGE_CHARS`] of base64, keeping the most recent images.
@@ -3228,6 +3858,132 @@ impl Engine {
     }
     fn run_error_text(&self, run_id: &str) -> Option<String> {
         self.run_error(run_id).map(|(message, _, _)| message)
+    }
+
+    /// Extracts count-only cloud escalation notices (`aiw.cloud_notice`) and privacy masking
+    /// telemetry (`aiw.privacy`) from a finished run's event stream, paired with the id of the
+    /// first assistant message (`TextMessageStart` / `ReasoningStart`) that followed each notice
+    /// so persisted rows stay in their original turn order on reload.
+    pub(crate) fn run_audit_messages(&self, run_id: &str) -> Vec<(Option<String>, ChatMessage)> {
+        let events = self.run_events(run_id);
+        let mut pending: Vec<ChatMessage> = Vec::new();
+        let mut out: Vec<(Option<String>, ChatMessage)> = Vec::new();
+        for se in &events {
+            match &se.event.event {
+                AgEvent::Custom { name, value } => {
+                    if let Some(msg) = self.audit_message_from_custom(name, value) {
+                        pending.push(msg);
+                    }
+                }
+                AgEvent::TextMessageStart { message_id, .. } | AgEvent::ReasoningStart { message_id } => {
+                    for msg in pending.drain(..) {
+                        out.push((Some(message_id.clone()), msg));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for msg in pending {
+            out.push((None, msg));
+        }
+        out
+    }
+
+    fn audit_message_from_custom(&self, name: &str, value: &Value) -> Option<ChatMessage> {
+        let obj = value.as_object()?;
+        let str_field = |k: &str| obj.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let resolve_provider = |runtime: Option<&str>| -> Option<String> {
+            if let Some(n) = str_field("provider").or_else(|| str_field("name")) {
+                return Some(n.to_string());
+            }
+            let rt = runtime?;
+            Some(self.0.runtimes.manifest(rt).map(|m| m.name).unwrap_or_else(|_| rt.to_string()))
+        };
+        let (msg_name, payload) = if name == router::RUNTIME_EVENT {
+            if obj.get("escalated").and_then(Value::as_bool) != Some(true) {
+                return None;
+            }
+            let runtime = str_field("runtime");
+            let provider = resolve_provider(runtime)?;
+            let model = str_field("model");
+            let reason = str_field("escalation_reason")
+                .or_else(|| {
+                    obj.get("fallback")
+                        .and_then(Value::as_object)
+                        .and_then(|f| f.get("note"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .or_else(|| str_field("reason"));
+            let mut m = Map::new();
+            m.insert("provider".into(), json!(provider));
+            if let Some(rt) = runtime {
+                m.insert("runtime".into(), json!(rt));
+            }
+            if let Some(model) = model {
+                m.insert("model".into(), json!(model));
+            }
+            if let Some(reason) = reason {
+                m.insert("reason".into(), json!(reason));
+            }
+            (CLOUD_NOTICE_MESSAGE, Value::Object(m))
+        } else if name == aiw_agent::ESCALATION_EVENT {
+            let runtime = str_field("runtime");
+            let provider = resolve_provider(runtime)?;
+            let model = str_field("model");
+            let reason = str_field("reason");
+            let mut m = Map::new();
+            m.insert("provider".into(), json!(provider));
+            if let Some(rt) = runtime {
+                m.insert("runtime".into(), json!(rt));
+            }
+            if let Some(model) = model {
+                m.insert("model".into(), json!(model));
+            }
+            if let Some(reason) = reason {
+                m.insert("reason".into(), json!(reason));
+            }
+            (CLOUD_NOTICE_MESSAGE, Value::Object(m))
+        } else if name == router::PRIVACY_EVENT {
+            let count = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let redacted_secrets = count("redacted_secrets");
+            let masked_pii = count("masked_pii");
+            let stripped_images = count("stripped_images");
+            let sent_images = count("sent_images");
+            if redacted_secrets == 0 && masked_pii == 0 && stripped_images == 0 && sent_images == 0 {
+                return None;
+            }
+            let mut m = Map::new();
+            m.insert("mode".into(), json!(str_field("mode").unwrap_or("mask")));
+            m.insert("image_policy".into(), json!(str_field("image_policy").unwrap_or("ask")));
+            m.insert("redacted_secrets".into(), json!(redacted_secrets));
+            m.insert("masked_pii".into(), json!(masked_pii));
+            m.insert("stripped_images".into(), json!(stripped_images));
+            m.insert("sent_images".into(), json!(sent_images));
+            if let Some(rt) = str_field("runtime") {
+                m.insert("runtime".into(), json!(rt));
+            }
+            if let Some(model) = str_field("model") {
+                m.insert("model".into(), json!(model));
+            }
+            (PRIVACY_NOTICE_MESSAGE, Value::Object(m))
+        } else {
+            return None;
+        };
+        Some(ChatMessage {
+            id: new_id("msg"),
+            role: "system".into(),
+            content: payload.to_string(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: Some(msg_name.into()),
+            attachments: None,
+            error_code: None,
+            error_params: None,
+            created_at: now_rfc3339(),
+        })
     }
     /// The run currently in progress for a session, if any (lets clients re-attach).
     pub fn active_run(&self, session_id: &str) -> Option<String> {
@@ -3464,6 +4220,7 @@ impl Engine {
             roles,
             hybrid,
             knowledge_collections: None,
+            response_format: None,
         }
     }
 
@@ -3741,7 +4498,7 @@ impl Engine {
             other => other,
         };
         let (mut agent, team) = self.session_agent(&session.agent_id).map_err(|e| gone("l'agente o il team", e))?;
-        if let Some(m) = self.session_mode(session_id) {
+        if let Some(m) = session.mode.clone() {
             agent.mode = m;
         }
         // A workspace-tightened `policy.mode` (`.aiw/config.json`) caps every run: neither an
@@ -3752,8 +4509,8 @@ impl Engine {
             }
         }
         // Apply system prompt override precedence: RunBody > Session > AgentProfile.
-        if let Some(sp) = self.session_system_prompt(session_id).filter(|s| !s.trim().is_empty()) {
-            agent.system_prompt = sp;
+        if let Some(sp) = session.system_prompt.as_deref().filter(|s| !s.trim().is_empty()) {
+            agent.system_prompt = sp.to_string();
         }
         if let Some(sp) = run_overrides.as_ref().and_then(|o| o.system_prompt.as_deref()).filter(|s| !s.trim().is_empty()) {
             agent.system_prompt = sp.to_string();
@@ -3772,8 +4529,12 @@ impl Engine {
         // A profile whose runtime is `auto` is resolved now, by the runtime router; `route_plan` keeps the
         // alternatives for the fallback.
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
-        let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
-        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image);
+        let chosen = if team.is_none() { session.profile.clone() } else { None };
+        let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image)
+            || existing_user_msg
+                .as_ref()
+                .and_then(|(_, msg)| msg.attachments.as_ref())
+                .is_some_and(|atts| atts.iter().any(|a| a.kind == aiw_core::api::AttachmentKind::Image));
         let (mut profile, route_plan) = match (&chosen, &routed) {
             (Some(id), _) => {
                 self.profile_routed_for_session_with_vision(id, Some(session_id), require_vision).map_err(|e| gone("il profilo", e))?
@@ -3785,12 +4546,23 @@ impl Engine {
                 .profile_routed_for_session_with_vision(&agent.inference_profile, Some(session_id), require_vision)
                 .map_err(|e| gone("il profilo", e))?,
         };
-        // Apply inference parameter override precedence: RunBody > Session > InferenceProfile.
-        if let Some(sess_ov) = self.session_inference_overrides(session_id) {
+        // Apply inference parameter override precedence: RunBody > Session > AgentProfile > InferenceProfile.
+        let mut effective_response_format = None;
+        if let Some(agent_ov) = &agent.inference_overrides {
+            agent_ov.apply_to(&mut profile.params);
+            effective_response_format = agent_ov.response_format.clone();
+        }
+        if let Some(sess_ov) = session.inference_overrides.as_ref() {
             sess_ov.apply_to(&mut profile.params);
+            if sess_ov.response_format.is_some() {
+                effective_response_format = sess_ov.response_format.clone();
+            }
         }
         if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
             run_ov.apply_to(&mut profile.params);
+            if run_ov.response_format.is_some() {
+                effective_response_format = run_ov.response_format.clone();
+            }
         }
         let manifest = self.0.runtimes.manifest(&profile.runtime_id).map_err(|e| gone("il runtime", e))?;
         if profile.model.is_empty() && manifest.launch.as_ref().map(|l| l.requires_model).unwrap_or(false) {
@@ -3801,6 +4573,7 @@ impl Engine {
         }
         let run_id = new_id("run");
         let cancel = CancellationToken::new();
+        let saving_guard;
         {
             // Check and insert under the same lock: two runs on one session would interleave
             // their messages without seeing each other. If the active run is paused on an open
@@ -3828,7 +4601,9 @@ impl Engine {
                 }
             }
             let mut runs = self.0.runs.lock().unwrap();
-            if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id)) {
+            if runs.values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+                || self.0.active_compares.lock().unwrap().values().any(|c| c.session_id == session_id)
+            {
                 return Err(Error::Conflict("in questa sessione c'è già un run in corso: aspetta che finisca o fermalo".into()));
             }
             runs.insert(
@@ -3845,6 +4620,8 @@ impl Engine {
                     user_msg_seq: None,
                 },
             );
+            // Together with the handle, so that a resolution never finds the run gone and its answer not yet saved.
+            saving_guard = SavingGuard::new(self.clone(), run_id.clone(), session_id);
         }
         let run_guard = RunCleanupGuard::new(self.clone(), run_id.clone());
         // Only a model+runtime pair known not to see images loses them — unless hybrid cloud vision
@@ -3858,7 +4635,18 @@ impl Engine {
         // refused above, and the registration keeps it out while a PDF is read); the guard drops the
         // handle again if this fails.
         let (attached, attached_files) = if let Some((_, ref existing)) = existing_user_msg {
-            (existing.attachments.clone().unwrap_or_default(), Vec::new())
+            let attached = existing.attachments.clone().unwrap_or_default();
+            let attached_files = if attached.is_empty() {
+                Vec::new()
+            } else if is_temporary {
+                self.load_attachment_files(session_id, &attached, vision)
+            } else {
+                let eng = self.clone();
+                let sid = session_id.to_string();
+                let atts = attached.clone();
+                tokio::task::spawn_blocking(move || eng.load_attachment_files(&sid, &atts, vision)).await.map_err(Error::other)?
+            };
+            (attached, attached_files)
         } else {
             self.save_attachments(session_id, files, vision).await?
         };
@@ -3938,6 +4726,9 @@ impl Engine {
         if let Some(t) = thinking {
             self.0.turn_thinking.lock().unwrap().insert(user_msg.id.clone(), t);
         }
+        if let Some(ws) = web_search {
+            self.0.turn_web_search.lock().unwrap().insert(user_msg.id.clone(), ws);
+        }
         if let Some(h) = self.0.runs.lock().unwrap().get_mut(&run_id) {
             h.user_msg_seq = Some(user_msg_seq);
         }
@@ -3966,7 +4757,8 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
-        run_input.web_search = self.effective_web_search(session_id, web_search);
+        run_input.web_search = self.effective_web_search(Some(session_id), web_search);
+        run_input.response_format = effective_response_format;
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
             knowledge_collections
@@ -3978,6 +4770,7 @@ impl Engine {
                 .collect()
         };
         if !turn_knowledge.is_empty() {
+            self.0.turn_knowledge.lock().unwrap().insert(user_msg.id.clone(), turn_knowledge.clone());
             run_input.knowledge_collections = Some(turn_knowledge);
         }
         let task_ctx = task.as_ref().map(|seed| seed.context(run_input.budget.clone()));
@@ -4010,8 +4803,11 @@ impl Engine {
             run_input.policy.mode = "ask".into();
         }
         // What the assistant remembers: pinned notes and the ones that match this message.
-        let memory = self.memory_prompt(&run_input.agent.id, &run_input.user_input).await;
-        run_input.system_extra.extend(memory);
+        // Temporary chats are strictly isolated from persisted memory (no recall, no `memory_touch` writes).
+        if !is_temporary {
+            let memory = self.memory_prompt(&run_input.agent.id, &run_input.user_input).await;
+            run_input.system_extra.extend(memory);
+        }
         // Which document collections exist (the passages themselves are found with `kb_search`, never injected).
         run_input.system_extra.extend(self.kb_prompt_scoped(&run_input.agent, run_input.knowledge_collections.as_deref()));
         // What the client application said about itself (AG-UI `context` and `state`): data for this run only.
@@ -4063,7 +4859,8 @@ impl Engine {
             drop(run_guard);
             // A task's run has written its messages to the session at every step already: only the rest is left.
             let already = task_ctx.as_ref().map_or(0, |c| c.saved.load(std::sync::atomic::Ordering::SeqCst));
-            let mut stored: Vec<ChatMessage> = out.new_messages.get(1 + already..).unwrap_or(&[]).to_vec();
+            let stored_raw: Vec<ChatMessage> = out.new_messages.get(1 + already..).unwrap_or(&[]).to_vec();
+            let mut stored = splice_audit_messages(stored_raw, engine.run_audit_messages(&rid));
             // A prompt refused by a UserPromptSubmit hook stays visible in the chat but must never
             // reach the model on a later turn.
             if engine.run_error_code(&rid).as_deref() == Some("hook_blocked") {
@@ -4137,6 +4934,7 @@ impl Engine {
                     engine.maybe_reflect(&session.id, Some(rid.clone()), learning::ReflectTrigger::Failure);
                 }
             }
+            drop(saving_guard);
             if let Some(ctx) = &task_ctx {
                 // A task goes on, pauses or ends here; it does not follow a handoff (the next agent would run outside it).
                 let ended = match &res {
@@ -5170,20 +5968,22 @@ impl Engine {
     }
 
     /// Centralized backend-opening guard: enforces `privacy.allow_cloud_models` before opening any
-    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows.
+    /// `kind == "remote"` runtime across chat, gateway, proactive checks, and workflows, and merges
+    /// saved per-model load defaults underneath incoming profile/router `load` overrides
+    /// (`profile/router > model default > global runtime setting > manifest default`).
     pub(crate) async fn open_backend_with_privacy(
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
-        adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
-        hooks: aiw_runtimes::PrivacyHooks,
+        mut opts: aiw_runtimes::BackendOptions<'_>,
     ) -> Result<Arc<dyn ChatBackend>> {
         if !self.allow_cloud_models() && self.is_remote_runtime(runtime_id) {
             return Err(self.cloud_egress_blocked_error(runtime_id));
         }
-        self.0.runtimes.backend_for_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, hooks).await
+        if let Some(cfg) = model.and_then(|m| self.model_load_config(m).ok().flatten()) {
+            opts.load = aiw_runtimes::LoadOverrides::from_model_config(&cfg).overlay(&opts.load);
+        }
+        self.0.runtimes.backend_for_with_privacy(runtime_id, model, opts).await
     }
 
     /// Centralized backend-opening guard with default privacy hooks.
@@ -5191,16 +5991,25 @@ impl Engine {
         &self,
         runtime_id: &str,
         model: Option<&str>,
-        ctx: Option<u32>,
+        load: aiw_runtimes::LoadOverrides,
         adapters: &[aiw_core::api::AdapterRef],
-        gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend_with_privacy(runtime_id, model, ctx, adapters, gpu_layers, aiw_runtimes::PrivacyHooks::default()).await
+        self.open_backend_with_privacy(
+            runtime_id,
+            model,
+            aiw_runtimes::BackendOptions {
+                load,
+                adapters,
+                hooks: aiw_runtimes::PrivacyHooks::default(),
+                restart_policy: aiw_runtimes::RestartPolicy::Normal,
+            },
+        )
+        .await
     }
 
-    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default context/adapters.
+    /// Convenience wrapper around [`open_backend`](Self::open_backend) with default overrides/adapters.
     pub(crate) async fn open_backend_simple(&self, runtime_id: &str, model: Option<&str>) -> Result<Arc<dyn ChatBackend>> {
-        self.open_backend(runtime_id, model, None, &[], None).await
+        self.open_backend(runtime_id, model, aiw_runtimes::LoadOverrides::default(), &[]).await
     }
 
     /// Resolves a gateway model name to a backend and the model to send to it.
@@ -5208,7 +6017,8 @@ impl Engine {
         match self.profile(model) {
             Ok(p) => {
                 self.ensure_runtime_allowed(&p.runtime_id, false)?;
-                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model));
+                let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+                return Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model));
             }
             Err(e) if e.is_denied() => return Err(e),
             Err(_) => {}
@@ -5233,7 +6043,8 @@ impl Engine {
         }
         let p = self.fallback_profile()?;
         self.ensure_runtime_allowed(&p.runtime_id, false)?;
-        Ok((self.open_backend(&p.runtime_id, Some(&p.model), p.params.context, &p.params.adapters, None).await?, p.model))
+        let load = aiw_runtimes::LoadOverrides::from_inference_params(&p.params);
+        Ok((self.open_backend(&p.runtime_id, Some(&p.model), load, &p.params.adapters).await?, p.model))
     }
 
     /// Profile used when a gateway client names no known model: `default`, else the profile of the
@@ -5582,6 +6393,30 @@ mod tests_workflow;
 #[cfg(test)]
 mod tests_workspace_events;
 
+fn splice_audit_messages(stored: Vec<ChatMessage>, audits: Vec<(Option<String>, ChatMessage)>) -> Vec<ChatMessage> {
+    if audits.is_empty() {
+        return stored;
+    }
+    let mut by_msg_id: HashMap<String, Vec<ChatMessage>> = HashMap::new();
+    let mut trailing: Vec<ChatMessage> = Vec::new();
+    let stored_ids: HashSet<&str> = stored.iter().map(|m| m.id.as_str()).collect();
+    for (anchor, msg) in audits {
+        match anchor {
+            Some(id) if stored_ids.contains(id.as_str()) => by_msg_id.entry(id).or_default().push(msg),
+            _ => trailing.push(msg),
+        }
+    }
+    let mut out = Vec::with_capacity(stored.len() + trailing.len());
+    for msg in stored {
+        if let Some(prefix) = by_msg_id.remove(&msg.id) {
+            out.extend(prefix);
+        }
+        out.push(msg);
+    }
+    out.extend(trailing);
+    out
+}
+
 fn sandbox_rank(s: &str) -> u8 {
     match s {
         "read-only" => 0,
@@ -5618,5 +6453,135 @@ mod slug_tests {
         let on_boundary = format!("{}-tail", "a".repeat(31));
         assert_eq!(slug(&on_boundary, 32), "a".repeat(31));
         assert_eq!(slug("hello---world", 48), "hello-world");
+    }
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn engine_telemetry_caches_within_ttl_refreshes_after_expiry_and_stays_deterministic_after_set_device() {
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let mut dev = DeviceProfile {
+            id: "dev_tel".into(),
+            name: "Studio-PC".into(),
+            os: "linux".into(),
+            os_version: "Ubuntu".into(),
+            arch: "x86_64".into(),
+            form_factor: "desktop".into(),
+            cpu: aiw_core::api::CpuInfo { brand: "CPU".into(), cores: 8, threads: 16, features: vec![] },
+            memory_mb: 65536,
+            available_memory_mb: 40000,
+            accelerators: vec![
+                aiw_core::api::Accelerator {
+                    kind: "cpu".into(),
+                    name: "CPU".into(),
+                    vendor: None,
+                    memory_mb: None,
+                    memory_used_mb: None,
+                    memory_free_mb: None,
+                    driver: None,
+                    details: None,
+                },
+                aiw_core::api::Accelerator {
+                    kind: "cuda".into(),
+                    name: "RTX 4090".into(),
+                    vendor: Some("NVIDIA".into()),
+                    memory_mb: Some(24564),
+                    memory_used_mb: Some(12000),
+                    memory_free_mb: Some(12564),
+                    driver: None,
+                    details: None,
+                },
+            ],
+            tier: "xl".into(),
+        };
+        let e = Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            device: Some(dev.clone()),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        // Synthetic profile stays deterministic and never calls live host probes.
+        let t0 = e.telemetry().await;
+        assert_eq!(t0.memory_mb, 65536);
+        assert_eq!(t0.available_memory_mb, 40000);
+        assert_eq!(t0.accelerators.len(), 1);
+        assert_eq!(t0.accelerators[0].memory_used_mb, Some(12000));
+
+        // Live probes are cached within TTL and refreshed after TTL expires.
+        let ram_calls = Arc::new(AtomicUsize::new(0));
+        let vram_calls = Arc::new(AtomicUsize::new(0));
+        let avail = Arc::new(AtomicU64::new(38912));
+        let vram_used = Arc::new(AtomicU64::new(19866));
+
+        let rc = ram_calls.clone();
+        let av = avail.clone();
+        let vc = vram_calls.clone();
+        let vu = vram_used.clone();
+        e.set_live_telemetry_probes(
+            Arc::new(move || {
+                rc.fetch_add(1, Ordering::SeqCst);
+                av.load(Ordering::SeqCst)
+            }),
+            Arc::new(move |profile, _| {
+                vc.fetch_add(1, Ordering::SeqCst);
+                let used = vu.load(Ordering::SeqCst);
+                profile
+                    .accelerators
+                    .iter()
+                    .filter(|a| a.kind != "cpu")
+                    .map(|a| aiw_core::api::AcceleratorMemory {
+                        kind: a.kind.clone(),
+                        name: a.name.clone(),
+                        memory_mb: a.memory_mb,
+                        memory_used_mb: Some(used),
+                        memory_free_mb: a.memory_mb.map(|t| t.saturating_sub(used)),
+                    })
+                    .collect()
+            }),
+            Duration::from_millis(60),
+        );
+
+        let t1 = e.telemetry().await;
+        assert_eq!(t1.available_memory_mb, 38912);
+        assert_eq!(t1.accelerators[0].memory_used_mb, Some(19866));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 1);
+
+        // Second call within TTL hits the cache.
+        avail.store(30000, Ordering::SeqCst);
+        vram_used.store(22000, Ordering::SeqCst);
+        let t2 = e.telemetry().await;
+        assert_eq!(t2.available_memory_mb, 38912);
+        assert_eq!(t2.accelerators[0].memory_used_mb, Some(19866));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 1);
+
+        // After TTL expires, probes run again and update the cached values.
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        let t3 = e.telemetry().await;
+        assert_eq!(t3.available_memory_mb, 30000);
+        assert_eq!(t3.accelerators[0].memory_used_mb, Some(22000));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 2);
+
+        // Engine::set_device switches back to deterministic synthetic mode.
+        dev.available_memory_mb = 50000;
+        dev.accelerators[1].memory_used_mb = Some(4096);
+        e.set_device(dev);
+        let t4 = e.telemetry().await;
+        assert_eq!(t4.available_memory_mb, 50000);
+        assert_eq!(t4.accelerators[0].memory_used_mb, Some(4096));
+        assert_eq!(ram_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(vram_calls.load(Ordering::SeqCst), 2);
     }
 }

@@ -1,6 +1,8 @@
-import { Fragment } from "react";
+import { Fragment, type RefObject, useRef } from "react";
 import { t } from "../../../shared/i18n";
-import { Button, Icon } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { useDismissFocus } from "../../../shared/lib/useDismissFocus";
+import { Button, Icon, LiveStatus } from "../../../shared/ui";
 import { useProactiveStatus, useProposals, useTasks } from "../../inbox/api";
 import { latestBriefing, waiting } from "../../inbox/model/proposals";
 import { isFinished } from "../../inbox/model/tasks";
@@ -13,13 +15,20 @@ import { useWorkflowRuns, useWorkflows } from "../../workflows/api";
  * soft safety gate (when background automation is active), a skipped workflow trigger, or a Kill
  * Switch halt exists. Completely hidden when calm.
  */
-export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
+export function ProactiveStrip({
+  onOpenDrawer,
+  fallbackRef,
+}: {
+  onOpenDrawer: () => void;
+  fallbackRef?: RefObject<HTMLElement | null>;
+}) {
   const proposals = useProposals();
   const status = useProactiveStatus();
   const tasks = useTasks();
   const workflows = useWorkflows();
   const workflowRuns = useWorkflowRuns();
   const { resume, isPending: resuming } = useSetProactiveLevel();
+  const reviewBtnRef = useRef<HTMLButtonElement>(null);
 
   const list = proposals.data ?? [];
   const briefing = latestBriefing(list);
@@ -56,28 +65,56 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
     pausedRoutineCount > 0 ||
     hasActiveSoftGate;
 
-  if (!hasItems && !killed) return null;
+  const haltedAnnouncement = useLiveAnnouncement(killed ? t("inbox.proactive_halted_title") : "", { delay: 0 });
+
+  const { regionRef: haltedRef, markDismissed: markHaltedDismissed } = useDismissFocus<HTMLElement>({
+    active: killed,
+    onFallback: () => {
+      if (reviewBtnRef.current) {
+        reviewBtnRef.current.focus({ preventScroll: true });
+        return;
+      }
+      if (fallbackRef?.current) {
+        fallbackRef.current.focus({ preventScroll: true });
+        return;
+      }
+      document.getElementById("composer")?.focus({ preventScroll: true });
+    },
+  });
+
+  if (!hasItems && !killed) return <LiveStatus message={haltedAnnouncement.message} />;
 
   if (killed) {
     return (
-      <section className="ws-proactive" aria-label={t("inbox.proactive_strip_region")}>
-        <div className="ws-proactive-bar is-halted" role="status">
-          <div className="ws-proactive-text">
-            <Icon name="alert" size={15} />
-            <span className="ws-proactive-main">{t("inbox.proactive_halted_title")}</span>
-          </div>
-          <div className="ws-proactive-actions">
-            {hasItems && (
-              <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={onOpenDrawer}>
-                {t("inbox.proactive_review")}
+      <>
+        <LiveStatus message={haltedAnnouncement.message} />
+        <section ref={haltedRef} className="ws-proactive" aria-label={t("inbox.proactive_strip_region")}>
+          <div className="ws-proactive-bar is-halted">
+            <div className="ws-proactive-text">
+              <Icon name="alert" size={15} />
+              <span className="ws-proactive-main">{t("inbox.proactive_halted_title")}</span>
+            </div>
+            <div className="ws-proactive-actions">
+              {hasItems && (
+                <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={onOpenDrawer}>
+                  {t("inbox.proactive_review")}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={resuming}
+                onClick={() => {
+                  markHaltedDismissed();
+                  resume(status.data?.level);
+                }}
+              >
+                {t("inbox.proactive_resume")}
               </Button>
-            )}
-            <Button size="sm" variant="primary" disabled={resuming} onClick={() => resume(status.data?.level)}>
-              {t("inbox.proactive_resume")}
-            </Button>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </>
     );
   }
 
@@ -94,25 +131,28 @@ export function ProactiveStrip({ onOpenDrawer }: { onOpenDrawer: () => void }) {
   if (workflowSkipped && !inQuietHours && !batteryBlocked && !budgetExhausted) parts.push(workflowSkipped);
 
   return (
-    <section className="ws-proactive" aria-label={t("inbox.proactive_strip_region")}>
-      <div className="ws-proactive-bar">
-        <div className="ws-proactive-text">
-          <Icon name={waitingCount > 0 ? "alert" : "bulb"} size={15} />
-          {parts.map((text, index) => (
-            <Fragment key={index}>
-              {index > 0 && (
-                <span className="ws-proactive-sep" aria-hidden="true">
-                  ·
-                </span>
-              )}
-              <span className={index === 0 ? "ws-proactive-main" : "ws-proactive-sub"}>{text}</span>
-            </Fragment>
-          ))}
+    <>
+      <LiveStatus message={haltedAnnouncement.message} />
+      <section className="ws-proactive" aria-label={t("inbox.proactive_strip_region")}>
+        <div className="ws-proactive-bar">
+          <div className="ws-proactive-text">
+            <Icon name={waitingCount > 0 ? "alert" : "bulb"} size={15} />
+            {parts.map((text, index) => (
+              <Fragment key={index}>
+                {index > 0 && (
+                  <span className="ws-proactive-sep" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                <span className={index === 0 ? "ws-proactive-main" : "ws-proactive-sub"}>{text}</span>
+              </Fragment>
+            ))}
+          </div>
+          <Button ref={reviewBtnRef} size="sm" aria-haspopup="dialog" onClick={onOpenDrawer}>
+            {t("inbox.proactive_review")}
+          </Button>
         </div>
-        <Button size="sm" aria-haspopup="dialog" onClick={onOpenDrawer}>
-          {t("inbox.proactive_review")}
-        </Button>
-      </div>
-    </section>
+      </section>
+    </>
   );
 }

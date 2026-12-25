@@ -53,8 +53,11 @@ describe("chat, simple interface", () => {
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).toBeInTheDocument();
-    // Nothing technical to choose: no agent, no engine, no «Prompt MCP».
-    expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();
+    // Simple mode lets users choose an assistant, while hiding developer-only controls (teams, worktree, Prompt MCP).
+    const assistantPicker = screen.getByLabelText("Assistente della nuova chat");
+    expect(assistantPicker).toBeInTheDocument();
+    expect(within(assistantPicker).queryByText("Squadre")).toBeNull();
+    expect(screen.queryByText("Isola in un worktree git")).toBeNull();
     expect(screen.queryByRole("button", { name: "Prompt MCP" })).toBeNull();
     // Every link of the page stays within the 5 allowed simple sections.
     const hrefs = [...document.querySelectorAll("a[href]")]
@@ -179,7 +182,7 @@ describe("chat, simple interface", () => {
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
     expect(within(drawer).getByRole("button", { name: "Controlla adesso" })).toBeInTheDocument();
-    expect(within(drawer).getByRole("status", { name: "Sicurezza in background" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("region", { name: "Sicurezza in background" })).toBeInTheDocument();
     expect(within(drawer).getByRole("region", { name: "Routine programmate" })).toBeInTheDocument();
     expect(within(drawer).getByText("Il riepilogo di oggi")).toBeInTheDocument();
     expect(within(drawer).getByText("Riordinare le fatture in Scaricati")).toBeInTheDocument();
@@ -647,6 +650,22 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
     await waitFor(() => expect(within(log()).getByText("3 / 3")).toBeInTheDocument(), { timeout: SLOW });
   }, 60_000);
+
+  it("lets simple-mode users pick a custom assistant for new and temporary chats", async () => {
+    const { user, api } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const picker = screen.getByLabelText("Assistente della nuova chat");
+    await user.selectOptions(picker, "coder");
+    await user.click(screen.getByRole("button", { name: "Nuova" }));
+    await waitFor(async () => {
+      const list = await api.sessions();
+      expect(list[0]?.agent_id).toBe("coder");
+    });
+
+    // Temporary chat also honors the selected assistant.
+    await user.click(screen.getByRole("button", { name: "Temporanea" }));
+    await waitFor(() => expect(location.hash).toBe("#/chat?temporary-chat=true"));
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
+  });
 
   it("keeps Simple-mode options pill and model switcher accessible when auto:agent resolves to null with one stored profile", async () => {
     class NoLocalModelMock extends MockTransport {

@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { ProactiveLevel } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { formatNumber } from "../../../shared/lib/format";
@@ -26,6 +27,7 @@ export function ProactiveControls() {
   const cfg = useConfig();
   const status = useProactiveStatus();
   const { setLevel, resume, isPending } = useSetProactiveLevel();
+  const controlsRef = useRef<HTMLDivElement>(null);
 
   const raw = status.data?.level ?? cfg.data?.effective["proactive.level"];
   const level: ProactiveLevel = raw === "propose" || raw === "act_readonly" ? raw : "off";
@@ -34,7 +36,7 @@ export function ProactiveControls() {
   const hasDisabledChannels = (channels.data ?? []).some((c) => !c.enabled);
 
   return (
-    <div className="stack stack-sm ib-controls">
+    <div ref={controlsRef} className="stack stack-sm ib-controls">
       <span className="eyebrow">{t("inbox.proactive_title")}</span>
       <Segmented
         label={t("inbox.proactive_title")}
@@ -44,22 +46,25 @@ export function ProactiveControls() {
         }}
         options={LEVELS.map((id) => ({ id, label: proactiveLevelLabel(id) }))}
       />
-      {killed ? (
-        <ProactiveHaltedBanner
-          disabled={isPending}
-          hasDisabledChannels={hasDisabledChannels}
-          onResume={() => resume(level)}
-        />
-      ) : (
-        status.data &&
-        level !== "off" && (
-          <p className="muted text-xs ib-budget">
-            {t("inbox.proactive_budget_today", {
-              used: formatNumber(status.data.budget_used_minutes),
-              total: formatNumber(status.data.budget_minutes),
-            })}
-          </p>
-        )
+      <ProactiveHaltedBanner
+        halted={killed}
+        disabled={isPending}
+        hasDisabledChannels={hasDisabledChannels}
+        onResume={() => resume(level)}
+        onFallback={() => {
+          const target =
+            controlsRef.current?.querySelector<HTMLElement>('.seg button[aria-pressed="true"]') ??
+            controlsRef.current?.querySelector<HTMLElement>(".seg button:not(:disabled)");
+          target?.focus({ preventScroll: true });
+        }}
+      />
+      {!killed && status.data && level !== "off" && (
+        <p className="muted text-xs ib-budget">
+          {t("inbox.proactive_budget_today", {
+            used: formatNumber(status.data.budget_used_minutes),
+            total: formatNumber(status.data.budget_minutes),
+          })}
+        </p>
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import { Link } from "../../../app/router";
 import type { Proposal } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { relTime } from "../../../shared/lib/format";
+import { useInlineFocus } from "../../../shared/lib/useInlineFocus";
 import { Button, Field, Pill, Textarea } from "../../../shared/ui";
 import { editedInstruction, STATUS_LABEL, STATUS_TONE } from "../model/proposals";
 /** One thing the assistant noticed: what, and what it would do. Nothing happens until Approva. */
@@ -20,6 +21,10 @@ export function ProposalCard({
   const id = useId();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(proposal.instruction);
+  const { triggerRef: editTriggerRef, targetRef: editTextareaRef } = useInlineFocus<
+    HTMLButtonElement,
+    HTMLTextAreaElement
+  >(editing);
   const cancel = () => {
     setText(proposal.instruction);
     setEditing(false);
@@ -37,7 +42,13 @@ export function ProposalCard({
       <p className="muted text-sm">{proposal.noticed}</p>
       {editing ? (
         <Field label={t("inbox.cosa_faccio")} htmlFor={`${id}-i`}>
-          <Textarea id={`${id}-i`} rows={4} value={text} onChange={(e) => setText(e.target.value)} />
+          <Textarea
+            ref={editTextareaRef}
+            id={`${id}-i`}
+            rows={4}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
         </Field>
       ) : (
         <p className="ib-plan text-sm">
@@ -50,6 +61,7 @@ export function ProposalCard({
           size="sm"
           variant="primary"
           icon="check"
+          data-proposal-action=""
           disabled={busy || !text.trim()}
           onClick={() => onApprove(editedInstruction(proposal, text))}
         >
@@ -60,7 +72,7 @@ export function ProposalCard({
             {t("inbox.annulla_le_modifiche")}
           </Button>
         ) : (
-          <Button size="sm" icon="edit" disabled={busy} onClick={() => setEditing(true)}>
+          <Button ref={editTriggerRef} size="sm" icon="edit" disabled={busy} onClick={() => setEditing(true)}>
             {t("inbox.modifica")}
           </Button>
         )}

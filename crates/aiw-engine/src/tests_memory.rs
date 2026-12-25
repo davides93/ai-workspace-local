@@ -626,6 +626,7 @@ async fn semantic_search_auto_is_lazy_without_embeddings_and_scans_once_with_emb
         runtime_compat: vec![],
         fit: "great".into(),
         fit_detail: String::new(),
+        load_config: None,
     });
 
     let cat = create(&e, "Ha un micio che si chiama Tom", "about_you");
@@ -926,6 +927,10 @@ async fn embed_loop_uses_keyset_pagination_and_batched_commits_for_memories_and_
             documents: 0,
             chunks: 0,
             embedded_chunks: 0,
+            chunk_size: aiw_core::api::DEFAULT_KB_CHUNK_SIZE,
+            chunk_overlap: aiw_core::api::DEFAULT_KB_CHUNK_OVERLAP,
+            top_k: aiw_core::api::DEFAULT_KB_TOP_K,
+            min_similarity: aiw_core::api::DEFAULT_KB_MIN_SIMILARITY,
         })
         .unwrap();
     e.0.store
@@ -1036,7 +1041,13 @@ async fn concurrent_edit_to_already_visited_memory_is_reembedded_before_embed_pe
     assert!(e.memory(&first.id).unwrap().has_embedding, "edited row must be re-embedded before embed_pending returns");
 
     // Verify the stored vector reflects the NEW text ("micio" -> cat axis [1.0, 0.0, 0.0, 0.05]).
-    let vectors = e.0.store.memory_embeddings(&crate::store::MemoryFilter::default(), "temi").unwrap();
-    let first_vec = vectors.into_iter().find(|(id, _)| id == &first.id).unwrap().1;
+    let mut first_vec = Vec::new();
+    e.0.store
+        .memory_scan_embeddings(&crate::store::MemoryFilter::default(), "temi", |id, v| {
+            if id == first.id {
+                first_vec = v.to_vec();
+            }
+        })
+        .unwrap();
     assert_eq!(first_vec, vec![1.0, 0.0, 0.0, 0.05], "re-embedded vector must match updated text");
 }

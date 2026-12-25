@@ -231,112 +231,6 @@ describe("ConversationOptions", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("renders the Model section with unresolved status when profile is null", () => {
-    setLanguageSetting("en");
-    const autoAgent: AgentProfile = { ...AGENT, inference_profile: "auto:agent" };
-    const statusText = "No suitable model is installed: download Qwen3 8B from Models.";
-    const { unmount } = renderIn(
-      <ConversationOptions
-        session={SESSION}
-        profile={null}
-        profileId="auto:agent"
-        modelStatus={statusText}
-        agent={autoAgent}
-        models={[]}
-        onChooseProfile={vi.fn()}
-        onClose={vi.fn()}
-      />,
-      new MockTransport(),
-    );
-
-    const modelSection = screen.getByTestId("conv-model-section");
-    expect(modelSection).toHaveTextContent(t("chat.opz_nessun_modello_attivo"));
-    expect(modelSection).toHaveTextContent(t("models.automatico_consigliato"));
-    expect(screen.getByTestId("conv-model-unresolved")).toHaveTextContent(statusText);
-    expect(document.getElementById("ws-opt-model")).toBeNull();
-
-    unmount();
-
-    // Falls back to the localized note when modelStatus is omitted.
-    renderIn(
-      <ConversationOptions session={SESSION} profile={null} agent={autoAgent} onClose={vi.fn()} />,
-      new MockTransport(),
-    );
-    expect(screen.getByTestId("conv-model-unresolved")).toHaveTextContent(t("chat.opz_nessun_modello_nota"));
-  });
-
-  it("renders #ws-opt-model with auto:agent and one stored profile and allows switching and reverting to default", async () => {
-    setLanguageSetting("en");
-    const autoAgent: AgentProfile = { ...AGENT, inference_profile: "auto:agent" };
-    const cloudProfile: InferenceProfile = {
-      id: "cloud",
-      name: "Cloud GPT",
-      runtime_id: "openai",
-      model: "gpt-4o",
-      params: {},
-    };
-    const onChooseProfile = vi.fn();
-    const api = new MockTransport();
-
-    const { user, rerender } = renderIn(
-      <ConversationOptions
-        session={SESSION}
-        profile={null}
-        profileId="auto:agent"
-        agent={autoAgent}
-        models={[cloudProfile]}
-        onChooseProfile={onChooseProfile}
-        onClose={vi.fn()}
-      />,
-      api,
-    );
-
-    const select = screen.getByLabelText(t("chat.opz_modello_cambia"));
-    expect(select).toHaveAttribute("id", "ws-opt-model");
-    expect(select).toHaveValue("");
-
-    await user.selectOptions(select, "cloud");
-    expect(onChooseProfile).toHaveBeenCalledWith("cloud");
-
-    // Once the single stored profile is chosen, keep the selector visible so the user can revert to auto:agent.
-    rerender(
-      <ConversationOptions
-        session={SESSION}
-        profile={cloudProfile}
-        profileId="cloud"
-        agent={autoAgent}
-        models={[cloudProfile]}
-        chosenProfile="cloud"
-        onChooseProfile={onChooseProfile}
-        onClose={vi.fn()}
-      />,
-    );
-
-    const selectAfter = screen.getByLabelText(t("chat.opz_modello_cambia"));
-    expect(selectAfter).toHaveValue("cloud");
-    await user.selectOptions(selectAfter, "");
-    expect(onChooseProfile).toHaveBeenCalledWith(null);
-  });
-
-  it("hides #ws-opt-model when the single stored profile is already the agent default and chosenProfile is unset", () => {
-    setLanguageSetting("en");
-    renderIn(
-      <ConversationOptions
-        session={SESSION}
-        profile={PROFILE}
-        profileId={PROFILE.id}
-        agent={AGENT}
-        models={[PROFILE]}
-        onChooseProfile={vi.fn()}
-        onClose={vi.fn()}
-      />,
-      new MockTransport(),
-    );
-
-    expect(screen.getByTestId("conv-model-section")).toBeInTheDocument();
-    expect(document.getElementById("ws-opt-model")).toBeNull();
-  });
-
   it("supports full keyboard navigation in ExportChatMenu inside Sheet without closing Sheet on first Escape", async () => {
     setLanguageSetting("en");
     const onClose = vi.fn();
@@ -459,5 +353,208 @@ describe("ConversationOptions", () => {
     });
     await waitFor(() => expect(exportBtnAfterRename).not.toHaveAttribute("aria-busy"));
     expect(exportBtnAfterRename).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("saves customized session parameters as a new custom assistant", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const customizedSession: Session = {
+      ...SESSION,
+      system_prompt: "Always respond with bullet points.",
+      inference_overrides: { temperature: 0.25 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={{ ...AGENT, inference_profile: "balanced" }}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    const saveBtn = await screen.findByRole("button", { name: t("chat.salva_come_assistente") });
+    await user.click(saveBtn);
+
+    const nameInput = await screen.findByLabelText(t("chat.salva_come_assistente_nome"));
+    await user.type(nameInput, "Bullet Writer");
+    await user.click(screen.getByRole("button", { name: t("chat.salva_come_assistente_conferma") }));
+
+    await waitFor(async () => {
+      const all = await api.agents();
+      const created = all.find((a) => a.id === "bullet-writer");
+      expect(created).toBeDefined();
+      expect(created?.name).toBe("Bullet Writer");
+      expect(created?.system_prompt).toBe("Always respond with bullet points.");
+      expect(created?.inference_overrides).toEqual({ temperature: 0.25 });
+    });
+  });
+
+  it("hides Save as assistant for paired DEVICE-only daemon clients", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    const baseSystem = await api.system();
+    api.system = vi.fn(async () => ({ ...baseSystem, mode: "daemon" as const, pairing_code: undefined }));
+    const customizedSession: Session = {
+      ...SESSION,
+      inference_overrides: { temperature: 0.3 },
+    };
+    const { user } = renderIn(
+      <ConversationOptions
+        session={customizedSession}
+        profile={PROFILE}
+        agent={AGENT}
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const details = screen.getByTestId("conv-advanced-params");
+    await user.click(details.querySelector("summary")!);
+    await waitFor(() => expect(api.system).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("chat.salva_come_assistente") })).toBeNull());
+    expect(screen.getByRole("button", { name: t("chat.ripristina_predefiniti") })).toBeInTheDocument();
+  });
+
+  it("shows accurate privacy notices for local_only and strict_privacy web search locks", () => {
+    setLanguageSetting("en");
+    const { rerender } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "local_only" }}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Local only mode");
+
+    rerender(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "strict_privacy" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Strict privacy mode");
+  });
+
+  it("renders the Model section with unresolved status when profile is null", () => {
+    setLanguageSetting("en");
+    const autoAgent: AgentProfile = { ...AGENT, inference_profile: "auto:agent" };
+    const statusText = "No suitable model is installed: download Qwen3 8B from Models.";
+    const { unmount } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={null}
+        profileId="auto:agent"
+        modelStatus={statusText}
+        agent={autoAgent}
+        models={[]}
+        onChooseProfile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const modelSection = screen.getByTestId("conv-model-section");
+    expect(modelSection).toHaveTextContent(t("chat.opz_nessun_modello_attivo"));
+    expect(modelSection).toHaveTextContent(t("models.automatico_consigliato"));
+    expect(screen.getByTestId("conv-model-unresolved")).toHaveTextContent(statusText);
+    expect(document.getElementById("ws-opt-model")).toBeNull();
+
+    unmount();
+
+    // Falls back to the localized note when modelStatus is omitted.
+    renderIn(
+      <ConversationOptions session={SESSION} profile={null} agent={autoAgent} onClose={vi.fn()} />,
+      new MockTransport(),
+    );
+    expect(screen.getByTestId("conv-model-unresolved")).toHaveTextContent(t("chat.opz_nessun_modello_nota"));
+  });
+
+  it("renders #ws-opt-model with auto:agent and one stored profile and allows switching and reverting to default", async () => {
+    setLanguageSetting("en");
+    const autoAgent: AgentProfile = { ...AGENT, inference_profile: "auto:agent" };
+    const cloudProfile: InferenceProfile = {
+      id: "cloud",
+      name: "Cloud GPT",
+      runtime_id: "openai",
+      model: "gpt-4o",
+      params: {},
+    };
+    const onChooseProfile = vi.fn();
+    const api = new MockTransport();
+
+    const { user, rerender } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={null}
+        profileId="auto:agent"
+        agent={autoAgent}
+        models={[cloudProfile]}
+        onChooseProfile={onChooseProfile}
+        onClose={vi.fn()}
+      />,
+      api,
+    );
+
+    const select = screen.getByLabelText(t("chat.opz_modello_cambia"));
+    expect(select).toHaveAttribute("id", "ws-opt-model");
+    expect(select).toHaveValue("");
+
+    await user.selectOptions(select, "cloud");
+    expect(onChooseProfile).toHaveBeenCalledWith("cloud");
+
+    // Once the single stored profile is chosen, keep the selector visible so the user can revert to auto:agent.
+    rerender(
+      <ConversationOptions
+        session={SESSION}
+        profile={cloudProfile}
+        profileId="cloud"
+        agent={autoAgent}
+        models={[cloudProfile]}
+        chosenProfile="cloud"
+        onChooseProfile={onChooseProfile}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const selectAfter = screen.getByLabelText(t("chat.opz_modello_cambia"));
+    expect(selectAfter).toHaveValue("cloud");
+    await user.selectOptions(selectAfter, "");
+    expect(onChooseProfile).toHaveBeenCalledWith(null);
+  });
+
+  it("hides #ws-opt-model when the single stored profile is already the agent default and chosenProfile is unset", () => {
+    setLanguageSetting("en");
+    renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        profileId={PROFILE.id}
+        agent={AGENT}
+        models={[PROFILE]}
+        onChooseProfile={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    expect(screen.getByTestId("conv-model-section")).toBeInTheDocument();
+    expect(document.getElementById("ws-opt-model")).toBeNull();
   });
 });
