@@ -25,7 +25,11 @@ export function UpdatePanel() {
   const install = useInstallUpdate();
 
   return (
-    <Section title={t("settings.aggiornamenti")} hint={t("settings.controlla_quali_versioni_sono_disponibili")}>
+    <Section
+      title={t("settings.aggiornamenti")}
+      hint={t("settings.controlla_quali_versioni_sono_disponibili")}
+      actions={<Pill tone="info">{t("settings.scope_device_only")}</Pill>}
+    >
       <QueryState query={status}>
         {(s) => {
           const step = updateStep(s);

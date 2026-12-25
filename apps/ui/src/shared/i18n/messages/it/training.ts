@@ -126,6 +126,7 @@ export const trainingIt = {
   "training.log_dell_addestramento": "Log dell'addestramento",
   "training.carico_il_log": "Carico il log…",
   "training.il_log_e_ancora_vuoto": "Il log è ancora vuoto.",
+  "training.impossibile_caricare_il_log": "Impossibile caricare il log dell'addestramento: {error}",
   "training.avanzamento": "Avanzamento",
   "training.confronto_con_il_modello_base": "Confronto con il modello base in corso…",
   "training.nascondi_il_log": "Nascondi il log",
@@ -187,4 +188,6 @@ export const trainingIt = {
   "training.metric_train_loss": "loss",
   "training.metric_seconds": "secondi",
   "training.summary_line": "{method} su {base} · {dataset}",
+  "training.interrompi_job_titolo": "Interrompi l'addestramento",
+  "training.interrompi_job_corpo": "L'addestramento «{name}» verrà fermato subito e il lavoro in corso andrà perso.",
 } as const;

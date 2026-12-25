@@ -319,6 +319,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
     let st = AppState { engine, agui: Default::default() };
     let api = Router::new()
         .route("/api/system", get(system))
+        .route("/api/system/telemetry", get(system_telemetry))
         .route("/api/events", get(workspace_events_sse))
         .route("/api/containers", get(containers))
         .route("/api/containers/computers/{agent}", get(agent_computer))
@@ -371,7 +372,8 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/models/downloads/{id}/cancel", post(cancel_download))
         .route("/api/models/downloads/{id}", delete(clear_download))
         // Model ids can contain `/` (`hf-cache:org/repo/file`): a catch-all keeps them whole.
-        .route("/api/models/{*id}", delete(delete_model))
+        // Also dispatches `PUT`/`DELETE /api/models/{*id}/load-config` for per-model load defaults.
+        .route("/api/models/{*id}", put(put_model_route).delete(delete_model_route))
         .route("/api/profiles", get(profiles))
         .route("/api/profiles/{id}", put(save_profile).delete(delete_profile))
         .route("/api/agents", get(agents))
@@ -389,6 +391,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/policy/analyze", post(analyze_policy_command))
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
+        .route("/api/sessions/search", get(search_sessions))
         .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/export", get(export_all_sessions))
         .route("/api/sessions/import", post(import_sessions).layer(DefaultBodyLimit::max(CHAT_IMPORT_BODY_LIMIT)))
@@ -419,10 +422,14 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
             "/api/kb/collections/{id}/documents",
             get(kb_api::documents).post(kb_api::add_documents).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)),
         )
+        .route("/api/kb/collections/{id}/folders", get(kb_api::watched_folders).post(kb_api::add_watched_folder))
         .route("/api/kb/collections/{id}/reindex", post(kb_api::reindex))
+        .route("/api/kb/folders/{id}", patch(kb_api::patch_watched_folder).delete(kb_api::delete_watched_folder))
+        .route("/api/kb/folders/{id}/sync", post(kb_api::sync_watched_folder))
         .route("/api/kb/documents/{id}", delete(kb_api::delete_document))
         .route("/api/kb/jobs/{id}/cancel", post(kb_api::cancel_job))
         .route("/api/kb/search", post(kb_api::search))
+        .route("/api/kb/fetch-url", post(kb_api::fetch_url))
         .route("/api/memories", get(memories).post(create_memory).delete(delete_all_memories))
         .route("/api/memories/{id}", patch(patch_memory).delete(delete_memory))
         .route("/api/memories/{id}/forget", post(forget_memory))
@@ -433,6 +440,9 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/images", get(session_images))
         .route("/api/sessions/{id}/runs", post(start_run).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}/runs/retry", post(retry_run))
+        .route("/api/sessions/{id}/compare", get(session_compares).post(start_compare).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
+        .route("/api/sessions/{id}/compare/{group_id}/select", post(select_compare_candidate))
+        .route("/api/sessions/{id}/compare/{group_id}/merge", post(merge_compare_responses))
         .route("/api/sessions/{id}/checkpoints", get(session_checkpoints))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/checkpoint", get(run_checkpoint))
@@ -624,6 +634,9 @@ async fn method_not_allowed() -> Response {
 async fn system(State(s): State<AppState>, req: Request) -> ApiResult<SystemInfo> {
     // The pairing code is only shown to the device itself.
     ok(s.engine.system(is_local(&req)))
+}
+async fn system_telemetry(State(s): State<AppState>) -> ApiResult<aiw_core::api::SystemTelemetry> {
+    ok(s.engine.telemetry().await)
 }
 /// Docker/Podman of this computer, read-only. A paired phone reads it too: it only says whether the computer can host the
 /// agents' containers.
@@ -912,9 +925,23 @@ async fn clear_download(State(s): State<AppState>, Path(id): Path<String>) -> Re
     s.engine.clear_download(&id)?;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn delete_model(State(s): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, ApiError> {
+async fn put_model_route(
+    State(s): State<AppState>,
+    Path(path): Path<String>,
+    Json(cfg): Json<ModelLoadConfig>,
+) -> ApiResult<ModelLoadConfig> {
+    let Some(id) = path.strip_suffix("/load-config") else {
+        return Err(Error::NotFound(format!("route /api/models/{path} non trovata")).into());
+    };
+    ok(s.engine.set_model_load_config(id, cfg)?)
+}
+async fn delete_model_route(State(s): State<AppState>, Path(path): Path<String>) -> Result<StatusCode, ApiError> {
+    if let Some(id) = path.strip_suffix("/load-config") {
+        s.engine.delete_model_load_config(id)?;
+        return Ok(StatusCode::NO_CONTENT);
+    }
     let e = s.engine.clone();
-    tokio::task::spawn_blocking(move || e.delete_model(&id)).await.map_err(Error::other)??;
+    tokio::task::spawn_blocking(move || e.delete_model(&path)).await.map_err(Error::other)??;
     Ok(StatusCode::NO_CONTENT)
 }
 async fn profiles(State(s): State<AppState>) -> ApiResult<Vec<InferenceProfile>> {
@@ -1007,6 +1034,16 @@ struct SessionsQuery {
 async fn sessions(State(s): State<AppState>, Query(q): Query<SessionsQuery>) -> ApiResult<Vec<Session>> {
     ok(s.engine.sessions_filtered(q.q.as_deref(), q.include_archived.unwrap_or(false))?)
 }
+#[derive(Deserialize, Default)]
+struct SessionSearchQuery {
+    q: Option<String>,
+    limit: Option<usize>,
+    include_archived: Option<bool>,
+}
+async fn search_sessions(State(s): State<AppState>, Query(q): Query<SessionSearchQuery>) -> ApiResult<Vec<SessionSearchHit>> {
+    let query = q.q.as_deref().unwrap_or("");
+    ok(s.engine.search_messages(query, q.limit, q.include_archived.unwrap_or(false))?)
+}
 #[derive(Deserialize)]
 struct NewSession {
     agent_id: String,
@@ -1066,56 +1103,20 @@ async fn patch_session(
     IsOwner(owner): IsOwner,
     Json(b): Json<SessionPatch>,
 ) -> ApiResult<Session> {
-    if b.title.is_none()
-        && b.profile.is_none()
-        && b.mode.is_none()
-        && b.routing_mode.is_none()
-        && b.inference_overrides.is_none()
-        && b.system_prompt.is_none()
-        && b.pinned.is_none()
-        && b.archived.is_none()
-        && b.topic.is_none()
-        && b.dismiss_topic_suggestion.is_none()
-    {
-        return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()).into());
-    }
-    // The system prompt replaces the agent's own prompt, which only the owner can edit (agents are `FULL`): a paired
-    // device could otherwise rewrite what the agent is told to do.
-    if b.system_prompt.is_some() && !owner {
-        return Err(Error::Denied("il prompt di sistema di una conversazione lo cambia solo il proprietario".into()).into());
-    }
-    let mut out = None;
-    if let Some(t) = &b.title {
-        out = Some(s.engine.rename_session(&id, t)?);
-    }
-    if let Some(p) = &b.profile {
-        out = Some(s.engine.set_session_profile(&id, (!p.trim().is_empty()).then_some(p.trim()))?);
-    }
-    if let Some(m) = &b.mode {
-        out = Some(s.engine.set_session_mode(&id, (!m.trim().is_empty()).then_some(m.trim()), owner)?);
-    }
-    if let Some(m) = &b.routing_mode {
-        out = Some(s.engine.set_session_routing_mode(&id, (!m.trim().is_empty()).then_some(m.trim()))?);
-    }
-    if let Some(ov) = b.inference_overrides {
-        out = Some(s.engine.set_session_inference_overrides(&id, ov)?);
-    }
-    if let Some(sp) = b.system_prompt {
-        out = Some(s.engine.set_session_system_prompt(&id, sp.as_deref())?);
-    }
-    if let Some(pinned) = b.pinned {
-        out = Some(s.engine.set_session_pinned(&id, pinned)?);
-    }
-    if let Some(archived) = b.archived {
-        out = Some(s.engine.set_session_archived(&id, archived)?);
-    }
-    if let Some(topic) = &b.topic {
-        out = Some(s.engine.set_session_topic(&id, (!topic.trim().is_empty()).then_some(topic.trim()))?);
-    }
-    if b.dismiss_topic_suggestion == Some(true) {
-        out = Some(s.engine.dismiss_topic_suggestion(&id)?);
-    }
-    ok(out.unwrap_or(s.engine.session(&id)?))
+    let trim_opt = |v: Option<String>| v.map(|s| (!s.trim().is_empty()).then(|| s.trim().to_string()));
+    let patch = aiw_engine::SessionPatch {
+        title: b.title,
+        profile: trim_opt(b.profile),
+        mode: trim_opt(b.mode),
+        routing_mode: trim_opt(b.routing_mode),
+        inference_overrides: b.inference_overrides,
+        system_prompt: b.system_prompt,
+        pinned: b.pinned,
+        archived: b.archived,
+        topic: trim_opt(b.topic),
+        dismiss_topic_suggestion: b.dismiss_topic_suggestion,
+    };
+    ok(s.engine.patch_session(&id, patch, owner)?)
 }
 #[derive(Deserialize, Default)]
 struct BranchSession {
@@ -1136,15 +1137,21 @@ async fn branch_session(
             "separare un thread cancella messaggi dalla chat originale: serve l'accesso completo di questo computer".into(),
         )));
     }
-    ok(s.engine.fork_session(
-        &id,
-        aiw_engine::BranchOptions {
-            fork_message_id: b.fork_message_id.as_deref(),
-            title: b.title,
-            mode: b.mode.unwrap_or_default(),
-            topic: b.topic,
-        },
-    )?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || {
+        e.fork_session(
+            &id,
+            aiw_engine::BranchOptions {
+                fork_message_id: b.fork_message_id.as_deref(),
+                title: b.title,
+                mode: b.mode.unwrap_or_default(),
+                topic: b.topic,
+            },
+        )
+    })
+    .await
+    .map_err(Error::other)??;
+    ok(out)
 }
 async fn route_message(
     State(s): State<AppState>,
@@ -1179,13 +1186,19 @@ async fn worktree_discard(State(s): State<AppState>, Path(id): Path<String>) -> 
     ok(json!({}))
 }
 async fn session_checkpoints(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::CheckpointInfo>> {
-    ok(s.engine.session_checkpoints(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_checkpoints(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn run_checkpoint(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::CheckpointInfo> {
-    ok(s.engine.checkpoint_info(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.checkpoint_info(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn run_rewind(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::RewindResult> {
-    ok(s.engine.rewind(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.rewind(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn delete_session(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
     let e = s.engine.clone();
@@ -1237,6 +1250,10 @@ struct EditMessageBody {
     content: String,
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
 }
 async fn edit_message(
     State(s): State<AppState>,
@@ -1245,12 +1262,18 @@ async fn edit_message(
     Json(b): Json<EditMessageBody>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    ok(json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, Some(origin)).await?}))
+    ok(
+        json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}),
+    )
 }
 #[derive(Deserialize, Default)]
 struct ThinkingBody {
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
 }
 async fn regenerate_message(
     State(s): State<AppState>,
@@ -1259,8 +1282,8 @@ async fn regenerate_message(
     body: Option<Json<ThinkingBody>>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    let thinking = body.and_then(|b| b.0.thinking);
-    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, thinking, Some(origin)).await?}))
+    let b = body.map(|b| b.0).unwrap_or_default();
+    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}))
 }
 async fn retry_run(
     State(s): State<AppState>,
@@ -1269,8 +1292,8 @@ async fn retry_run(
     body: Option<Json<ThinkingBody>>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    let thinking = body.and_then(|b| b.0.thinking);
-    ok(json!({"run_id": s.engine.retry_run(&id, thinking, Some(origin)).await?}))
+    let b = body.map(|b| b.0).unwrap_or_default();
+    ok(json!({"run_id": s.engine.retry_run(&id, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}))
 }
 async fn message_versions(
     State(s): State<AppState>,
@@ -1561,7 +1584,9 @@ async fn reflect_session(State(s): State<AppState>, Path(id): Path<String>, body
     ok(s.engine.reflect(&id, b.run_id.as_deref().filter(|r| !r.is_empty())).await?)
 }
 async fn active_run(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.session(&id)?; // an unknown session is a 404, not "no run"
+    if !s.engine.session_exists(&id)? {
+        return Err(Error::NotFound(format!("sessione {id} non trovata")).into());
+    }
     ok(json!({"run_id": s.engine.active_run(&id)}))
 }
 /// Screenshots tools took in the session's runs, so the chat can show them again after a reload.
@@ -1610,6 +1635,50 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
         "run_id": s.engine.start_run_with_overrides(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), None, b.knowledge_collections, overrides).await?
     }))
 }
+#[derive(Deserialize)]
+struct CompareBody {
+    #[serde(default)]
+    input: String,
+    #[serde(default)]
+    profile_ids: Vec<String>,
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    attachments: Vec<aiw_core::api::AttachmentUpload>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
+}
+async fn session_compares(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::CompareGroup>> {
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.session_compares(&id)).await.map_err(Error::other)??;
+    ok(out)
+}
+async fn start_compare(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<CompareBody>,
+) -> ApiResult<aiw_core::api::CompareGroup> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine
+        .start_compare(&id, b.input, b.profile_ids, b.thinking, b.web_search, b.attachments, Some(origin), b.knowledge_collections)
+        .await?)
+}
+async fn select_compare_candidate(
+    State(s): State<AppState>,
+    Path((id, group_id)): Path<(String, String)>,
+    Json(b): Json<aiw_core::api::SelectCompareRequest>,
+) -> ApiResult<aiw_core::api::CompareResolveResponse> {
+    ok(s.engine.select_compare_candidate(&id, &group_id, &b.candidate_id).await?)
+}
+async fn merge_compare_responses(
+    State(s): State<AppState>,
+    Path((id, group_id)): Path<(String, String)>,
+) -> ApiResult<aiw_core::api::CompareResolveResponse> {
+    ok(s.engine.merge_compare_responses(&id, &group_id).await?)
+}
 async fn get_attachment(State(s): State<AppState>, Path((id, att)): Path<(String, String)>) -> ApiResult<aiw_core::api::AttachmentData> {
     let e = s.engine.clone();
     let out = tokio::task::spawn_blocking(move || e.attachment_data(&id, &att)).await.map_err(Error::other)??;
@@ -1640,22 +1709,22 @@ async fn run_events_sse(
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let after = q.after.or_else(|| headers.get("last-event-id").and_then(|h| h.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()));
     let rx = s.engine.subscribe();
-    let full = s.engine.run_events(&id);
-    let last_seq = full.last().map(|e| e.seq as i64).unwrap_or(-1);
-    // An unknown run has nothing to wait for: close the stream instead of keeping it open forever.
-    let finished = full.iter().any(|e| e.event.event.is_terminal()) || (full.is_empty() && s.engine.run_done(&id));
+    let from_seq = after.map_or(0, |a| a.saturating_add(1));
+    let (replay, done) = s.engine.run_events_from(&id, from_seq);
+    let next_seq = replay.last().map_or(from_seq, |e| e.seq.saturating_add(1));
+    // An unknown or already-finished run has nothing to wait for: close the stream instead of keeping it open forever.
+    let finished = done || replay.iter().any(|e| e.event.event.is_terminal());
     let to_event = |ev: &aiw_core::events::TimedEvent, seq: u64| {
         Event::default().id(seq.to_string()).data(serde_json::to_string(ev).unwrap_or_default())
     };
-    let replay_stream =
-        stream::iter(full.iter().filter(|e| after.is_none_or(|a| e.seq > a)).map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
+    let replay_stream = stream::iter(replay.iter().map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
     let run_id = id.clone();
     let live = tokio_stream::wrappers::BroadcastStream::new(rx)
         .filter_map(move |m| {
             let run_id = run_id.clone();
             async move {
                 match m {
-                    Ok(m) if m.run_id == run_id && (m.seq as i64) > last_seq => Some(m),
+                    Ok(m) if m.run_id == run_id && m.seq >= next_seq => Some(m),
                     _ => None,
                 }
             }
@@ -2345,10 +2414,14 @@ async fn train_doctor(State(s): State<AppState>) -> ApiResult<aiw_engine::train:
     ok(s.engine.train_doctor().await)
 }
 async fn datasets(State(s): State<AppState>) -> ApiResult<Vec<aiw_core::api::DatasetInfo>> {
-    ok(s.engine.datasets()?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.datasets()).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn build_dataset(State(s): State<AppState>, Json(spec): Json<aiw_core::api::DatasetSpec>) -> ApiResult<aiw_core::api::DatasetInfo> {
-    ok(s.engine.build_dataset(&spec)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.build_dataset(&spec)).await.map_err(Error::other)??;
+    ok(out)
 }
 #[derive(Deserialize)]
 struct SftImport {
@@ -2357,14 +2430,19 @@ struct SftImport {
 }
 
 async fn import_sft_dataset(State(s): State<AppState>, Json(input): Json<SftImport>) -> ApiResult<DatasetInfo> {
-    ok(s.engine.import_sft_dataset(&input.name, &input.jsonl)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.import_sft_dataset(&input.name, &input.jsonl)).await.map_err(Error::other)??;
+    ok(out)
 }
 
 async fn dataset(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<aiw_core::api::DatasetInfo> {
-    ok(s.engine.dataset(&id)?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.dataset(&id)).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn delete_dataset(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Value> {
-    s.engine.delete_dataset(&id)?;
+    let e = s.engine.clone();
+    tokio::task::spawn_blocking(move || e.delete_dataset(&id)).await.map_err(Error::other)??;
     ok(json!({"deleted": true}))
 }
 async fn train_jobs(State(s): State<AppState>) -> ApiResult<Vec<aiw_core::api::TrainJob>> {
@@ -2629,6 +2707,8 @@ mod tests_browser;
 mod tests_channels;
 #[cfg(test)]
 mod tests_chat_io;
+#[cfg(test)]
+mod tests_compare;
 #[cfg(test)]
 mod tests_errors;
 #[cfg(test)]

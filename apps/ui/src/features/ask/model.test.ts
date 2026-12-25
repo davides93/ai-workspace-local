@@ -232,7 +232,7 @@ describe("the answer to a choice", () => {
     });
   });
   it("asks for a pick when there is none", () => {
-    expect(choiceReply(base, emptyChoice)).toEqual({ ok: false, error: "Scegli un'opzione." });
+    expect(choiceReply(base, emptyChoice)).toEqual({ ok: false, error: "Scegli un'opzione.", field: "choice" });
   });
   it("with «Altro» sends the text; an empty «Altro» is not an answer", () => {
     const q = { ...base, allow_other: true };
@@ -243,6 +243,7 @@ describe("the answer to a choice", () => {
     expect(choiceReply(q, pickChoice(q, emptyChoice, 3))).toEqual({
       ok: false,
       error: "Scrivi la tua risposta in «Altro».",
+      field: "other",
     });
   });
   it("several answers: all the ids, and the text of «Altro» next to them", () => {
@@ -305,18 +306,22 @@ describe("the answer to a form", () => {
     expect(formReply(form, { nome: " ", eta: "", peso: "", ok: false, lingua: "it" })).toEqual({
       ok: false,
       error: "Compila «Nome»",
+      field: "nome",
     });
     expect(formReply(form, { nome: "a", eta: "3.5", peso: "", ok: false, lingua: "it" })).toMatchObject({
       ok: false,
       error: expect.stringContaining("intero"),
+      field: "eta",
     });
     expect(formReply(form, { nome: "a", eta: "", peso: "x", ok: false, lingua: "it" })).toMatchObject({
       ok: false,
       error: expect.stringContaining("numero"),
+      field: "peso",
     });
     expect(formReply(form, { nome: "a", eta: "", peso: "", ok: false, lingua: "fr" })).toMatchObject({
       ok: false,
       error: expect.stringContaining("valori proposti"),
+      field: "lingua",
     });
   });
 });

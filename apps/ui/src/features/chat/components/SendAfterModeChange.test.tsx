@@ -1,6 +1,6 @@
 import { act, fireEvent } from "@testing-library/react";
 import { useEffect } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiError } from "../../../shared/api/http";
 import { MockTransport } from "../../../shared/api/mock";
 import { configLayers } from "../../../shared/api/mock/fixtures";
@@ -13,6 +13,7 @@ import type {
   ThinkingMode,
 } from "../../../shared/api/types";
 import * as toastMod from "../../../shared/lib/toast";
+import { setStoredUiMode } from "../../../shared/lib/uiMode";
 import { renderApp, renderIn, screen, waitFor, within } from "../../../test-utils/render";
 import {
   useBranchSession,
@@ -488,6 +489,12 @@ async function simple(s: Server) {
   await screen.findByRole("textbox", { name: "Messaggio" }, { timeout: 5000 });
   await waitFor(() => expect(composer()).toBeEnabled());
 }
+/** Switch the interface while the chat stays open: only the Developer one offers a new branch from the composer. */
+const switchTo = async (mode: "simple" | "developer") => {
+  onTestFinished(() => setStoredUiMode("simple")); // back to what the configuration says
+  await act(async () => setStoredUiMode(mode));
+  await tick();
+};
 const openOptions = async () => {
   await click(await screen.findByRole("button", { name: /Opzioni della conversazione/ }));
   await screen.findByRole("combobox", { name: "Approvazione" });
@@ -968,6 +975,7 @@ describe("a message never starts before the routing just chosen is saved", () =>
       await set(routingSelect(), "local_only");
       await closeOptions();
       await s.writes[0].fail("boom");
+      if (what === "new branch") await switchTo("developer");
       await prepare(s);
       await attach("note.txt");
       await start();
@@ -987,7 +995,9 @@ describe("a message never starts before the routing just chosen is saved", () =>
     await closeOptions();
     await attach("note.txt");
     const finishUpload = slowUpload();
+    await switchTo("developer");
     await askInBranch();
+    await switchTo("simple");
     await openOptions();
     const locked = () => {
       for (const select of [optionsModel(), modeSelect(), routingSelect()]) expect(select).toBeDisabled();

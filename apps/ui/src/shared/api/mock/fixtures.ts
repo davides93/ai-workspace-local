@@ -132,6 +132,7 @@ export const runtimes: RuntimeInfo[] = [
     accelerators: ["cuda", "vulkan", "cpu"],
     capabilities: ["chat", "tools", "vision", "embeddings", "grammar"],
     loaded_models: ["qwen3.5-35b-a3b-q4_k_m"],
+    managed: true,
     settings_schema: llamaSchema,
     settings: {
       ctx_size: 32768,
@@ -187,6 +188,7 @@ export const runtimes: RuntimeInfo[] = [
     accelerators: ["cuda", "metal", "vulkan", "cpu"],
     capabilities: ["stt"],
     loaded_models: ["ggml-large-v3-turbo-q5_0"],
+    managed: true,
     status_detail: "ggml-large-v3-turbo-q5_0",
     install_hint: "winget install ggml.whispercpp",
     homepage: "https://github.com/ggml-org/whisper.cpp",
@@ -395,9 +397,18 @@ export const system: SystemInfo = {
         name: "NVIDIA GeForce RTX 4090",
         vendor: "NVIDIA",
         memory_mb: 24564,
+        memory_used_mb: 19866,
+        memory_free_mb: 4698,
         driver: "580.88 · CUDA 13.0",
       },
-      { kind: "vulkan", name: "NVIDIA GeForce RTX 4090", vendor: "NVIDIA", memory_mb: 24564 },
+      {
+        kind: "vulkan",
+        name: "NVIDIA GeForce RTX 4090",
+        vendor: "NVIDIA",
+        memory_mb: 24564,
+        memory_used_mb: 19866,
+        memory_free_mb: 4698,
+      },
       { kind: "directml", name: "DirectML 1.15", vendor: "Microsoft" },
       { kind: "cpu", name: "AMD Ryzen 9 9950X", vendor: "AMD", details: "AVX-512" },
     ],
@@ -1994,6 +2005,15 @@ export const configSchema: SettingsSchema = {
       description:
         "Le cose che gli chiedi di ricordare restano sul tuo dispositivo e vengono ritrovate nelle conversazioni future. Spenta, l'assistente non usa né salva ricordi",
       default: true,
+    },
+    "runtimes.idle_ttl_minutes": {
+      type: "integer",
+      title: "Scarica automaticamente i modelli locali dopo (minuti)",
+      description:
+        "Minuti di inattività prima di liberare RAM e VRAM dei modelli locali gestiti da AIW. 0 = disattivato (i modelli restano caricati finché non li espelli manualmente)",
+      default: 60,
+      minimum: 0,
+      maximum: 1440,
     },
     "learning.reflect": {
       type: "string",

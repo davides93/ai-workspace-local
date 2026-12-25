@@ -15,7 +15,10 @@ use aiw_core::api::{
 };
 use aiw_core::events::AgEvent;
 use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
-use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, ContentPart, ImageUrl, Msg, MsgContent, OaiFunctionCall, OaiToolCall, ToolSpec};
+use aiw_runtimes::{
+    ChatBackend, ChatDelta, ChatRequest, ContentPart, ImageUrl, JsonSchemaFormat, Lease, Msg, MsgContent, OaiFunctionCall, OaiToolCall,
+    ResponseFormat, ToolSpec,
+};
 use aiw_tools::{Risk, Tool, ToolContext, ToolOutput, ToolRegistry};
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -23,9 +26,31 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+/// A later snapshot of a run: everything but `runtime` and `model`, which are sent only when the runner picks another
+/// one. The model router may have moved to another backend meanwhile (a cloud fallback) and announced it: repeating the
+/// runner's own choice would undo that in the clients, which merge the snapshots.
+fn progress(state: &RunState) -> RunState {
+    RunState { runtime: None, model: None, ..state.clone() }
+}
+
 pub const MAX_DEPTH: u32 = 2;
 pub const MESSAGE_STATS_EVENT: &str = "aiw.message_stats";
 const MAX_TOOL_OUTPUT: usize = 24_000;
+
+/// The servers a run has used, each kept running until the run ends.
+#[derive(Default)]
+struct Leases(Vec<(Arc<dyn ChatBackend>, Option<Lease>)>);
+
+impl Leases {
+    /// Takes a new lease each time: after a restart, the same backend wraps a new process.
+    fn keep(&mut self, backend: &Arc<dyn ChatBackend>) {
+        let lease = backend.lease();
+        match self.0.iter_mut().find(|(b, _)| Arc::ptr_eq(b, backend)) {
+            Some(slot) => slot.1 = lease,
+            None => self.0.push((backend.clone(), lease)),
+        }
+    }
+}
 
 struct ConsumeOutcome {
     text: String,
@@ -108,6 +133,10 @@ pub trait RunHost: Send + Sync {
     /// a paired peer, or a sidecar configured with a non-loopback endpoint).
     fn is_remote_runtime(&self, runtime_id: &str) -> bool {
         matches!(runtime_id, "remote-openai" | "aiw-peer")
+    }
+    /// True when `runtime_id` advertises native grammar-constrained decoding (`"grammar"` in its manifest).
+    fn supports_grammar(&self, _runtime_id: &str) -> bool {
+        false
     }
     async fn backend(&self, profile: &InferenceProfile) -> Result<Arc<dyn ChatBackend>>;
     fn tools(&self) -> Arc<ToolRegistry>;
@@ -251,6 +280,8 @@ pub struct RunInput {
     /// Per-turn knowledge base collection ID allowlist (`None` = no per-turn narrowing;
     /// `Some(vec![])` = empty effective scope, never falling back to all collections).
     pub knowledge_collections: Option<Vec<String>>,
+    /// Per-session or per-run structured output override (`RunBody` > `Session` > `agent.output_schema`).
+    pub response_format: Option<ResponseFormat>,
 }
 
 #[derive(Debug, Default)]
@@ -384,6 +415,18 @@ fn tool_allowed_for_run(input: &RunInput, tool: &dyn Tool) -> bool {
     input.agent.tools.iter().any(|n| n == name || (n == "*" && !tool.explicit_grant()))
 }
 
+/// Resolves the effective structured output constraint for a run: an explicit session/run
+/// `response_format` wins over `agent.output_schema`; `ResponseFormat::Text` disables structured output.
+fn effective_response_format(input: &RunInput) -> Option<ResponseFormat> {
+    match &input.response_format {
+        Some(ResponseFormat::Text) => None,
+        Some(rf) => Some(rf.clone()),
+        None => input.agent.output_schema.as_ref().map(|schema| ResponseFormat::JsonSchema {
+            json_schema: JsonSchemaFormat { name: "answer".into(), description: None, schema: schema.clone(), strict: Some(true) },
+        }),
+    }
+}
+
 fn system_prompt(input: &RunInput, skills: &[Skill], web_search_ready: bool) -> String {
     let mut s = String::new();
     s.push_str(if input.agent.system_prompt.trim().is_empty() {
@@ -404,11 +447,17 @@ fn system_prompt(input: &RunInput, skills: &[Skill], web_search_ready: bool) -> 
         s.push('\n');
         s.push_str(crate::a2ui::prompt_hint());
     }
-    if let Some(schema) = &input.agent.output_schema {
-        s.push_str(&format!(
-            "\n# Formato della risposta finale\nLa risposta finale deve essere solo un JSON conforme a questo JSON Schema, senza testo prima o dopo:\n{}\n",
-            serde_json::to_string_pretty(schema).unwrap_or_default()
-        ));
+    match effective_response_format(input) {
+        Some(ResponseFormat::JsonSchema { json_schema }) => {
+            s.push_str(&format!(
+                "\n# Formato della risposta finale\nLa risposta finale deve essere solo un JSON conforme a questo JSON Schema, senza testo prima o dopo:\n{}\n",
+                serde_json::to_string_pretty(&json_schema.schema).unwrap_or_default()
+            ));
+        }
+        Some(ResponseFormat::JsonObject) => {
+            s.push_str("\n# Formato della risposta finale\nLa risposta finale deve essere solo un oggetto JSON valido, senza testo prima o dopo.\n");
+        }
+        Some(ResponseFormat::Text) | None => {}
     }
     if web_search_ready {
         s.push_str("\n# Ricerca web\nLa ricerca web è attiva per questa risposta: usa lo strumento `web_search` per verificare informazioni aggiornate o fatti esterni e cita sempre le fonti.\n");
@@ -758,6 +807,9 @@ impl AgentRunner {
                 return Err(e);
             }
         };
+        // Held until the run ends: the servers it uses stay up while it waits for tools and approvals.
+        let mut leases = Leases::default();
+        leases.keep(&backend);
         let mut routing = Routing::new(input.profile.clone(), backend, input.roles.clone());
         if let Some(plan) = routing.plan() {
             let label = |r: ModelRole| {
@@ -784,6 +836,8 @@ impl AgentRunner {
         let mut unresolved: Vec<(String, String)> = Vec::new();
         let mut self_checks = 0u32;
         let mut format_retried = false;
+        let effective_rf = effective_response_format(input);
+        let mut grammar_disabled = false;
         // Reasoning (`auto`): on for the first model call and for the call after a failure.
         let mut made_call = false;
         let mut after_failure = false;
@@ -899,6 +953,9 @@ impl AgentRunner {
                                                 role: Some(role),
                                             };
                                             escalation_reason = Some(reason);
+                                            state.runtime = Some(cloud_prof.runtime_id.clone());
+                                            state.model = Some(cloud_prof.model.clone());
+                                            ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
                                             ev.emit(AgEvent::Custom {
                                                 name: ESCALATION_EVENT.into(),
                                                 value: json!({
@@ -919,6 +976,14 @@ impl AgentRunner {
                         }
                     }
                 }
+            }
+
+            if state.runtime.as_deref() != Some(picked.profile.runtime_id.as_str())
+                || state.model.as_deref() != Some(picked.profile.model.as_str())
+            {
+                state.runtime = Some(picked.profile.runtime_id.clone());
+                state.model = Some(picked.profile.model.clone());
+                ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
             }
 
             let ctx_max = effective_context(picked.profile.params.context, picked.backend.served_context());
@@ -972,10 +1037,19 @@ impl AgentRunner {
                     && has_images(&messages)
                     && !needs_vision(&messages));
             let req_messages = if strip_for_turn { without_images(&messages) } else { messages.clone() };
+            // Never attach a JSON Schema grammar during turns where tool calls may be emitted;
+            // on a post-hoc format repair turn (`format_retried`), strip tools so grammar can enforce JSON.
+            let turn_tools = if format_retried { vec![] } else { specs.clone() };
+            let turn_response_format = if !grammar_disabled && turn_tools.is_empty() && host.supports_grammar(&picked.profile.runtime_id) {
+                effective_rf.clone()
+            } else {
+                None
+            };
+            let sent_response_format = turn_response_format.is_some();
             let req = ChatRequest {
                 model: picked.profile.model.clone(),
                 messages: req_messages,
-                tools: specs.clone(),
+                tools: turn_tools,
                 temperature: picked.profile.params.temperature,
                 top_p: picked.profile.params.top_p,
                 max_tokens: picked.profile.params.max_tokens,
@@ -985,6 +1059,7 @@ impl AgentRunner {
                 } else {
                     thinking::resolve(input.thinking, input.profile.params.thinking_budget, site)
                 },
+                response_format: turn_response_format,
             };
             let turn_is_cloud = is_cloud(&picked);
             let turn_started = std::time::Instant::now();
@@ -999,6 +1074,11 @@ impl AgentRunner {
                     ev.emit(AgEvent::RunError { message: "Run annullato".into(), code: Some("cancelled".into()), params: None });
                     return Err(Error::Cancelled);
                 }
+                Err(e) if sent_response_format && !grammar_disabled => {
+                    grammar_disabled = true;
+                    tracing::warn!("backend rejected response_format; falling back to prompt validation: {e}");
+                    continue;
+                }
                 Err(e) => {
                     ev.emit(AgEvent::RunError {
                         message: format!("Errore del runtime: {e}"),
@@ -1008,6 +1088,8 @@ impl AgentRunner {
                     return Err(e);
                 }
             };
+            // After the request: a server restarted for this turn has its new backend by now.
+            leases.keep(&picked.backend);
             input.budget.record_turn();
             made_call = true;
             // The stored message keeps the id its live events carry, so that clients can refer to it (feedback).
@@ -1056,7 +1138,7 @@ impl AgentRunner {
                 acc.context_max = Some(ctx_max);
                 outcome.usage = acc;
                 state.usage = Some(outcome.usage.clone());
-                ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
+                ev.emit(AgEvent::StateSnapshot { snapshot: progress(&state) });
             } else if turn_is_cloud {
                 // Fallback accounting when a remote provider omits usage in its stream.
                 let est = est_prompt_tokens + (text.len() as u64 / 3);
@@ -1174,12 +1256,18 @@ impl AgentRunner {
                     after_failure = true;
                     continue;
                 }
-                // Structured output: the answer must be JSON that conforms to the schema. The model
+                // Structured output: the answer must be JSON that conforms to the requested format. The model
                 // gets one chance to fix it; after that the text is kept as it is.
-                if let Some(schema) = &input.agent.output_schema {
-                    let checked = crate::schema::extract_json(&text)
-                        .ok_or_else(|| vec!["la risposta non contiene un JSON valido".to_string()])
-                        .and_then(|v| crate::schema::validate(schema, &v).map(|()| v));
+                if let Some(rf) = &effective_rf {
+                    let checked = match rf {
+                        ResponseFormat::JsonSchema { json_schema } => crate::schema::extract_json(&text)
+                            .ok_or_else(|| vec!["la risposta non contiene un JSON valido".to_string()])
+                            .and_then(|v| crate::schema::validate(&json_schema.schema, &v).map(|()| v)),
+                        ResponseFormat::JsonObject => crate::schema::extract_json(&text)
+                            .ok_or_else(|| vec!["la risposta non contiene un JSON valido".to_string()])
+                            .and_then(|v| if v.is_object() { Ok(v) } else { Err(vec!["$: atteso object".to_string()]) }),
+                        ResponseFormat::Text => Ok(Value::Null),
+                    };
                     match checked {
                         Ok(v) => {
                             if let Some(note) =
@@ -1269,7 +1357,7 @@ impl AgentRunner {
                 for (i, tc, (out, new_todos)) in done {
                     if let Some(t) = new_todos {
                         state.todos = Some(t);
-                        ev.emit(AgEvent::StateSnapshot { snapshot: state.clone() });
+                        ev.emit(AgEvent::StateSnapshot { snapshot: progress(&state) });
                     }
                     results.insert(i, (tc, out));
                 }
@@ -1986,7 +2074,7 @@ impl AgentRunner {
                     Ok((text, _)) => {
                         if let Some(shared) = snapshot {
                             // The root run carries its own state; a member only adds the shared object.
-                            let base = if input.root_run == input.run_id { state.clone() } else { RunState::default() };
+                            let base = if input.root_run == input.run_id { progress(state) } else { RunState::default() };
                             host.emit(&input.root_run, AgEvent::StateSnapshot { snapshot: RunState { shared: Some(shared), ..base } });
                         }
                         (ToolOutput::text(text), None)

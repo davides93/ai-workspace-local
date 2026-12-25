@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { t } from "../../../shared/i18n";
+import type { WorkflowRun } from "../../../shared/api/types";
+import { t, tNode } from "../../../shared/i18n";
 import { errorMessage, errorStatus } from "../../../shared/lib/errors";
 import { formatDateTime } from "../../../shared/lib/format";
-import { Button, Pill } from "../../../shared/ui";
+import { Button, DecisionDialog, Pill } from "../../../shared/ui";
 import { useCancelWorkflowRun, useResumeWorkflowRun, useWorkflowRuns, useWorkflows } from "../../workflows/api";
 import { summarizeTrigger } from "../../workflows/model/triggers";
 import { useProactiveStatus } from "../api";
@@ -19,6 +20,7 @@ export function ScheduledRoutinesPanel() {
   const resumeRun = useResumeWorkflowRun();
   const cancelRun = useCancelWorkflowRun();
   const [refusals, setRefusals] = useState<Record<string, string>>({});
+  const [cancelling, setCancelling] = useState<WorkflowRun | null>(null);
 
   const wfList = workflows.data ?? [];
   const runList = runs.data ?? [];
@@ -57,13 +59,6 @@ export function ScheduledRoutinesPanel() {
     );
   };
 
-  const handleCancel = (runId: string) => {
-    void cancelRun.mutateAsync(runId).then(
-      () => clearRefusal(runId),
-      () => undefined,
-    );
-  };
-
   return (
     <section className="sr-card" aria-label={t("inbox.routines_title")}>
       <div className="sr-eyebrow">{t("inbox.routines_title")}</div>
@@ -96,7 +91,7 @@ export function ScheduledRoutinesPanel() {
                     {t("inbox.routines_resume_anyway")}
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => handleCancel(run.id)}>
+                <Button size="sm" variant="danger" disabled={busy} onClick={() => setCancelling(run)}>
                   {t("inbox.routines_cancel")}
                 </Button>
               </div>
@@ -124,6 +119,21 @@ export function ScheduledRoutinesPanel() {
           );
         })}
       </ul>
+      {cancelling && (
+        <DecisionDialog
+          title={t("inbox.routines_cancel_title")}
+          confirmLabel={t("inbox.routines_cancel_confirm")}
+          icon="close"
+          onCancel={() => setCancelling(null)}
+          onConfirm={async () => {
+            await cancelRun.mutateAsync(cancelling.id);
+            clearRefusal(cancelling.id);
+            setCancelling(null);
+          }}
+        >
+          <p>{tNode("inbox.routines_cancel_body", { name: <b>{nameOf(cancelling.workflow_id)}</b> })}</p>
+        </DecisionDialog>
+      )}
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { MAX_MEMORY_CHARS, type Memory, type MemoryKind, type MemoryPatch } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { useInlineFocus } from "../../../shared/lib/useInlineFocus";
 import { Button, Icon, IconButton, Pill, Select, Textarea } from "../../../shared/ui";
 import { dueLabel, KIND_LABEL, KIND_ORDER } from "../model/memories";
 /**
@@ -26,6 +27,10 @@ export function MemoryItem({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(memory.text);
   const [kind, setKind] = useState<MemoryKind>(memory.kind);
+  const { triggerRef: editTriggerRef, targetRef: editTextareaRef } = useInlineFocus<
+    HTMLButtonElement,
+    HTMLTextAreaElement
+  >(editing);
   const proposed = memory.status === "proposed";
   const due = memory.kind === "reminder" ? dueLabel(memory.due_at) : undefined;
   const clean = text.trim();
@@ -52,11 +57,11 @@ export function MemoryItem({
           {t("teach.testo_del_ricordo")}
         </label>
         <Textarea
+          ref={editTextareaRef}
           id={`${id}-t`}
           rows={3}
           value={text}
           maxLength={MAX_MEMORY_CHARS}
-          autoFocus
           onChange={(e) => setText(e.target.value)}
         />
         <div className="th-mem-actions">
@@ -99,7 +104,7 @@ export function MemoryItem({
       <div className="th-mem-actions">
         {proposed ? (
           <>
-            <Button size="sm" variant="primary" icon="check" disabled={busy} onClick={onApprove}>
+            <Button size="sm" variant="primary" icon="check" data-memory-approve="" disabled={busy} onClick={onApprove}>
               {t("teach.conferma")}
             </Button>
             <Button size="sm" variant="ghost" icon="close" disabled={busy} onClick={onReject}>
@@ -118,13 +123,21 @@ export function MemoryItem({
               {t("teach.ricorda_sempre")}
             </Button>
             <IconButton
+              ref={editTriggerRef}
               aria-label={t("teach.modifica_il_ricordo")}
               icon="edit"
               size={16}
               disabled={busy}
               onClick={start}
             />
-            <IconButton aria-label={t("teach.dimentica")} icon="trash" size={16} disabled={busy} onClick={onForget} />
+            <IconButton
+              data-memory-forget=""
+              aria-label={t("teach.dimentica")}
+              icon="trash"
+              size={16}
+              disabled={busy}
+              onClick={onForget}
+            />
           </>
         )}
       </div>

@@ -26,6 +26,7 @@ export const approvalsIt = {
   "approvals.deny": "Nega",
   "approvals.run_label": "Run",
   "approvals.pending_count": "{n, plural, one {# conferma in attesa} other {# conferme in attesa}}",
+  "approvals.selected_announcement": "Richiesta {pos} di {total}: {title}, {risk}. {pending}.",
   "approvals.cloud_eyebrow": "Conferma richiesta",
   "approvals.cloud_title": "Inviare questa richiesta a un modello cloud?",
   "approvals.cloud_model": "Modello",

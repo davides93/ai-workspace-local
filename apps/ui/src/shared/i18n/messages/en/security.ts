@@ -41,6 +41,7 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.nome_dell_app": "App name",
   "security.per_esempio_editor_script_di": "For example: editor, home script",
   "security.scadenza": "Expiration",
+  "security.permessi_aggiuntivi": "Additional permissions",
   "security.anche_il_server_mcp": "Also allow the MCP server",
   "security.anche_gli_agenti_a2a": "Also allow agents (A2A)",
   "security.gli_hook_eseguono_comandi_sul": "Hooks run commands on your computer",

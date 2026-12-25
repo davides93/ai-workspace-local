@@ -8,7 +8,10 @@
 
 use crate::traces::Redactor;
 use aiw_core::{
-    api::{Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, RUN_ERROR_MESSAGE},
+    api::{
+        Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, CLOUD_NOTICE_MESSAGE,
+        PRIVACY_NOTICE_MESSAGE, RUN_ERROR_MESSAGE,
+    },
     datetime::{format_rfc3339_utc, parse_rfc3339, SecondsFormat},
     error::{Error, Result},
     ids::new_id,
@@ -147,8 +150,9 @@ fn slugify_filename(title: &str) -> String {
     }
 }
 
-fn is_run_error_message(m: &ChatMessage) -> bool {
-    m.role == "system" && m.name.as_deref() == Some(RUN_ERROR_MESSAGE)
+/// Stored system messages that hold UI notices as JSON: not part of the readable exports.
+fn is_internal_message(m: &ChatMessage) -> bool {
+    m.role == "system" && matches!(m.name.as_deref(), Some(RUN_ERROR_MESSAGE | CLOUD_NOTICE_MESSAGE | PRIVACY_NOTICE_MESSAGE))
 }
 
 fn role_label(role: &str) -> &str {
@@ -171,7 +175,7 @@ fn render_markdown(session: &Session, messages: &[ChatMessage]) -> String {
     }
     out.push('\n');
 
-    for m in messages.iter().filter(|m| !is_run_error_message(m)) {
+    for m in messages.iter().filter(|m| !is_internal_message(m)) {
         out.push_str(&format!("## {}", role_label(&m.role)));
         if let Some(name) = m.name.as_deref().filter(|s| !s.trim().is_empty()) {
             out.push_str(&format!(" ({name})"));
@@ -219,7 +223,7 @@ fn render_plain_text(session: &Session, messages: &[ChatMessage]) -> String {
     }
     out.push_str(&format!("{}\n\n", "=".repeat(48)));
 
-    for m in messages.iter().filter(|m| !is_run_error_message(m)) {
+    for m in messages.iter().filter(|m| !is_internal_message(m)) {
         out.push_str(&format!("[{}]", role_label(&m.role)));
         if let Some(name) = m.name.as_deref().filter(|s| !s.trim().is_empty()) {
             out.push_str(&format!(" ({name})"));
@@ -905,12 +909,13 @@ fn parse_openwebui_one(item: &Value, now: &str) -> std::result::Result<ParsedImp
     })
 }
 
-/// Assigns fresh session and message IDs to a parsed batch, remapping intra-batch parent/fork references,
-/// and persists each session with its messages via `persist`.
-pub fn materialize_and_persist<F>(mut batch: ParsedImportBatch, target_agent_id: &str, mut persist: F) -> ChatImportReport
-where
-    F: FnMut(&Session, &[ChatMessage]) -> Result<()>,
-{
+struct MaterializedImportBatch {
+    format: &'static str,
+    items: Vec<(Session, Vec<ChatMessage>)>,
+    failures: Vec<ChatImportFailure>,
+}
+
+fn materialize_batch(mut batch: ParsedImportBatch, target_agent_id: &str) -> MaterializedImportBatch {
     sanitize_imported(&mut batch);
     // Pre-assign fresh IDs so parent_id / fork_message_id within the same batch can be remapped cleanly.
     let mut session_id_map: HashMap<String, String> = HashMap::new();
@@ -936,9 +941,7 @@ where
         fresh_message_ids.push(mids);
     }
 
-    let mut sessions = Vec::new();
-    let mut failures = batch.failures;
-
+    let mut items = Vec::with_capacity(batch.sessions.len());
     for (idx, ps) in batch.sessions.into_iter().enumerate() {
         let sid = fresh_session_ids[idx].clone();
         let remapped_parent = ps.parent_id.as_ref().and_then(|old| session_id_map.get(old)).cloned();
@@ -988,15 +991,49 @@ where
             })
             .collect();
 
+        items.push((session, msgs));
+    }
+
+    MaterializedImportBatch { format: batch.format, items, failures: batch.failures }
+}
+
+/// Assigns fresh session and message IDs to a parsed batch, remapping intra-batch parent/fork references,
+/// and persists each session with its messages via `persist`.
+pub fn materialize_and_persist<F>(batch: ParsedImportBatch, target_agent_id: &str, mut persist: F) -> ChatImportReport
+where
+    F: FnMut(&Session, &[ChatMessage]) -> Result<()>,
+{
+    let MaterializedImportBatch { format, items, mut failures } = materialize_batch(batch, target_agent_id);
+    let mut sessions = Vec::with_capacity(items.len());
+    for (idx, (session, msgs)) in items.into_iter().enumerate() {
         match persist(&session, &msgs) {
             Ok(()) => sessions.push(session),
             Err(e) => failures.push(ChatImportFailure { index: idx, title: Some(session.title), reason: e.to_string() }),
         }
     }
-
     let imported = sessions.len();
     let failed = failures.len();
-    ChatImportReport { format: batch.format.into(), imported, failed, sessions, failures }
+    ChatImportReport { format: format.into(), imported, failed, sessions, failures }
+}
+
+/// Assigns fresh session and message IDs to a parsed batch, remapping intra-batch parent/fork references,
+/// and persists the entire batch in a single call to `persist_batch`.
+pub fn materialize_and_persist_batch<F>(batch: ParsedImportBatch, target_agent_id: &str, persist_batch: F) -> Result<ChatImportReport>
+where
+    F: FnOnce(&[(Session, Vec<ChatMessage>)]) -> Result<Vec<Result<()>>>,
+{
+    let MaterializedImportBatch { format, items, mut failures } = materialize_batch(batch, target_agent_id);
+    let outcomes = persist_batch(&items)?;
+    let mut sessions = Vec::with_capacity(items.len());
+    for (idx, ((session, _), outcome)) in items.into_iter().zip(outcomes).enumerate() {
+        match outcome {
+            Ok(()) => sessions.push(session),
+            Err(e) => failures.push(ChatImportFailure { index: idx, title: Some(session.title), reason: e.to_string() }),
+        }
+    }
+    let imported = sessions.len();
+    let failed = failures.len();
+    Ok(ChatImportReport { format: format.into(), imported, failed, sessions, failures })
 }
 
 #[cfg(test)]
@@ -1098,6 +1135,17 @@ mod tests {
         assert!(md.content.contains("Check migrations first."));
         assert!(md.content.contains("deploy.pdf"));
         assert!(!md.content.contains("internal transient error"));
+
+        // The stored cloud and privacy notices are internal JSON: not part of the readable text.
+        let mut with_notices = msgs.clone();
+        for name in [aiw_core::api::CLOUD_NOTICE_MESSAGE, aiw_core::api::PRIVACY_NOTICE_MESSAGE] {
+            with_notices.push(ChatMessage { role: "system".into(), name: Some(name.into()), ..msgs[0].clone() });
+            with_notices.last_mut().unwrap().content = format!("{{\"notice\":\"{name}\"}}");
+        }
+        for format in [ChatExportFormat::Markdown, ChatExportFormat::Text] {
+            let out = export_single(&s, &with_notices, format).unwrap().content;
+            assert!(!out.contains("notice"), "{out}");
+        }
 
         let txt = export_single(&s, &msgs, ChatExportFormat::Text).unwrap();
         assert_eq!(txt.file_name, "release-plan-2026.txt");
@@ -1262,5 +1310,212 @@ mod tests {
         assert!(parse_import_payload("[]").is_err());
         let huge = "a".repeat(CHAT_IMPORT_MAX_BYTES + 1);
         assert!(parse_import_payload(&huge).is_err());
+    }
+
+    #[tokio::test]
+    async fn export_all_sessions_uses_constant_query_count_and_preserves_order_and_redaction() {
+        use std::sync::{Arc, Mutex};
+
+        let (e, _d, _w) = crate::tests::engine(vec![]).await;
+        let store = &e.0.store;
+        // Warm the redactor secret cache so query counts measure only the export SQLite queries.
+        let _ = e.redactor();
+
+        // Seed excluded sessions: internal, proactive prefix, and archived.
+        let mut internal = sample_session("ses_internal", "Internal Thread");
+        internal.kind = "internal".into();
+        store.upsert_session(&internal).unwrap();
+        let mut proactive = sample_session("ses_proactive", "Proactive Thread");
+        proactive.agent_id = format!("{}operator", crate::proactive::PROACTIVE_PREFIX);
+        proactive.kind = "user".into(); // even if kind were 'user', agent_id LIKE 'proactive:%' must exclude it
+        store.upsert_session(&proactive).unwrap();
+        let mut archived = sample_session("ses_archived", "Archived Thread");
+        archived.archived_at = Some("2026-06-05T00:00:00Z".into());
+        archived.updated_at = "2026-06-05T00:00:00Z".into();
+        store.upsert_session(&archived).unwrap();
+
+        // When no active user sessions are eligible, export executes only 1 query (sessions) and skips messages.
+        store.reset_query_count();
+        let empty = e.export_all_sessions(false).unwrap();
+        assert_eq!(empty.session_count, 0);
+        assert_eq!(store.query_count(), 1, "empty export must execute only 1 SQLite query");
+
+        // Seed 2 eligible sessions with distinct updated_at timestamps and a secret in title & messages.
+        let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+        let seed_session = |idx: usize, title: &str, updated_at: &str, msg_count: usize| {
+            let mut s = sample_session(&format!("ses_u_{idx:03}"), title);
+            s.updated_at = updated_at.into();
+            store.upsert_session(&s).unwrap();
+            let msgs: Vec<ChatMessage> = (0..msg_count)
+                .map(|m| ChatMessage {
+                    id: format!("msg_u_{idx:03}_{m:03}"),
+                    role: if m % 2 == 0 { "user" } else { "assistant" }.into(),
+                    content: if m == 0 { format!("session {idx} msg {m} key={secret}") } else { format!("session {idx} msg {m}") },
+                    reasoning: None,
+                    tool_calls: None,
+                    tool_call_id: None,
+                    name: None,
+                    attachments: None,
+                    created_at: updated_at.into(),
+                    error_code: None,
+                    error_params: None,
+                })
+                .collect();
+            store.append_messages(&s.id, &msgs).unwrap();
+        };
+
+        seed_session(1, &format!("Older secret {secret}"), "2026-06-01T10:00:00Z", 3);
+        seed_session(2, "Newer Chat", "2026-06-02T10:00:00Z", 3);
+
+        let sql_log = Arc::new(Mutex::new(Vec::<String>::new()));
+        store.trace_sql(Some(sql_log.clone()));
+        store.reset_query_count();
+        let small = e.export_all_sessions(false).unwrap();
+        let queries_small = store.query_count();
+        store.trace_sql(None);
+
+        assert_eq!(small.session_count, 2);
+        assert_eq!(queries_small, 2, "export_all_sessions must run at most 2 SQLite queries");
+        assert_eq!(sql_log.lock().unwrap().len(), 2, "SQLite trace must show exactly 2 statements");
+        assert!(!small.content.contains(secret), "exported JSON must redact secrets in titles and messages");
+
+        let parsed_small: PortableChatExport = serde_json::from_str(&small.content).unwrap();
+        assert_eq!(parsed_small.schema, PORTABLE_EXPORT_SCHEMA);
+        assert_eq!(parsed_small.sessions.len(), 2);
+        // Preserves updated_at DESC session ordering.
+        assert_eq!(parsed_small.sessions[0].id, "ses_u_002");
+        assert_eq!(parsed_small.sessions[1].id, "ses_u_001");
+        // Preserves seq ASC message ordering.
+        let m_ids: Vec<&str> = parsed_small.sessions[0].messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(m_ids, vec!["msg_u_002_000", "msg_u_002_001", "msg_u_002_002"]);
+
+        // Grow to 30 eligible sessions and verify query count remains constant (2).
+        for idx in 3..=30 {
+            seed_session(idx, &format!("Session {idx}"), &format!("2026-06-03T10:{idx:02}:00Z"), 5);
+        }
+
+        store.reset_query_count();
+        let large = e.export_all_sessions(false).unwrap();
+        let queries_large = store.query_count();
+        assert_eq!(large.session_count, 30);
+        assert_eq!(
+            queries_large, queries_small,
+            "export_all_sessions must execute a constant number of SQLite queries regardless of session count"
+        );
+
+        // include_archived=true includes the archived session, still excludes internal & proactive, and runs 2 queries.
+        store.reset_query_count();
+        let with_archived = e.export_all_sessions(true).unwrap();
+        assert_eq!(store.query_count(), 2);
+        assert_eq!(with_archived.session_count, 31);
+        let parsed_arch: PortableChatExport = serde_json::from_str(&with_archived.content).unwrap();
+        assert!(parsed_arch.sessions.iter().any(|s| s.id == "ses_archived"));
+        assert!(parsed_arch.sessions.iter().all(|s| s.id != "ses_internal" && s.id != "ses_proactive"));
+    }
+
+    #[tokio::test]
+    async fn import_sessions_commits_batch_in_one_transaction_and_isolates_failures_via_savepoint() {
+        use aiw_core::api::ChatImportRequest;
+        use std::sync::{Arc, Mutex};
+
+        // Part 1: Store-level batch import with mid-session duplicate message ID failure.
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("batch.db")).unwrap();
+
+        let mk_msg = |id: &str, content: &str| ChatMessage {
+            id: id.into(),
+            role: "user".into(),
+            content: content.into(),
+            reasoning: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            attachments: None,
+            created_at: "2026-06-01T10:00:00Z".into(),
+            error_code: None,
+            error_params: None,
+        };
+
+        let s1 = sample_session("ses_batch_1", "Batch One");
+        let m1 = vec![mk_msg("msg_shared", "AlphaCommittedToken")];
+        let s2 = sample_session("ses_batch_2", "Batch Two Failing");
+        // First message inserts cleanly, second collides with `msg_shared` from session 1.
+        let m2 = vec![mk_msg("msg_s2_first", "RolledBackSession2Token"), mk_msg("msg_shared", "DuplicateCollision")];
+        let s3 = sample_session("ses_batch_3", "Batch Three");
+        let m3 = vec![mk_msg("msg_s3_1", "GammaCommittedToken")];
+
+        let sql_log = Arc::new(Mutex::new(Vec::<String>::new()));
+        store.trace_sql(Some(sql_log.clone()));
+        let outcomes = store.import_sessions_with_messages(&[(s1, m1), (s2, m2), (s3, m3)]).unwrap();
+        store.trace_sql(None);
+
+        assert_eq!(outcomes.len(), 3);
+        assert!(outcomes[0].is_ok());
+        assert!(outcomes[1].is_err(), "duplicate message ID must fail session 2");
+        assert!(outcomes[2].is_ok());
+
+        {
+            let traced = sql_log.lock().unwrap();
+            let begins = traced.iter().filter(|s| s.to_uppercase().starts_with("BEGIN")).count();
+            let commits = traced.iter().filter(|s| s.to_uppercase().starts_with("COMMIT")).count();
+            let savepoints = traced.iter().filter(|s| s.to_uppercase().starts_with("SAVEPOINT")).count();
+            assert_eq!(begins, 1, "batch import must open a single outer transaction");
+            assert_eq!(commits, 1, "batch import must commit once for the entire batch");
+            assert_eq!(savepoints, 3, "each session in the batch must be wrapped in a SAVEPOINT");
+        }
+
+        // Session 1 and 3 are committed and FTS-searchable; session 2 and its first message are rolled back completely.
+        assert!(store.session("ses_batch_1").is_ok());
+        assert!(store.session("ses_batch_2").is_err(), "failed session must be rolled back");
+        assert!(store.session("ses_batch_3").is_ok());
+        assert!(store.messages("ses_batch_2").unwrap().is_empty());
+        assert_eq!(store.sessions_query(Some("AlphaCommittedToken"), true, true).unwrap().len(), 1);
+        assert_eq!(store.sessions_query(Some("GammaCommittedToken"), true, true).unwrap().len(), 1);
+        assert_eq!(
+            store.sessions_query(Some("RolledBackSession2Token"), true, true).unwrap().len(),
+            0,
+            "FTS5 entry from rolled-back savepoint must not persist"
+        );
+
+        // Part 2: Engine::import_sessions end-to-end with a failing session isolated into ChatImportReport.failures.
+        let (e, _d, _w) = crate::tests::engine(vec![]).await;
+        e.0.store.exec_test_sql(
+            "CREATE TRIGGER test_reject_broken_session
+             BEFORE INSERT ON sessions
+             WHEN NEW.title = 'Broken Session'
+             BEGIN
+                 SELECT RAISE(ABORT, 'injected session failure');
+             END;",
+        );
+
+        let payload = export_bulk(vec![
+            (sample_session("orig_1", "Good Alpha"), vec![mk_msg("om_1", "EngineAlphaFtsToken")]),
+            (sample_session("orig_2", "Broken Session"), vec![mk_msg("om_2", "EngineBrokenFtsToken")]),
+            (sample_session("orig_3", "Good Gamma"), vec![mk_msg("om_3", "EngineGammaFtsToken")]),
+        ])
+        .unwrap();
+
+        let eng_log = Arc::new(Mutex::new(Vec::<String>::new()));
+        e.0.store.trace_sql(Some(eng_log.clone()));
+        let report = e.import_sessions(&ChatImportRequest { content: payload.content, agent_id: Some("operator".into()) }).unwrap();
+        e.0.store.trace_sql(None);
+
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.sessions.len(), 2);
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(report.failures[0].index, 1);
+        assert_eq!(report.failures[0].title.as_deref(), Some("Broken Session"));
+        assert!(report.failures[0].reason.contains("injected session failure"));
+
+        let eng_traced = eng_log.lock().unwrap();
+        assert_eq!(eng_traced.iter().filter(|s| s.to_uppercase().starts_with("BEGIN")).count(), 1);
+        assert_eq!(eng_traced.iter().filter(|s| s.to_uppercase().starts_with("COMMIT")).count(), 1);
+        assert_eq!(eng_traced.iter().filter(|s| s.to_uppercase().starts_with("SAVEPOINT")).count(), 3);
+
+        // Committed sessions are immediately searchable via FTS5; rolled-back session is not.
+        assert_eq!(e.0.store.sessions_query(Some("EngineAlphaFtsToken"), true, false).unwrap().len(), 1);
+        assert_eq!(e.0.store.sessions_query(Some("EngineGammaFtsToken"), true, false).unwrap().len(), 1);
+        assert_eq!(e.0.store.sessions_query(Some("EngineBrokenFtsToken"), true, false).unwrap().len(), 0);
     }
 }

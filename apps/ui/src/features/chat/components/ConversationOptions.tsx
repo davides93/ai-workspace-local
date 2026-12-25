@@ -1,15 +1,17 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { openMenu } from "../../../app/shell/openMenu";
-import type {
-  AgentProfile,
-  InferenceProfile,
-  PolicyMode,
-  RoutingMode,
-  RunState,
-  Session,
-  SessionPatchInput,
-  ThinkingMode,
-  WebSearchMode,
+import {
+  type AgentProfile,
+  type InferenceProfile,
+  type PolicyMode,
+  type RoutingMode,
+  type RunState,
+  type RuntimeInfo,
+  type Session,
+  type SessionPatchInput,
+  TEAM_PREFIX,
+  type ThinkingMode,
+  type WebSearchMode,
 } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { formatPercent } from "../../../shared/lib/format";
@@ -22,15 +24,19 @@ import {
 } from "../../../shared/lib/routing";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
-import { Button, Icon, IconButton, Input, Meter, Select, Sheet } from "../../../shared/ui";
+import { useSystem } from "../../../shared/query/system";
+import { Button, Field, Icon, IconButton, Input, Meter, Select, Sheet } from "../../../shared/ui";
+import { autoLabel, isAutoProfile } from "../../models/model/adviser";
 import { useRenameSession } from "../api";
 import { MODE_INFO, modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
+import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { ExportChatMenu } from "./ExportChatMenu";
+import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
 import { SessionOverridesFields, type SessionOverridesHandle } from "./SessionOverridesFields";
 import { useSaveFeedback } from "./useSaveFeedback";
 
@@ -43,6 +49,9 @@ const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto
 export function ConversationOptions({
   session,
   profile,
+  runtime = null,
+  profileId,
+  modelStatus,
   role,
   memoryFit,
   agent,
@@ -65,6 +74,11 @@ export function ConversationOptions({
 }: {
   session?: Session | null;
   profile: InferenceProfile | null;
+  runtime?: RuntimeInfo | null;
+  /** Effective profile id (e.g. `auto:agent`), used when `profile` is unresolved and to decide switcher visibility. */
+  profileId?: string;
+  /** Unresolved model status text (e.g. from `autoSummary`), shown when `profile` is `null`. */
+  modelStatus?: string;
   /** Role of the model («Intelligente»), when known. */
   role?: string;
   /** Set when the model will not run comfortably on this device (not enough free memory). */
@@ -75,9 +89,14 @@ export function ConversationOptions({
   /** Fraction of the context window at which the backend compacts the history. */
   compactAt?: number;
   thinking?: { value: ThinkingMode; onChange: (mode: ThinkingMode) => void };
-  webSearch?: { value: WebSearchMode; onChange: (mode: WebSearchMode) => void; privacyLocked?: boolean };
+  webSearch?: {
+    value: WebSearchMode;
+    onChange: (mode: WebSearchMode) => void;
+    privacyLocked?: boolean;
+    lockReason?: "provider_off" | "strict_privacy" | "local_only";
+  };
   voice?: VoiceController;
-  /** Profiles the conversation can switch to; the choice is offered when there is more than one. */
+  /** Profiles the conversation can switch to; offered whenever at least one selectable alternative exists. */
   models?: InferenceProfile[];
   /** Profile chosen for this conversation (absent: the agent's own) and what to do when another is picked (`null`: back to the agent's). */
   chosenProfile?: string;
@@ -110,7 +129,12 @@ export function ConversationOptions({
   const [deleting, setDeleting] = useState(false);
   const fieldsRef = useRef<SessionOverridesHandle>(null);
   const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
+  const [savingAssistant, setSavingAssistant] = useState(false);
+  const { data: system } = useSystem();
+  const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
+  const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
   const renameErrorId = useId();
+  const voiceHintId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
   const restoreRenameFocusRef = useRef(false);
   const routingPrivacyLocked = routing?.privacyLocked === true;
@@ -123,6 +147,17 @@ export function ConversationOptions({
   const ctxUsed = usage?.context_used ?? 0;
   const ctxPct = ctxMax && ctxMax > 0 ? ctxUsed / ctxMax : 0;
   const showContextSection = !!usage || (!!ctxMax && ctxMax > 0);
+  const effectiveProfileId = chosenProfile ?? profileId ?? agent?.inference_profile ?? profile?.id;
+  const defaultProfileId = agent?.inference_profile;
+  const unresolvedAutoLabel = !profile ? autoLabel(effectiveProfileId) : undefined;
+  const canSwitchModel =
+    !!onChooseProfile &&
+    !!models &&
+    models.length > 0 &&
+    (models.length > 1 ||
+      isAutoProfile(effectiveProfileId) ||
+      effectiveProfileId !== models[0].id ||
+      (!!chosenProfile && defaultProfileId !== models[0].id));
 
   useEffect(() => {
     if (!renaming && restoreRenameFocusRef.current) {
@@ -170,8 +205,9 @@ export function ConversationOptions({
     );
   };
 
+  const isEphemeral = !!session?.ephemeral;
   const footer = session ? (
-    renaming ? (
+    renaming && !isEphemeral ? (
       <form className="ws-options-rename" data-own-keys="" onSubmit={submitRename} onKeyDown={onRenameKeyDown}>
         <div className="ws-rename-row">
           <Input
@@ -204,11 +240,13 @@ export function ConversationOptions({
       </form>
     ) : (
       <div ref={actionsRef} className="ws-options-actions">
-        <Button icon="edit" onClick={startRename}>
-          {t("chat.rinomina")}
-        </Button>
+        {!isEphemeral && (
+          <Button icon="edit" onClick={startRename}>
+            {t("chat.rinomina")}
+          </Button>
+        )}
         <ExportChatMenu session={session} variant="button" />
-        {onDeleted && (
+        {!isEphemeral && onDeleted && (
           <Button variant="danger" icon="trash" onClick={() => setDeleting(true)}>
             {t("chat.elimina_chat")}
           </Button>
@@ -228,56 +266,65 @@ export function ConversationOptions({
     <>
       <Sheet title={t("chat.opzioni_conversazione")} titleAside={statusBadge} onClose={onClose} footer={footer}>
         <div className="stack stack-lg ws-options">
-          {profile && (
-            <div className="stack stack-sm">
-              <span className="eyebrow">{t("chat.opz_modello")}</span>
-              <div className="ws-option-row">
-                <Icon name="cube" size={16} />
-                <b>{role ?? profile.name}</b>
-                {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
-              </div>
-              {memoryFit && (
-                <p
-                  className={`text-sm ${memoryFit.fit === "no" ? "field-error" : "muted"}`}
-                  role="status"
-                  data-testid="conv-memory-fit"
-                >
-                  <Icon name="alert" size={14} /> <b>{memoryFit.title}</b>
-                  {memoryFit.detail ? ` ${memoryFit.detail}` : ""} {t("chat.opz_memoria_consiglio")}
-                </p>
-              )}
-              {models && models.length > 1 && onChooseProfile && (
+          <div className="stack stack-sm" data-testid="conv-model-section">
+            <span className="eyebrow">{t("chat.opz_modello")}</span>
+            <div className="ws-option-row">
+              <Icon name="cube" size={16} />
+              {profile ? (
                 <>
-                  <label className="eyebrow" htmlFor="ws-opt-model">
-                    {t("chat.opz_modello_cambia")}
-                  </label>
-                  <Select
-                    id="ws-opt-model"
-                    value={chosenProfile ?? ""}
-                    disabled={running || !!feedback.pending.profile || !!feedback.pending.reset}
-                    onChange={(e) => {
-                      const next = e.target.value || null;
-                      void feedback.runAction("profile", () => onChooseProfile(next));
-                    }}
-                  >
-                    <option value="">{t("chat.opz_modello_default")}</option>
-                    {models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </Select>
-                  {feedback.errors.profile && (
-                    <span className="field-error" role="alert">
-                      {feedback.errors.profile}
-                    </span>
-                  )}
-                  <span className="muted text-sm">{t("chat.opz_modello_cambia_hint")}</span>
+                  <b>{role ?? profile.name}</b>
+                  {profile.model && <span className="mono muted text-xs ellipsis">{profile.model}</span>}
+                </>
+              ) : (
+                <>
+                  <b>{t("chat.opz_nessun_modello_attivo")}</b>
+                  {unresolvedAutoLabel && <span className="muted text-xs ellipsis">{unresolvedAutoLabel}</span>}
                 </>
               )}
-              <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>
             </div>
-          )}
+            {!profile && (
+              <p className="muted text-sm" role="status" data-testid="conv-model-unresolved">
+                {modelStatus ?? t("chat.opz_nessun_modello_nota")}
+              </p>
+            )}
+            {memoryFit && (
+              <p
+                className={`text-sm ${memoryFit.fit === "no" ? "field-error" : "muted"}`}
+                role="status"
+                data-testid="conv-memory-fit"
+              >
+                <Icon name="alert" size={14} /> <b>{memoryFit.title}</b>
+                {memoryFit.detail ? ` ${memoryFit.detail}` : ""} {t("chat.opz_memoria_consiglio")}
+              </p>
+            )}
+            {canSwitchModel && (
+              <Field
+                label={t("chat.opz_modello_cambia")}
+                htmlFor="ws-opt-model"
+                labelClassName="eyebrow"
+                hint={t("chat.opz_modello_cambia_hint")}
+                error={feedback.errors.profile}
+              >
+                <Select
+                  id="ws-opt-model"
+                  disabled={preparingChat || running || !!feedback.pending.profile || !!feedback.pending.reset}
+                  value={chosenProfile ?? ""}
+                  onChange={(e) => {
+                    const next = e.target.value || null;
+                    void feedback.runAction("profile", () => onChooseProfile(next));
+                  }}
+                >
+                  <option value="">{t("chat.opz_modello_default")}</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            {profile && <span className="muted text-sm">{t("chat.opz_modello_hint")}</span>}
+          </div>
           {showContextSection && (
             <div className="stack stack-sm ws-options-context" data-testid="conv-context-section">
               <div className="ws-options-context-head">
@@ -299,31 +346,34 @@ export function ConversationOptions({
           )}
           {routing && (
             <div className="stack stack-sm" data-testid="conv-routing-section">
-              <label className="eyebrow" htmlFor="ws-opt-routing">
-                {t("chat.opz_routing")}
-              </label>
-              <Select
-                id="ws-opt-routing"
-                disabled={preparingChat}
-                value={routingPrivacyLocked ? "" : (routing.override ?? "")}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === "") routing.onChange(null);
-                  else if (isRoutingMode(v)) routing.onChange(v);
-                }}
+              <Field
+                label={t("chat.opz_routing")}
+                htmlFor="ws-opt-routing"
+                labelClassName="eyebrow"
+                hint={routingModeHint(
+                  routingPrivacyLocked ? "local_only" : (routing.override ?? routing.workspaceDefault),
+                )}
               >
-                <option value="">
-                  {t("chat.opz_routing_inherit", { mode: routingModeLabel(routing.workspaceDefault) })}
-                </option>
-                {ROUTING_MODES.map((m) => (
-                  <option key={m} value={m} disabled={isRoutingModeBlocked(m, routing.ceiling)}>
-                    {routingModeLabel(m)}
+                <Select
+                  id="ws-opt-routing"
+                  disabled={preparingChat}
+                  value={routingPrivacyLocked ? "" : (routing.override ?? "")}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === "") routing.onChange(null);
+                    else if (isRoutingMode(v)) routing.onChange(v);
+                  }}
+                >
+                  <option value="">
+                    {t("chat.opz_routing_inherit", { mode: routingModeLabel(routing.workspaceDefault) })}
                   </option>
-                ))}
-              </Select>
-              <span className="muted text-sm">
-                {routingModeHint(routingPrivacyLocked ? "local_only" : (routing.override ?? routing.workspaceDefault))}
-              </span>
+                  {ROUTING_MODES.map((m) => (
+                    <option key={m} value={m} disabled={isRoutingModeBlocked(m, routing.ceiling)}>
+                      {routingModeLabel(m)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
               {routingPrivacyLocked ? (
                 <div className="ws-note ws-note-warn" role="status" data-testid="conv-routing-privacy-notice">
                   <Icon name="lock" size={15} />
@@ -355,54 +405,52 @@ export function ConversationOptions({
               )}
             </div>
           )}
-          <div className="stack stack-sm">
-            {onChooseMode ? (
-              <>
-                <label className="eyebrow" htmlFor="ws-opt-mode">
-                  {t("chat.approvazione")}
-                </label>
-                <Select
-                  id="ws-opt-mode"
-                  value={chosenMode ?? ""}
-                  disabled={running || !!feedback.pending.mode || !!feedback.pending.reset}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    void feedback.runAction("mode", () => onChooseMode(v === "" ? null : (v as PolicyMode)));
-                  }}
-                >
-                  <option value="">
-                    {agent?.mode
-                      ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})`
-                      : t("chat.opz_approvazione_default")}
+          {onChooseMode ? (
+            <Field
+              label={t("chat.approvazione")}
+              htmlFor="ws-opt-mode"
+              labelClassName="eyebrow"
+              hint={mode.hint || t("chat.opz_approvazione_hint")}
+              error={feedback.errors.mode}
+            >
+              <Select
+                id="ws-opt-mode"
+                disabled={preparingChat || running || !!feedback.pending.mode || !!feedback.pending.reset}
+                value={chosenMode ?? ""}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  void feedback.runAction("mode", () => onChooseMode(v === "" ? null : (v as PolicyMode)));
+                }}
+              >
+                <option value="">
+                  {agent?.mode
+                    ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})`
+                    : t("chat.opz_approvazione_default")}
+                </option>
+                {APPROVAL_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {MODE_INFO[m].label}
                   </option>
-                  {APPROVAL_MODES.map((m) => (
-                    <option key={m} value={m}>
-                      {MODE_INFO[m].label}
-                    </option>
-                  ))}
-                </Select>
-                {feedback.errors.mode && (
-                  <span className="field-error" role="alert">
-                    {feedback.errors.mode}
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                <span className="eyebrow">{t("chat.approvazione")}</span>
-                <div className="ws-option-row">
-                  <Icon name="shield" size={16} />
-                  <b>{mode.label}</b>
-                </div>
-              </>
-            )}
-            <span className="muted text-sm">{mode.hint || t("chat.opz_approvazione_hint")}</span>
-          </div>
-          {thinking && (
+                ))}
+              </Select>
+            </Field>
+          ) : (
             <div className="stack stack-sm">
-              <label className="eyebrow" htmlFor="ws-opt-thinking">
-                {t("chat.ragionamento")}
-              </label>
+              <span className="eyebrow">{t("chat.approvazione")}</span>
+              <div className="ws-option-row">
+                <Icon name="shield" size={16} />
+                <b>{mode.label}</b>
+              </div>
+              <span className="muted text-sm">{mode.hint || t("chat.opz_approvazione_hint")}</span>
+            </div>
+          )}
+          {thinking && (
+            <Field
+              label={t("chat.ragionamento")}
+              htmlFor="ws-opt-thinking"
+              labelClassName="eyebrow"
+              hint={THINKING_HINT[thinking.value]}
+            >
               <Select
                 id="ws-opt-thinking"
                 value={thinking.value}
@@ -414,47 +462,54 @@ export function ConversationOptions({
                   </option>
                 ))}
               </Select>
-              <span className="muted text-sm">{THINKING_HINT[thinking.value]}</span>
-            </div>
+            </Field>
           )}
           {webSearch && (
             <div className="stack stack-sm" data-testid="conv-web-search-section">
-              <label className="eyebrow" htmlFor="ws-opt-web-search">
-                {t("chat.opz_ricerca_web")}
-              </label>
-              <Select
-                id="ws-opt-web-search"
-                value={webSearch.privacyLocked ? "off" : webSearch.value}
-                disabled={webSearch.privacyLocked === true}
-                onChange={(e) => isWebSearchMode(e.target.value) && webSearch.onChange(e.target.value)}
+              <Field
+                label={t("chat.opz_ricerca_web")}
+                htmlFor="ws-opt-web-search"
+                labelClassName="eyebrow"
+                hint={WEB_SEARCH_HINT[webSearch.privacyLocked ? "off" : webSearch.value]}
               >
-                {WEB_SEARCH_MODES.map((m) => (
-                  <option key={m} value={m}>
-                    {WEB_SEARCH_LABEL[m]}
-                  </option>
-                ))}
-              </Select>
-              <span className="muted text-sm">
-                {WEB_SEARCH_HINT[webSearch.privacyLocked ? "off" : webSearch.value]}
-              </span>
+                <Select
+                  id="ws-opt-web-search"
+                  value={webSearch.privacyLocked ? "off" : webSearch.value}
+                  disabled={webSearch.privacyLocked === true}
+                  onChange={(e) => isWebSearchMode(e.target.value) && webSearch.onChange(e.target.value)}
+                >
+                  {WEB_SEARCH_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {WEB_SEARCH_LABEL[m]}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
               {webSearch.privacyLocked && (
                 <div className="ws-note ws-note-warn" role="status" data-testid="conv-web-search-privacy-notice">
                   <Icon name="lock" size={15} />
                   <span>
-                    {tNode("chat.opz_ricerca_web_bloccata", {
-                      link: (
-                        <button
-                          type="button"
-                          className="ws-note-link"
-                          onClick={() => {
-                            onClose();
-                            openMenu("privacy");
-                          }}
-                        >
-                          {t("chat.opz_ricerca_web_privacy_link")}
-                        </button>
-                      ),
-                    })}
+                    {tNode(
+                      webSearch.lockReason === "strict_privacy"
+                        ? "chat.opz_ricerca_web_bloccata_strict"
+                        : webSearch.lockReason === "local_only"
+                          ? "chat.opz_ricerca_web_bloccata_local_only"
+                          : "chat.opz_ricerca_web_bloccata",
+                      {
+                        link: (
+                          <button
+                            type="button"
+                            className="ws-note-link"
+                            onClick={() => {
+                              onClose();
+                              openMenu("privacy");
+                            }}
+                          >
+                            {t("chat.opz_ricerca_web_privacy_link")}
+                          </button>
+                        ),
+                      },
+                    )}
                   </span>
                 </div>
               )}
@@ -467,6 +522,7 @@ export function ConversationOptions({
                 type="button"
                 className="btn"
                 aria-pressed={converse}
+                aria-describedby={voiceHintId}
                 disabled={voice.dictation !== "off"}
                 onClick={() => {
                   voice.toggleConvo();
@@ -476,7 +532,9 @@ export function ConversationOptions({
                 <Icon name="wave" size={16} />
                 {converse ? t("chat.opz_voce_ferma") : t("chat.opz_voce_avvia")}
               </button>
-              <span className="muted text-sm">{t("chat.opz_voce_hint")}</span>
+              <span id={voiceHintId} className="muted text-sm">
+                {t("chat.opz_voce_hint")}
+              </span>
             </div>
           )}
           {session && onPatchSession && (
@@ -490,6 +548,17 @@ export function ConversationOptions({
               <div className="ws-advanced-body">
                 {hasAdvancedOverrides(session) && (
                   <div className="ws-advanced-actions">
+                    {showSaveAssistant && (
+                      <button
+                        type="button"
+                        className="ws-save-assistant-btn"
+                        disabled={running}
+                        onClick={() => setSavingAssistant(true)}
+                      >
+                        <Icon name="bookmarkPlus" size={14} />
+                        {t("chat.salva_come_assistente")}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="ws-reset-btn"
@@ -514,6 +583,7 @@ export function ConversationOptions({
                   session={session}
                   profile={profile}
                   agent={agent}
+                  runtime={runtime}
                   running={running}
                   idPrefix="ws-opt"
                   mode="simple"
@@ -526,7 +596,10 @@ export function ConversationOptions({
           )}
         </div>
       </Sheet>
-      {deleting && session && onDeleted && (
+      {savingAssistant && session && agent && (
+        <SaveAsAssistantDialog agent={agent} session={session} onClose={() => setSavingAssistant(false)} />
+      )}
+      {deleting && session && !isEphemeral && onDeleted && (
         <DeleteSessionDialog
           session={session}
           onClose={() => setDeleting(false)}

@@ -5,41 +5,64 @@ import type {
   AgentProfile,
   InferenceOverrides,
   InferenceProfile,
+  ResponseFormat,
+  RuntimeInfo,
   Session,
   SessionPatchInput,
 } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage, isNotFound } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
+import { Icon, Segmented } from "../../../shared/ui";
 import {
+  DEFAULT_JSON_SCHEMA_TEMPLATE,
   MAX_SYSTEM_PROMPT_CHARS,
+  responseFormatMode,
+  type StructuredOutputMode,
   TEMP_MAX,
   TEMP_MIN,
   TOP_P_MAX,
   TOP_P_MIN,
   validatePositiveInt,
+  validateResponseFormatSchema,
   validateSystemPrompt,
   validateTemperature,
   validateTopP,
 } from "../model/sessionOverrides";
 import type { SaveFeedbackState } from "./useSaveFeedback";
 
-type FieldKey = "temperature" | "top_p" | "max_tokens" | "context" | "system_prompt";
-type NumericFieldKey = Exclude<FieldKey, "system_prompt">;
-type Draft = Record<FieldKey, string>;
-/** The two values a PATCH replaces as a whole: the four numbers together, and the prompt. */
+type NumericFieldKey = "temperature" | "top_p" | "max_tokens" | "context";
+type FieldKey = NumericFieldKey | "system_prompt" | "response_format";
+type TextFieldKey = NumericFieldKey | "system_prompt";
+/**
+ * The texts in the fields. The answer format is three of them, all covered by the `response_format` dirty flag:
+ * the choice shown, the schema as typed, and the format to send (JSON, "" leaves the assistant's own).
+ */
+type Draft = Record<TextFieldKey, string> & { output_mode: StructuredOutputMode; schema: string; format: string };
+/** The two values a PATCH replaces as a whole: `inference_overrides` (numbers and answer format), and the prompt. */
 type Group = "numeric" | "prompt";
 type OnPatch = (patch: SessionPatchInput) => Promise<unknown> | void;
 
 const NUMERIC_FIELDS = ["temperature", "top_p", "max_tokens", "context"] as const;
+const OVERRIDE_FIELDS = [...NUMERIC_FIELDS, "response_format"] as const;
 const GROUP_KEY = { numeric: "inference_overrides", prompt: "system_prompt" } as const;
-const EMPTY_DRAFT: Draft = { temperature: "", top_p: "", max_tokens: "", context: "", system_prompt: "" };
+const EMPTY_DRAFT: Draft = {
+  temperature: "",
+  top_p: "",
+  max_tokens: "",
+  context: "",
+  system_prompt: "",
+  output_mode: "off",
+  schema: "",
+  format: "",
+};
 const EMPTY_DIRTY: Record<FieldKey, boolean> = {
   temperature: false,
   top_p: false,
   max_tokens: false,
   context: false,
   system_prompt: false,
+  response_format: false,
 };
 
 /** What is known about the chat being edited. A new one per chat, so a late answer never touches the next one. */
@@ -92,6 +115,44 @@ function numStr(v?: number): string {
   return v === undefined ? "" : String(v);
 }
 
+/** Equal as JSON: the server may give objects back with their keys in another order. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((k) => k in right && sameJson(left[k], right[k]));
+}
+
+function parseSchema(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const parseFormat = (text: string): ResponseFormat | undefined =>
+  text ? (JSON.parse(text) as ResponseFormat) : undefined;
+
+/** The format for a valid schema: unchanged text keeps the saved name and strictness. */
+function schemaFormat(current: string, schema: Record<string, unknown>): string {
+  const rf = parseFormat(current);
+  if (rf?.type === "json_schema" && sameJson(rf.json_schema.schema, schema)) return current;
+  return JSON.stringify({ type: "json_schema", json_schema: { name: "answer", schema, strict: true } });
+}
+
+/** The three draft values of a format held by the server. */
+function formatDraft(format: string): Pick<Draft, "output_mode" | "schema" | "format"> {
+  const rf = parseFormat(format);
+  return {
+    output_mode: responseFormatMode(rf),
+    schema: rf?.type === "json_schema" ? JSON.stringify(rf.json_schema.schema, null, 2) : "",
+    format,
+  };
+}
+
 function serverDraft(session: Session): Draft {
   const ov = session.inference_overrides;
   return {
@@ -100,6 +161,7 @@ function serverDraft(session: Session): Draft {
     max_tokens: numStr(ov?.max_tokens),
     context: numStr(ov?.context),
     system_prompt: session.system_prompt ?? "",
+    ...formatDraft(ov?.response_format ? JSON.stringify(ov.response_format) : ""),
   };
 }
 
@@ -123,10 +185,16 @@ function createTracker(session: Session, running: boolean, onPatch: OnPatch): Tr
 /** Fields with no unsaved edit follow the server. */
 function followServer(tr: Tracker, server: Draft) {
   const next = { ...tr.draft };
-  for (const f of Object.keys(server) as FieldKey[]) {
+  for (const f of [...NUMERIC_FIELDS, "system_prompt"] as const) {
     // The same number written differently ("1.0" for 1) stays as typed: the caret may still be there.
     const sameNumber = f !== "system_prompt" && next[f] !== "" && Number(next[f]) === Number(server[f] || Number.NaN);
     if (!tr.dirty[f] && !sameNumber) next[f] = server[f];
+  }
+  if (!tr.dirty.response_format) {
+    next.output_mode = server.output_mode;
+    next.format = server.format;
+    // The same schema written differently (compact JSON) stays as typed too.
+    if (!sameJson(parseSchema(next.schema), parseSchema(server.schema))) next.schema = server.schema;
   }
   tr.draft = next;
   return next;
@@ -137,21 +205,27 @@ function sameOverrides(a?: InferenceOverrides | null, b?: InferenceOverrides | n
     a?.temperature === b?.temperature &&
     a?.top_p === b?.top_p &&
     a?.max_tokens === b?.max_tokens &&
-    a?.context === b?.context
+    a?.context === b?.context &&
+    sameJson(a?.response_format, b?.response_format)
   );
 }
 
-function validateNumericDraft(draft: Draft) {
+/** `inference_overrides` as the fields have it. A schema typed here has to be valid for it to be sent. */
+function validateOverrides(draft: Draft, dirty: Record<FieldKey, boolean>) {
   const vTemp = validateTemperature(draft.temperature);
   const vTopP = validateTopP(draft.top_p);
   const vMax = validatePositiveInt(draft.max_tokens);
   const vCtx = validatePositiveInt(draft.context);
 
-  const nextErrors: Partial<Record<NumericFieldKey, string>> = {};
+  const vSchema =
+    dirty.response_format && draft.output_mode === "json_schema" ? validateResponseFormatSchema(draft.schema) : null;
+
+  const nextErrors: Partial<Record<FieldKey, string>> = {};
   if (!vTemp.ok) nextErrors.temperature = vTemp.error;
   if (!vTopP.ok) nextErrors.top_p = vTopP.error;
   if (!vMax.ok) nextErrors.max_tokens = vMax.error;
   if (!vCtx.ok) nextErrors.context = vCtx.error;
+  if (vSchema && !vSchema.ok) nextErrors.response_format = vSchema.error;
 
   if (Object.keys(nextErrors).length > 0) {
     return { ok: false as const, errors: nextErrors };
@@ -162,15 +236,17 @@ function validateNumericDraft(draft: Draft) {
   if (vTopP.ok && vTopP.value !== undefined) payload.top_p = vTopP.value;
   if (vMax.ok && vMax.value !== undefined) payload.max_tokens = vMax.value;
   if (vCtx.ok && vCtx.value !== undefined) payload.context = vCtx.value;
+  const format = parseFormat(draft.format);
+  if (format) payload.response_format = format;
 
   const normalized = Object.keys(payload).length > 0 ? payload : null;
   return { ok: true as const, normalized };
 }
 
-const numericDirty = (tr: Tracker) => NUMERIC_FIELDS.some((f) => tr.dirty[f]);
+const numericDirty = (tr: Tracker) => OVERRIDE_FIELDS.some((f) => tr.dirty[f]);
 
 function clearNumericDirty(tr: Tracker) {
-  for (const f of NUMERIC_FIELDS) tr.dirty[f] = false;
+  for (const f of OVERRIDE_FIELDS) tr.dirty[f] = false;
 }
 
 /** What the server holds once every queued write has run: the reset's target, the unanswered save, or the session. */
@@ -197,7 +273,7 @@ function failedBefore(tr: Tracker, group: Group, patch: SessionPatchInput): bool
 function pendingPatch(tr: Tracker): SessionPatchInput {
   const patch: SessionPatchInput = {};
 
-  const res = validateNumericDraft(tr.draft);
+  const res = validateOverrides(tr.draft, tr.dirty);
   if (numericDirty(tr) && res.ok && !sameOverrides(res.normalized, numericBaseline(tr))) {
     patch.inference_overrides = res.normalized;
   }
@@ -252,7 +328,7 @@ function send(held: Held, tr: Tracker, patch: SessionPatchInput) {
       }
       if (groups.length === 0) return;
       // Fields still holding what was saved are clean again and follow the server.
-      const res = validateNumericDraft(tr.draft);
+      const res = validateOverrides(tr.draft, tr.dirty);
       if (groups.includes("numeric") && res.ok && sameOverrides(res.normalized, patch.inference_overrides)) {
         clearNumericDirty(tr);
       }
@@ -320,7 +396,7 @@ async function saveAfterRun(api: Transport | null, held: Held, tr: Tracker) {
 }
 
 /**
- * Shared editable sampling & system prompt override fields used in both the Developer Inspector
+ * Shared editable sampling, system prompt & answer format override fields used in both the Developer Inspector
  * (`Session controls`) and Simple mode's `ConversationOptions` (`Advanced parameters` disclosure).
  *
  * Fields stay writable while a save is in flight. `onPatch` calls must run in the order they are made
@@ -330,6 +406,7 @@ export function SessionOverridesFields({
   session,
   profile,
   agent,
+  runtime,
   running,
   idPrefix,
   mode = "developer",
@@ -340,6 +417,7 @@ export function SessionOverridesFields({
   session: Session;
   profile: InferenceProfile | null;
   agent: AgentProfile | null;
+  runtime?: RuntimeInfo | null;
   running: boolean;
   idPrefix: string;
   mode?: "developer" | "simple";
@@ -353,6 +431,7 @@ export function SessionOverridesFields({
     max_tokens: serverMaxTokens,
     context: serverContext,
     system_prompt: serverSystemPrompt,
+    format: serverFormat,
   } = serverDraft(session);
 
   const api = useOptionalApi();
@@ -385,7 +464,7 @@ export function SessionOverridesFields({
     const tr = tracker();
     if (tr.running) return hold(api, held, tr);
 
-    const res = validateNumericDraft(tr.draft);
+    const res = validateOverrides(tr.draft, tr.dirty);
     if (!res.ok) {
       setErrors((prev) => ({
         ...res.errors,
@@ -460,9 +539,7 @@ export function SessionOverridesFields({
         tr.resetting = false;
         if (ok) tr.session = { ...tr.session, inference_overrides: undefined, system_prompt: undefined };
         // Fields not touched since the click show the outcome; the others are saved on top of it.
-        const next = serverDraft(tr.session);
-        for (const f of Object.keys(next) as FieldKey[]) if (tr.dirty[f]) next[f] = tr.draft[f];
-        tr.draft = next;
+        const next = followServer(tr, serverDraft(tr.session));
         tr.view?.setDraft(next);
         tr.view?.commit();
         tr.wake?.();
@@ -480,9 +557,10 @@ export function SessionOverridesFields({
       max_tokens: serverMaxTokens,
       context: serverContext,
       system_prompt: serverSystemPrompt,
+      ...formatDraft(serverFormat),
     };
     setDraft(followServer(tr, server));
-  }, [session.id, serverTemp, serverTopP, serverMaxTokens, serverContext, serverSystemPrompt]);
+  }, [session.id, serverTemp, serverTopP, serverMaxTokens, serverContext, serverSystemPrompt, serverFormat]);
 
   // Flush valid pending edits on session switch and unmount, then show the new session (with its held edits).
   // Keyed strictly on session.id.
@@ -525,12 +603,14 @@ export function SessionOverridesFields({
     else tr.wake?.();
   }, [running, session.id]);
 
-  const edit = (field: FieldKey, value: string) => {
+  const change = (field: FieldKey, values: Partial<Draft>) => {
     const tr = tracker();
     tr.dirty[field] = true;
-    tr.draft = { ...tr.draft, [field]: value };
+    tr.draft = { ...tr.draft, ...values };
     setDraft(tr.draft);
   };
+
+  const edit = (field: TextFieldKey, value: string) => change(field, { [field]: value });
 
   const scheduleOverrides = () => {
     clearTimer();
@@ -550,22 +630,114 @@ export function SessionOverridesFields({
     if (e.key === "Enter") commitOverrides();
   };
 
+  const chooseOutputMode = (outputMode: StructuredOutputMode) => {
+    const tr = tracker();
+    if (running || outputMode === tr.draft.output_mode) return;
+    clearTimer();
+    let { schema, format } = tr.draft;
+    let schemaError: string | undefined;
+    // Off has to be said out loud only where the assistant has a format of its own.
+    if (outputMode === "off") format = agent?.output_schema ? JSON.stringify({ type: "text" }) : "";
+    if (outputMode === "json_object") format = JSON.stringify({ type: "json_object" });
+    if (outputMode === "json_schema") {
+      if (!schema.trim()) schema = DEFAULT_JSON_SCHEMA_TEMPLATE;
+      const res = validateResponseFormatSchema(schema);
+      if (!res.ok) schemaError = res.error;
+      else if (res.value) format = schemaFormat(format, res.value);
+    }
+    change("response_format", { output_mode: outputMode, schema, format });
+    setErrors((prev) => ({ ...prev, response_format: schemaError }));
+    if (!schemaError) commitOverrides();
+  };
+
+  const editSchema = (schema: string) => {
+    const res = validateResponseFormatSchema(schema);
+    const format = res.ok && res.value ? schemaFormat(tracker().draft.format, res.value) : tracker().draft.format;
+    change("response_format", { schema, format });
+    setErrors((prev) => ({ ...prev, response_format: res.ok ? undefined : res.error }));
+    if (res.ok) scheduleOverrides();
+  };
+
   const isSimple = mode === "simple";
+  const defaultTemp = agent?.inference_overrides?.temperature ?? profile?.params.temperature;
+  const defaultTopP = agent?.inference_overrides?.top_p ?? profile?.params.top_p;
+  const defaultMaxTokens = agent?.inference_overrides?.max_tokens ?? profile?.params.max_tokens;
+  const defaultContext = agent?.inference_overrides?.context ?? profile?.params.context;
+
   const parsedTemp = validateTemperature(draft.temperature);
-  const sliderTemp =
-    parsedTemp.ok && parsedTemp.value !== undefined ? parsedTemp.value : (profile?.params.temperature ?? 0.7);
+  const sliderTemp = parsedTemp.ok && parsedTemp.value !== undefined ? parsedTemp.value : (defaultTemp ?? 0.7);
   const sliderPct = Math.max(0, Math.min(100, (sliderTemp / TEMP_MAX) * 100));
 
   const tempLabel = isSimple ? t("chat.creativita") : t("chat.temperatura");
   const promptLabel = isSimple ? t("chat.istruzioni_personalizzate") : t("chat.prompt_di_sistema");
 
-  const tempPlaceholder = profile?.params.temperature !== undefined ? String(profile.params.temperature) : "0.7";
-  const topPPlaceholder = profile?.params.top_p !== undefined ? String(profile.params.top_p) : "0.95";
-  const maxTokensPlaceholder = profile?.params.max_tokens !== undefined ? String(profile.params.max_tokens) : "4096";
-  const contextPlaceholder = profile?.params.context !== undefined ? String(profile.params.context) : "32768";
+  const tempPlaceholder = defaultTemp !== undefined ? String(defaultTemp) : "0.7";
+  const topPPlaceholder = defaultTopP !== undefined ? String(defaultTopP) : "0.95";
+  const maxTokensPlaceholder = defaultMaxTokens !== undefined ? String(defaultMaxTokens) : "4096";
+  const contextPlaceholder = defaultContext !== undefined ? String(defaultContext) : "32768";
   const promptPlaceholder = agent?.system_prompt?.trim()
     ? agent.system_prompt.trim().slice(0, 120)
     : t("chat.prompt_di_sistema_placeholder");
+
+  const supportsGrammar = runtime?.capabilities.includes("grammar") ?? false;
+  const runtimeLabel = runtime?.id ?? profile?.runtime_id;
+  const schemaValid =
+    draft.output_mode === "json_schema" && !errors.response_format && validateResponseFormatSchema(draft.schema).ok;
+
+  const structuredOutputField = (
+    <div className="ws-ctrl-field ws-ctrl-structured" data-testid={`${idPrefix}-structured-output`}>
+      <span className="eyebrow">{t("chat.output_strutturato")}</span>
+      <Segmented
+        label={t("chat.output_strutturato")}
+        className="ws-ctrl-seg"
+        value={draft.output_mode}
+        onChange={chooseOutputMode}
+        options={[
+          { id: "off", label: t("chat.output_strutturato_off"), disabled: running },
+          { id: "json_object", label: t("chat.output_strutturato_json_object"), disabled: running },
+          { id: "json_schema", label: t("chat.output_strutturato_json_schema"), disabled: running },
+        ]}
+      />
+      {draft.output_mode !== "off" && (
+        <p className="faint text-xs ws-ctrl-hint" data-testid={`${idPrefix}-grammar-note`}>
+          {supportsGrammar && runtimeLabel
+            ? t("chat.output_strutturato_grammar_note", { runtime: runtimeLabel })
+            : t("chat.output_strutturato_fallback_note")}
+        </p>
+      )}
+      {draft.output_mode === "json_schema" && (
+        <div className="ws-ctrl-field">
+          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-response-schema`}>
+            {t("chat.output_strutturato_schema_label")}
+          </label>
+          <textarea
+            id={`${idPrefix}-response-schema`}
+            aria-invalid={errors.response_format ? true : undefined}
+            className="input ws-ctrl-textarea ws-ctrl-schema mono"
+            rows={8}
+            spellCheck={false}
+            value={draft.schema}
+            disabled={running}
+            placeholder={DEFAULT_JSON_SCHEMA_TEMPLATE}
+            onChange={(e) => editSchema(e.target.value)}
+            onBlur={commitOverrides}
+          />
+          {errors.response_format ? (
+            <span className="field-error" role="alert">
+              {errors.response_format}
+            </span>
+          ) : (
+            schemaValid && (
+              <span className="ws-schema-valid" data-testid={`${idPrefix}-schema-valid`}>
+                <Icon name="check" size={13} />
+                {t("chat.output_strutturato_schema_valido")}
+              </span>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   const technicalFields = (
     <>
@@ -746,6 +918,9 @@ export function SessionOverridesFields({
           {systemPromptField}
         </>
       )}
+
+      <hr className="ws-ctrl-divider" />
+      {structuredOutputField}
 
       {running && <span className="faint text-xs">{t("chat.controlli_bloccati_in_esecuzione")}</span>}
       {[...new Set(Object.values(serverErrors).filter(Boolean))].map((message) => (

@@ -9,12 +9,12 @@ import { useSystem } from "../../shared/query/system";
 import {
   Button,
   EmptyState,
-  Field,
   Icon,
   Input,
   LiveStatus,
   Page,
   PageHeader,
+  Pill,
   QueryState,
   Section,
   Segmented,
@@ -34,9 +34,15 @@ import { changesSchedule, isPhoneOs, shouldAskNotifications } from "./model/back
 import {
   configTheme,
   groupSettings,
+  hasOwn,
   isSimpleSetting,
   isTheme,
   LAYER_LABEL,
+  matchInlineEditors,
+  matchTopLevelPanels,
+  optionLabel,
+  overriddenBy,
+  SECTIONS,
   THEME_LABEL,
   THEMES,
   type WritableLayer,
@@ -60,8 +66,11 @@ export function SettingsView() {
   const os = system.data?.device.os;
   // The Mac App Store build works in the app's own folder, and the person grants more folders below: the workspace setting does nothing there.
   const sandboxed = system.data?.sandboxed === true;
+  const hasFolders = Boolean(system.data?.folder_access);
+  const phone = isPhoneOs(os);
 
   const simple = uiMode === "simple";
+  const trimmedQuery = query.trim();
   const allGroups = useMemo(() => {
     if (!cfg.data) return [];
     return groupSettings(cfg.data.schema, "")
@@ -80,7 +89,7 @@ export function SettingsView() {
   }, [cfg.data, sandboxed, simple]);
   const filteredGroups = useMemo(() => {
     if (!cfg.data) return [];
-    if (!query.trim()) return allGroups;
+    if (!trimmedQuery) return allGroups;
     return groupSettings(cfg.data.schema, query)
       .map((group) => ({
         ...group,
@@ -94,8 +103,44 @@ export function SettingsView() {
         ),
       }))
       .filter((group) => group.entries.length > 0);
-  }, [cfg.data, query, allGroups, sandboxed, simple]);
-  const matchCount = useMemo(() => filteredGroups.reduce((n, g) => n + g.entries.length, 0), [filteredGroups]);
+  }, [cfg.data, query, trimmedQuery, allGroups, sandboxed, simple]);
+
+  const matchedTopPanels = useMemo(
+    () => matchTopLevelPanels(query, { simple, hasFolders }),
+    [query, simple, hasFolders],
+  );
+  const visiblePanels = useMemo(() => new Set(matchedTopPanels), [matchedTopPanels]);
+  const matchedInlineEditors = useMemo(
+    () => matchInlineEditors(query, { simple, isPhone: phone }),
+    [query, simple, phone],
+  );
+  const inlineMatchesBySection = useMemo(() => {
+    const bySection = new Map<string, Set<string>>();
+    for (const editor of matchedInlineEditors) {
+      const set = bySection.get(editor.sectionId) ?? new Set<string>();
+      set.add(editor.id);
+      bySection.set(editor.sectionId, set);
+    }
+    return bySection;
+  }, [matchedInlineEditors]);
+
+  const allSectionList = useMemo(() => {
+    const known = new Set(allGroups.map((g) => g.section.id));
+    const extra = SECTIONS.filter((s) => !known.has(s.id) && inlineMatchesBySection.has(s.id));
+    return [...allGroups.map((g) => g.section), ...extra];
+  }, [allGroups, inlineMatchesBySection]);
+
+  const totalSearchableSections = (hasFolders ? 7 : 6) + allSectionList.length;
+  const matchCount = useMemo(() => {
+    const schemaCount = filteredGroups.reduce((n, g) => n + g.entries.length, 0);
+    return schemaCount + matchedTopPanels.length + matchedInlineEditors.length;
+  }, [filteredGroups, matchedTopPanels, matchedInlineEditors]);
+
+  const connectorsVisible =
+    !trimmedQuery ||
+    filteredGroups.some((g) => g.section.id === "connectors") ||
+    inlineMatchesBySection.has("connectors");
+
   const filterStatus = filtered
     ? matchCount === 0
       ? tr("settings.nessuna_impostazione_corrisponde")
@@ -109,7 +154,7 @@ export function SettingsView() {
       { layer: targetLayer, key, value, title, simple },
       {
         onSuccess: () => {
-          if (!isPhoneOs(os) || !changesSchedule(key)) return;
+          if (!phone || !changesSchedule(key)) return;
           // The phone is told again what to schedule; the notification permission is asked only when the assistant is turned on.
           if (key === "proactive.level" && shouldAskNotifications(before, value))
             bg.askNotifications.mutate(undefined, { onSettled: () => bg.configure.mutate() });
@@ -125,6 +170,12 @@ export function SettingsView() {
     commit("ui.theme", t("settings.tema"), next);
   };
   const wanted = configTheme(cfg.data);
+  const modeOverriddenBy = !simple && cfg.data ? overriddenBy(cfg.data, layer, "ui.mode") : null;
+  const langOverriddenBy = !simple && cfg.data ? overriddenBy(cfg.data, layer, "ui.language") : null;
+  const clearSearch = () => {
+    setFiltered(true);
+    setQuery("");
+  };
 
   return (
     <Page>
@@ -133,15 +184,69 @@ export function SettingsView() {
         title={tr("settings.impostazioni")}
         subtitle={simple ? tr("settings.subtitle_simple") : tr("settings.configurazione_a_strati_default_globale")}
         actions={
-          <Segmented
-            label={tr("settings.tema")}
-            value={theme}
-            onChange={chooseTheme}
-            options={THEMES.map((t) => ({ id: t, label: THEME_LABEL[t] }))}
-          />
+          visiblePanels.has("theme") ? (
+            <div className="set-head-theme">
+              <Segmented
+                label={tr("settings.tema")}
+                value={theme}
+                onChange={chooseTheme}
+                options={THEMES.map((t) => ({ id: t, label: THEME_LABEL[t] }))}
+              />
+              {!simple && <Pill tone="neutral">{tr("settings.writes_to_layer", { layer: LAYER_LABEL[layer] })}</Pill>}
+            </div>
+          ) : undefined
         }
       />
-      {!simple && cfg.data && wanted && wanted !== theme && (
+
+      <div className="panel set-search-panel">
+        <div className="set-search-head">
+          <label htmlFor="set-search" className="field-label">
+            {tr("settings.cerca_un_impostazione")}
+          </label>
+          <span className="faint text-xs" data-testid="settings-search-count">
+            {trimmedQuery
+              ? matchCount === 0
+                ? tr("settings.nessuna_impostazione_corrisponde")
+                : t("ui.risultati_trovati", { n: matchCount })
+              : tr("settings.tutte_le_sezioni_ricercabili", { n: totalSearchableSections })}
+          </span>
+        </div>
+        <Input
+          id="set-search"
+          type="search"
+          placeholder={simple ? tr("settings.cerca_placeholder_simple") : tr("settings.nome_chiave_o_descrizione")}
+          value={query}
+          onChange={(e) => {
+            setFiltered(true);
+            setQuery(e.target.value);
+          }}
+        />
+      </div>
+
+      {!simple && cfg.data && <LayerBar view={cfg.data} layer={layer} onLayer={setLayer} />}
+
+      <LiveStatus message={live.message} />
+
+      {!connectorsVisible && mailDirty && (
+        <p className="set-note text-sm" role="status">
+          <Icon name="info" size={15} />
+          <span>{tr("settings.modifiche_non_salvate_nascoste_posta")}</span>
+          <Button size="sm" onClick={clearSearch}>
+            {tr("settings.mostra_sezione")}
+          </Button>
+        </p>
+      )}
+
+      {trimmedQuery && matchCount === 0 && (
+        <EmptyState
+          icon="search"
+          title={tr("settings.nessuna_impostazione_corrisponde")}
+          description={tr("settings.prova_con_un_altro_termine")}
+          action={<Button onClick={clearSearch}>{tr("settings.cancella_la_ricerca")}</Button>}
+        />
+      )}
+
+      {visiblePanels.has("theme") && !simple && cfg.data && wanted && wanted !== theme && (
         <p className="set-note text-sm">
           <Icon name="info" size={15} />
           <span>
@@ -157,97 +262,92 @@ export function SettingsView() {
         </p>
       )}
 
-      <div className="panel set-mode">
-        <div className="set-mode-text">
-          <b>{tr("settings.modalita_dell_interfaccia")}</b>
-          <span className="faint text-sm">
-            {uiMode === "simple"
-              ? tr("settings.semplice_mostra_solo_panoramica_chat")
-              : tr("settings.la_vista_sviluppatore_mostra_tutte")}
-          </span>
+      {visiblePanels.has("uiMode") && (
+        <div className="panel set-mode">
+          <div className="set-mode-main">
+            <div className="set-mode-text">
+              <div className="set-title-row">
+                <b>{tr("settings.modalita_dell_interfaccia")}</b>
+                {!simple && <Pill tone="neutral">{tr("settings.writes_to_layer", { layer: LAYER_LABEL[layer] })}</Pill>}
+              </div>
+              <span className="faint text-sm">
+                {uiMode === "simple"
+                  ? tr("settings.semplice_mostra_solo_panoramica_chat")
+                  : tr("settings.la_vista_sviluppatore_mostra_tutte")}
+              </span>
+            </div>
+            <Segmented
+              label={tr("settings.modalita_dell_interfaccia")}
+              value={uiMode}
+              onChange={(next) => setUiMode(next, simple ? undefined : layer)}
+              options={UI_MODES.map((m) => ({ id: m, label: UI_MODE_LABEL[m] }))}
+            />
+          </div>
+          {modeOverriddenBy && cfg.data && (
+            <p className="set-warn text-xs">
+              <Icon name="alert" size={13} />
+              <span>
+                {hasOwn(cfg.data, layer, "ui.mode")
+                  ? tr("settings.lo_strato_lo_sovrascrive", { p: LAYER_LABEL[modeOverriddenBy] })
+                  : tr("settings.lo_strato_definisce_gia_un", { p: LAYER_LABEL[modeOverriddenBy] })}
+                {tr("settings.il_valore_effettivo_resta")}
+                <b>{optionLabel("ui.mode", String(cfg.data.effective["ui.mode"] ?? uiMode))}</b>.
+              </span>
+            </p>
+          )}
         </div>
-        <Segmented
-          label={tr("settings.modalita_dell_interfaccia")}
-          value={uiMode}
-          onChange={setUiMode}
-          options={UI_MODES.map((m) => ({ id: m, label: UI_MODE_LABEL[m] }))}
-        />
-      </div>
+      )}
 
-      <div className="panel set-mode">
-        <div className="set-mode-text">
-          <b>{t("common.language")}</b>
-          <span className="faint text-sm">{t("common.language_hint")}</span>
+      {visiblePanels.has("language") && (
+        <div className="panel set-mode">
+          <div className="set-mode-main">
+            <div className="set-mode-text">
+              <div className="set-title-row">
+                <b>{t("common.language")}</b>
+                {!simple && <Pill tone="neutral">{tr("settings.writes_to_layer", { layer: LAYER_LABEL[layer] })}</Pill>}
+              </div>
+              <span className="faint text-sm">{t("common.language_hint")}</span>
+            </div>
+            <LanguageSelect layer={simple ? undefined : layer} />
+          </div>
+          {langOverriddenBy && cfg.data && (
+            <p className="set-warn text-xs">
+              <Icon name="alert" size={13} />
+              <span>
+                {hasOwn(cfg.data, layer, "ui.language")
+                  ? tr("settings.lo_strato_lo_sovrascrive", { p: LAYER_LABEL[langOverriddenBy] })
+                  : tr("settings.lo_strato_definisce_gia_un", { p: LAYER_LABEL[langOverriddenBy] })}
+                {tr("settings.il_valore_effettivo_resta")}
+                <b>{optionLabel("ui.language", String(cfg.data.effective["ui.language"] ?? "auto"))}</b>.
+              </span>
+            </p>
+          )}
         </div>
-        <LanguageSelect />
-      </div>
+      )}
 
-      <PrivacyPanel />
-      <UpdatePanel />
-      {system.data?.folder_access && <FoldersPanel workspace={system.data.workspace_root} />}
-      <BackupPanel />
-
-      <LiveStatus message={live.message} />
+      {visiblePanels.has("privacy") && <PrivacyPanel layer={layer} simple={simple} showLayerScope={!simple} />}
+      {visiblePanels.has("updates") && <UpdatePanel />}
+      {hasFolders && visiblePanels.has("folders") && <FoldersPanel workspace={system.data!.workspace_root} />}
+      {visiblePanels.has("backup") && <BackupPanel />}
 
       <QueryState query={cfg}>
         {(view) => {
           const byId = new Map(filteredGroups.map((g) => [g.section.id, g]));
-          const connectorsVisible = byId.has("connectors");
           return (
             <>
-              {!simple && <LayerBar view={view} layer={layer} onLayer={setLayer} />}
-              <Field label={tr("settings.cerca_un_impostazione")} htmlFor="set-search" className="set-search">
-                <Input
-                  id="set-search"
-                  type="search"
-                  placeholder={
-                    simple ? tr("settings.cerca_placeholder_simple") : tr("settings.nome_chiave_o_descrizione")
-                  }
-                  value={query}
-                  onChange={(e) => {
-                    setFiltered(true);
-                    setQuery(e.target.value);
-                  }}
-                />
-              </Field>
-              {!connectorsVisible && mailDirty && (
-                <p className="set-note text-sm" role="status">
-                  <Icon name="info" size={15} />
-                  <span>{tr("settings.modifiche_non_salvate_nascoste_posta")}</span>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setFiltered(true);
-                      setQuery("");
-                    }}
-                  >
-                    {tr("settings.mostra_sezione")}
-                  </Button>
-                </p>
-              )}
-              {filteredGroups.length === 0 && (
-                <EmptyState
-                  icon="search"
-                  title={tr("settings.nessuna_impostazione_corrisponde")}
-                  description={tr("settings.prova_con_un_altro_termine")}
-                  action={
-                    <Button
-                      onClick={() => {
-                        setFiltered(true);
-                        setQuery("");
-                      }}
-                    >
-                      {tr("settings.cancella_la_ricerca")}
-                    </Button>
-                  }
-                />
-              )}
-              {allGroups.map(({ section }) => {
+              {allSectionList.map((section) => {
                 const matched = byId.get(section.id);
-                if (!matched && section.id !== "connectors") return null;
+                const inlineMatched = inlineMatchesBySection.get(section.id);
+                const sectionVisible = Boolean(matched || inlineMatched);
+                if (!sectionVisible && section.id !== "connectors") return null;
+                const showHarness =
+                  !simple && section.id === "proactive" && (!trimmedQuery || matched || inlineMatched?.has("harness"));
+                const showVoice = section.id === "voice" && (!trimmedQuery || matched || inlineMatched?.has("voice"));
+                const showBackground =
+                  section.id === "proactive" && (!trimmedQuery || matched || inlineMatched?.has("background"));
                 const content = (
                   <Section title={section.title} hint={section.description}>
-                    {!simple && section.id === "proactive" && (
+                    {showHarness && (
                       <HarnessControls view={view} layer={layer} pending={setConfig.isPending} commit={commit} />
                     )}
                     {matched && (
@@ -267,19 +367,17 @@ export function SettingsView() {
                       </div>
                     )}
                     {section.id === "connectors" && <MailAccountsEditor onDirtyChange={setMailDirty} />}
-                    {section.id === "voice" && (
+                    {showVoice && (
                       <VoiceBlock
                         picks={view.effective["voice.tts.voice"]}
                         onPick={(v) => commit("voice.tts.voice", t("settings.voce_neurale"), v)}
                       />
                     )}
-                    {section.id === "proactive" && (
-                      <BackgroundBlock os={os} level={view.effective["proactive.level"] as never} />
-                    )}
+                    {showBackground && <BackgroundBlock os={os} level={view.effective["proactive.level"] as never} />}
                   </Section>
                 );
                 return section.id === "connectors" ? (
-                  <div key={section.id} hidden={!matched}>
+                  <div key={section.id} hidden={!sectionVisible}>
                     {content}
                   </div>
                 ) : (

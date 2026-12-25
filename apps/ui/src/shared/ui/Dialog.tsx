@@ -9,18 +9,26 @@ export function Dialog({
   children,
   footer,
   size = "md",
+  dismissible = true,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   size?: "sm" | "md" | "lg";
+  /** Allow closing via the header close button, Escape key, or backdrop click (default: true). */
+  dismissible?: boolean;
 }) {
   return (
-    <ModalShell variant="dialog" title={title} onClose={onClose} className={`dialog-${size}`}>
+    <ModalShell variant="dialog" title={title} onClose={onClose} className={`dialog-${size}`} dismissible={dismissible}>
       <div className="overlay-head">
         <h2 className="grow">{title}</h2>
-        <IconButton aria-label={t("ui.chiudi")} icon="close" onClick={onClose} />
+        <IconButton
+          aria-label={t("ui.chiudi")}
+          icon="close"
+          onClick={dismissible ? onClose : undefined}
+          disabled={!dismissible}
+        />
       </div>
       <div className="overlay-body">{children}</div>
       {footer && <div className="overlay-foot">{footer}</div>}
@@ -30,6 +38,7 @@ export function Dialog({
 
 /** Side panel (details, long forms). Same behaviour as Dialog: focus trap, Esc, focus restore, aria-modal. */
 export function Drawer({
+  id,
   title,
   subtitle,
   actions,
@@ -37,6 +46,7 @@ export function Drawer({
   children,
   footer,
 }: {
+  id?: string;
   title: string;
   subtitle?: string;
   actions?: ReactNode;
@@ -45,7 +55,7 @@ export function Drawer({
   footer?: ReactNode;
 }) {
   return (
-    <ModalShell variant="drawer" title={title} onClose={onClose}>
+    <ModalShell id={id} variant="drawer" title={title} onClose={onClose}>
       <div className="overlay-head">
         <div className="grow">
           <h2>{title}</h2>

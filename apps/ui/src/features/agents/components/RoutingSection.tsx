@@ -1,8 +1,9 @@
+import { useState } from "react";
 import type { AgentProfile, InferenceProfile } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { formatFixed } from "../../../shared/lib/format";
-import { Button, Pill } from "../../../shared/ui";
+import { Button, DecisionDialog, Pill } from "../../../shared/ui";
 import { useAgentRouting, useResetRouting } from "../api";
 
 /** "0,75" for a reward mean; "—" while nothing was rewarded. */
@@ -25,6 +26,7 @@ export function RoutingSection({ agent, savedAgent, profiles, onChange }: Props)
   const hasSaved = (savedAgent?.candidate_profiles ?? []).length > 0;
   const stats = useAgentRouting(agent.id, hasSaved);
   const reset = useResetRouting();
+  const [confirmReset, setConfirmReset] = useState(false);
   const toggle = (id: string) =>
     onChange({
       candidate_profiles: candidates.includes(id) ? candidates.filter((c) => c !== id) : [...candidates, id],
@@ -55,7 +57,8 @@ export function RoutingSection({ agent, savedAgent, profiles, onChange }: Props)
             )}
             <Button
               size="sm"
-              onClick={() => reset.mutate(agent.id)}
+              variant="danger"
+              onClick={() => setConfirmReset(true)}
               disabled={reset.isPending || rows.every((r) => r.n === 0)}
             >
               {t("agents.azzera")}
@@ -88,6 +91,19 @@ export function RoutingSection({ agent, savedAgent, profiles, onChange }: Props)
           )}
           <p className="faint text-xs mt-2">{t("agents.le_statistiche_riguardano_l_agente")}</p>
         </div>
+      )}
+      {confirmReset && (
+        <DecisionDialog
+          title={t("agents.azzera_router_titolo")}
+          confirmLabel={t("agents.azzera")}
+          onCancel={() => setConfirmReset(false)}
+          onConfirm={async () => {
+            await reset.mutateAsync(agent.id);
+            setConfirmReset(false);
+          }}
+        >
+          <p>{tNode("agents.azzera_router_corpo", { name: <b>{savedAgent?.name || agent.name || agent.id}</b> })}</p>
+        </DecisionDialog>
       )}
     </div>
   );
