@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "tools": {
+    "artifact-signing-cli": {
+      "kind": "cargo-crate",
+      "crate": "artifact-signing-cli",
+      "version": "0.12.0"
+    },
+    "vulkan-sdk-windows": {
+      "kind": "binary",
+      "version": "1.4.370.0",
+      "url": "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkan_sdk.exe",
+      "sha256": "05b984f7279c82b5e4cee9db326ade1f759230fa07a37f5f1f486f158f3a4102",
+      "min_bytes": 10485760,
+      "verify_pe_mz": true
+    },
+    "rustup-init-windows-arm64": {
+      "kind": "binary",
+      "version": "1.29.4",
+      "url": "https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-pc-windows-msvc/rustup-init.exe",
+      "sha256": "0d1c9c7694cc96d5d578fbc014b0dad3ee9672759a8647e2db36198ba9fa8297",
+      "min_bytes": 1048576,
+      "verify_pe_mz": true
+    },
+    "llvm-windows-arm64": {
+      "kind": "binary",
+      "version": "19.1.7",
+      "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-woa64.exe",
+      "sha256": "08d871c9a20caf0987ede1a4e44d489e28854c9f2fff3da98b486891f4856e05",
+      "min_bytes": 10485760,
+      "verify_pe_mz": true
+    }
+  }
+}

@@ -339,6 +339,8 @@ export interface RuntimeInfo {
   status_detail?: string;
   endpoint?: string;
   loaded_models: string[];
+  /** AIW holds the model itself (a process it started or an in-process engine): `unload` frees it. */
+  managed?: boolean;
   settings_schema: SettingsSchema;
   settings: Record<string, unknown>;
   install_hint?: string;
