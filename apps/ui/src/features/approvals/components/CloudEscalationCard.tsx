@@ -89,6 +89,8 @@ export function CloudEscalationCard({
       )}
       aria-labelledby={`${id}-title`}
       aria-current={selected || undefined}
+      tabIndex={onSelect ? -1 : undefined}
+      data-approval-card={onSelect ? "" : undefined}
       onFocusCapture={onSelect}
       onClick={onSelect}
       data-testid="cloud-escalation-card"
