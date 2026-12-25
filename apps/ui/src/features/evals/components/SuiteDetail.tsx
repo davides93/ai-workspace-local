@@ -5,6 +5,7 @@ import { errorMessage } from "../../../shared/lib/errors";
 import { recordToRows, rowsToRecord } from "../../../shared/lib/kvRows";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
+import { useVisualJsonMode } from "../../../shared/lib/useVisualJsonMode";
 import {
   Button,
   DecisionDialog,
@@ -15,10 +16,10 @@ import {
   KeyValueEditor,
   Panel,
   RowControls,
-  Segmented,
   Select,
   Textarea,
   UnsavedChangesDialog,
+  VisualJsonModeToggle,
 } from "../../../shared/ui";
 import { useAgentChoices, useProfileChoices } from "../../workflows/api";
 import { useDeleteEvalSuite, useSaveEvalSuite } from "../api";
@@ -38,7 +39,6 @@ import { OptimizeDialog } from "./OptimizeDialog";
 import { RunDialog } from "./RunDialog";
 
 export const NEW_SUITE = "new";
-type EditorMode = "visual" | "json";
 
 const GRADER_LABEL_KEYS: Record<EvalGraderKind, Parameters<typeof tr>[0]> = {
   file_exists: "evals.grader_file_exists",
@@ -75,9 +75,19 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
   const saved = isNew ? undefined : suites.find((s) => s.id === suiteId);
   const initial = isNew ? suiteText(blankSuite(freeId(suites))) : saved ? suiteText(saved) : "";
   const [text, setText] = useState(initial);
-  const [mode, setMode] = useState<EditorMode>(() => (parseSuiteText(initial).suite ? "visual" : "json"));
   const [localError, setLocalError] = useState<string | undefined>();
   const [schemaBuffers, setSchemaBuffers] = useState<Record<string, { raw: string; error?: string }>>({});
+  const { mode, switchMode } = useVisualJsonMode({
+    initialVisual: () => Boolean(parseSuiteText(initial).suite),
+    onEnterJson: () => setLocalError(undefined),
+    onSwitchError: setLocalError,
+    canEnterVisual: () => {
+      const check = parseSuiteText(text);
+      if (!check.suite) return { ok: false, error: check.error };
+      setSchemaBuffers({});
+      return { ok: true };
+    },
+  });
   const save = useSaveEvalSuite();
   const remove = useDeleteEvalSuite();
   const agents = useAgentChoices();
@@ -141,23 +151,6 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
       ...task,
       graders: (task.graders ?? []).map((g, i) => (i === gi ? fn(g) : g)),
     }));
-  };
-
-  const switchMode = (nextMode: EditorMode) => {
-    if (nextMode === mode) return;
-    if (nextMode === "json") {
-      setMode("json");
-      setLocalError(undefined);
-      return;
-    }
-    const check = parseSuiteText(text);
-    if (!check.suite) {
-      setLocalError(check.error);
-      return;
-    }
-    setSchemaBuffers({});
-    setLocalError(undefined);
-    setMode("visual");
   };
 
   const submit = async (opts?: { navigateAfter?: boolean }): Promise<boolean> => {
@@ -243,17 +236,7 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
       <Panel
         title={mode === "visual" ? tr("evals.definizione") : tr("evals.definizione_json")}
         icon="file"
-        actions={
-          <Segmented
-            label={tr("ui.mode_editor")}
-            value={mode}
-            onChange={switchMode}
-            options={[
-              { id: "visual", label: tr("ui.mode_visual") },
-              { id: "json", label: tr("ui.mode_json") },
-            ]}
-          />
-        }
+        actions={<VisualJsonModeToggle value={mode} onChange={switchMode} />}
       >
         {mode === "visual" && parsed.suite ? (
           <div className="stack stack-lg">

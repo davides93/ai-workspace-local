@@ -3,10 +3,12 @@ import { t } from "../../shared/i18n";
 import { useSystem } from "../../shared/query/system";
 import { useBackgroundActions, useConfig, useSetConfig } from "../settings/api";
 import { changesSchedule, isPhoneOs, shouldAskNotifications } from "../settings/model/background";
+import { activeUserLayer } from "../settings/model/config";
 
 /**
- * Updates `proactive.level` in the global layer and mirrors `SettingsView` by asking for phone
- * notifications when turning proactivity on and re-syncing the native background schedule.
+ * Updates `proactive.level` in the active user layer (`device` if defined there, else `global`) and
+ * mirrors `SettingsView` by asking for phone notifications when turning proactivity on and
+ * re-syncing the native background schedule.
  * Setting `proactive.level` also clears the engine's Kill Switch halt (`proactive_level_set`).
  */
 export function useSetProactiveLevel() {
@@ -19,7 +21,12 @@ export function useSetProactiveLevel() {
   const setLevel = (next: ProactiveLevel) => {
     const before = cfg.data?.effective["proactive.level"];
     setConfig.mutate(
-      { layer: "global", key: "proactive.level", value: next, title: t("inbox.proactive_title") },
+      {
+        layer: activeUserLayer(cfg.data, "proactive.level"),
+        key: "proactive.level",
+        value: next,
+        title: t("inbox.proactive_title"),
+      },
       {
         onSuccess: () => {
           if (!isPhoneOs(os) || !changesSchedule("proactive.level")) return;

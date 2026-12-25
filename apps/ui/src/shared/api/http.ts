@@ -5,6 +5,7 @@ import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from 
 import type {
   AdapterInfo,
   AgEvent,
+  AgentHarnessBinding,
   AgentProfile,
   ApiTokenCreate,
   ApiTokenCreated,
@@ -59,7 +60,10 @@ import type {
   EvalSuite,
   Feedback,
   FoldersInfo,
+  HarnessOrigin,
+  HarnessRefInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -125,6 +129,7 @@ import type {
   SpeakRequest,
   Speech,
   SystemInfo,
+  SystemTelemetry,
   TaskCreate,
   TaskQuery,
   TaskResume,
@@ -316,6 +321,7 @@ export class HttpTransport implements Transport {
   }
 
   system = () => this.req<SystemInfo>("GET", "/system");
+  telemetry = () => this.req<SystemTelemetry>("GET", "/system/telemetry");
   containers = () => this.req<ContainerStatus>("GET", "/containers");
   folders = () => this.req<FoldersInfo>("GET", "/folders");
   kill = () => this.req<KillResult>("POST", "/kill");
@@ -474,19 +480,38 @@ export class HttpTransport implements Transport {
   worktreeApply = (sessionId: string) => this.req<WorktreeStatus>("POST", `/sessions/${enc(sessionId)}/worktree/apply`);
   worktreeDiscard = (sessionId: string) => this.req<void>("DELETE", `/sessions/${enc(sessionId)}/worktree`);
   messages = (sessionId: string) => this.req<ChatMessage[]>("GET", `/sessions/${enc(sessionId)}/messages`);
-  editMessage = (sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) =>
+  editMessage = (
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/edit`, {
       content,
       ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
     });
-  regenerateMessage = (sessionId: string, messageId: string, thinking?: ThinkingMode) =>
-    this.req<{ run_id: string }>(
-      "POST",
-      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`,
-      thinking ? { thinking } : {},
-    );
-  retryRun = (sessionId: string, thinking?: ThinkingMode) =>
-    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, thinking ? { thinking } : {});
+  regenerateMessage = (
+    sessionId: string,
+    messageId: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`, {
+      ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
+    });
+  retryRun = (sessionId: string, thinking?: ThinkingMode, webSearch?: WebSearchMode, knowledgeCollections?: string[]) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, {
+      ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
+    });
   messageVersions = (sessionId: string, messageId: string) =>
     this.req<TurnVersionsResponse>("GET", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions`);
   sessionVersions = (sessionId: string) =>
@@ -570,7 +595,7 @@ export class HttpTransport implements Transport {
       callbacks?.onStatus?.("disconnected", { attempt: 0, maxAttempts: RUN_STREAM_MAX_RETRIES, error: err });
       return () => {};
     }
-    let lastSeq = -1;
+    let lastSeq = callbacks?.afterSeq !== undefined && callbacks.afterSeq >= 0 ? callbacks.afterSeq : -1;
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stabilityTimer: ReturnType<typeof setTimeout> | null = null;
@@ -624,15 +649,16 @@ export class HttpTransport implements Transport {
         clearStability();
         markConnected();
         const seq = m.lastEventId === "" ? NaN : Number(m.lastEventId);
-        if (!Number.isNaN(seq)) {
-          if (seq <= lastSeq) return;
-          lastSeq = seq;
-        }
+        if (!Number.isNaN(seq) && seq <= lastSeq) return;
         let ev: AgEvent;
         try {
           ev = JSON.parse(m.data) as AgEvent;
         } catch {
           return; // keep-alive frame
+        }
+        if (!Number.isNaN(seq)) {
+          lastSeq = seq;
+          callbacks?.onSeq?.(seq);
         }
         onEvent(ev);
         if (ev.type === "RUN_FINISHED" || ev.type === "RUN_ERROR") stop();
@@ -938,8 +964,17 @@ export class HttpTransport implements Transport {
 
   harnesses = () => this.req<HarnessSummary[]>("GET", "/harness");
   importHarness = (agentId: string) => this.req<HarnessSummary>("POST", "/harness/import", { agent_id: agentId });
+  harnessVersion = (id: string, version: number) =>
+    this.req<HarnessVersionFiles>("GET", `/harness/${enc(id)}/versions/${version}`);
+  saveHarnessVersion = (id: string, files: Record<string, string>, origin: HarnessOrigin, parent?: HarnessRefInfo) =>
+    this.req<{ version: number }>(
+      "POST",
+      `/harness/${enc(id)}/versions`,
+      parent ? { files, origin, parent } : { files, origin },
+    );
   activateHarness = (id: string, version: number, expectedActive: number | null) =>
     this.req<HarnessSummary>("POST", `/harness/${enc(id)}/activate`, { version, expected_active: expectedActive });
+  agentHarness = (agentId: string) => this.req<AgentHarnessBinding>("GET", `/agents/${enc(agentId)}/harness`);
 
   config = () => this.req<ConfigView>("GET", "/config");
   setConfig = (layer: "global" | "device" | "workspace", key: string, value: unknown) =>

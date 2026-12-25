@@ -5,6 +5,7 @@ import { safeStorage, serverOrigin, storedToken, storeToken } from "./tokens";
 import type {
   AdapterInfo,
   AgEvent,
+  AgentHarnessBinding,
   AgentProfile,
   ApiTokenCreate,
   ApiTokenCreated,
@@ -61,7 +62,10 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  HarnessOrigin,
+  HarnessRefInfo,
   HarnessSummary,
+  HarnessVersionFiles,
   HookConfig,
   InferenceProfile,
   InstallJob,
@@ -128,6 +132,7 @@ import type {
   SpeakRequest,
   Speech,
   SystemInfo,
+  SystemTelemetry,
   TaskCreate,
   TaskQuery,
   TaskResume,
@@ -153,6 +158,10 @@ import type {
 export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
 
 export interface RunSubscriptionCallbacks {
+  /** Resume after this already-delivered sequence number (`?after=` / `Last-Event-ID` semantics). */
+  afterSeq?: number;
+  /** Called whenever a sequenced run event is delivered to `onEvent`. */
+  onSeq?: (seq: number) => void;
   onStatus?: (status: RunStreamStatus, detail?: { attempt?: number; maxAttempts?: number; error?: unknown }) => void;
   onError?: (error: unknown) => void;
 }
@@ -194,6 +203,7 @@ export interface Transport {
   removeFolder?(id: string): Promise<FoldersInfo>;
 
   system(): Promise<SystemInfo>;
+  telemetry(): Promise<SystemTelemetry>;
   /** Docker/Podman on the computer: installed, running, with compose (read-only: GET /api/containers). */
   containers(): Promise<ContainerStatus>;
   /** The folders of the computer handed to the agents besides the workspace (read-only: GET /api/folders). */
@@ -313,11 +323,24 @@ export interface Transport {
     messageId: string,
     content: string,
     thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
   ): Promise<{ run_id: string }>;
   /** Snapshots the target assistant turn, truncates from that turn onward, and re-runs the preceding user prompt. */
-  regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  regenerateMessage(
+    sessionId: string,
+    messageId: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ): Promise<{ run_id: string }>;
   /** Clears trailing run errors and incomplete output and restarts the last user prompt in place. */
-  retryRun(sessionId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  retryRun(
+    sessionId: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ): Promise<{ run_id: string }>;
   /** Saved and active versions for the turn containing `messageId`. */
   messageVersions(sessionId: string, messageId: string): Promise<TurnVersionsResponse>;
   /** Batch map of message ID -> version info for turns in `sessionId` that have more than one version. */
@@ -599,7 +622,15 @@ export interface Transport {
 
   harnesses(): Promise<HarnessSummary[]>;
   importHarness(agentId: string): Promise<HarnessSummary>;
+  harnessVersion(id: string, version: number): Promise<HarnessVersionFiles>;
+  saveHarnessVersion(
+    id: string,
+    files: Record<string, string>,
+    origin: HarnessOrigin,
+    parent?: HarnessRefInfo,
+  ): Promise<{ version: number }>;
   activateHarness(id: string, version: number, expectedActive: number | null): Promise<HarnessSummary>;
+  agentHarness(agentId: string): Promise<AgentHarnessBinding>;
 
   config(): Promise<ConfigView>;
   setConfig(layer: "global" | "device" | "workspace", key: string, value: unknown): Promise<ConfigView>;

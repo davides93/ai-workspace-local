@@ -12,8 +12,24 @@ export interface Accelerator {
   name: string;
   vendor?: string;
   memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
   driver?: string;
   details?: string;
+}
+
+export interface AcceleratorMemory {
+  kind: AcceleratorKind;
+  name: string;
+  memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
+}
+
+export interface SystemTelemetry {
+  memory_mb: number;
+  available_memory_mb: number;
+  accelerators: AcceleratorMemory[];
 }
 
 export type DeviceTier = "xs" | "s" | "m" | "l" | "xl";
@@ -221,6 +237,8 @@ export interface TtsStatus {
   engine: "system" | "piper" | "openai";
   /** A neural engine can speak. */
   neural: boolean;
+  /** True when the resolved active neural TTS backend targets a non-loopback (remote) host. */
+  remote: boolean;
   backend: string | null;
   /** Why a neural engine is not available, or what to do to enable it. */
   detail: string | null;
@@ -734,6 +752,8 @@ export interface AgentProfile {
    * (the Assistente delegates work without offering its own `aiw_*` tools). Absent: the intersection.
    */
   delegate_tools?: string[];
+  /** How the agent takes its working method from a harness (`own` or `inherit`); absent when unbound. */
+  harness?: AgentHarnessBinding;
 }
 
 /** The four jobs a model can have inside one run (plan, act, check, summarize). */
@@ -1863,6 +1883,7 @@ export interface ConfigView {
   layers: ConfigLayer[];
   effective: Record<string, unknown>;
   schema: SettingsSchema;
+  ignored_workspace_keys?: string[];
 }
 
 export interface AuditEntry {
@@ -2485,6 +2506,13 @@ export interface WorkspaceEvent {
   ts: number;
 }
 
+export type HarnessMode = "none" | "own" | "inherit";
+
+export interface AgentHarnessBinding {
+  mode: HarnessMode;
+  harness_id?: string | null;
+}
+
 export interface HarnessSummary {
   id: string;
   scope: "agent" | "domain";
@@ -2492,4 +2520,18 @@ export interface HarnessSummary {
   domain: string | null;
   active: number | null;
   versions: number[];
+}
+
+/** Where a version comes from: the same closed list as `ORIGINS` in `crates/aiw-agent/src/harness_tree.rs`. */
+export const HARNESS_ORIGINS = ["import", "manuale", "sonda", "lezione", "fork"] as const;
+export type HarnessOrigin = (typeof HARNESS_ORIGINS)[number];
+
+export interface HarnessRefInfo {
+  harness_id: string;
+  version: number;
+}
+
+export interface HarnessVersionFiles {
+  n: number;
+  files: Record<string, string>;
 }
