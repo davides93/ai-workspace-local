@@ -8,6 +8,7 @@ import type {
   WorkflowStep,
 } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
+import { useVisualJsonMode } from "../../../shared/lib/useVisualJsonMode";
 import {
   Button,
   Chip,
@@ -18,9 +19,9 @@ import {
   Input,
   mergeDescribedBy,
   RowControls,
-  Segmented,
   Select,
   Textarea,
+  VisualJsonModeToggle,
 } from "../../../shared/ui";
 import { type Issue, parseArgs, stepFromDraft, stepToDraft } from "../model/draft";
 import {
@@ -68,8 +69,6 @@ type Props<K extends StepDraft["kind"]> = {
   inLoop?: boolean;
   onChange: (next: StepDraft) => void;
 };
-
-type Mode = "visual" | "json";
 
 const pretty = (v: unknown) => JSON.stringify(v, null, 2);
 
@@ -414,26 +413,16 @@ export function ToolFields({ step, uid, issues, catalog, before, inputKeys, inLo
   const a = note(issues, "args");
   const parsedArgs = parseArgs(step.args);
 
-  const [mode, setMode] = useState<Mode>(() => (parsedArgs !== null ? "visual" : "json"));
-  const [switchError, setSwitchError] = useState<string | undefined>();
   const [freeRows, setFreeRows] = useState<ObjRow[]>(() => (parsedArgs ? objectToRows(parsedArgs) : []));
-
-  const switchMode = (nextMode: Mode) => {
-    if (nextMode === mode) return;
-    if (nextMode === "json") {
-      setSwitchError(undefined);
-      setMode("json");
-      return;
-    }
-    const check = parseArgs(step.args);
-    if (check === null) {
-      setSwitchError(tr("workflows.json_switch_error"));
-      return;
-    }
-    setFreeRows(objectToRows(check));
-    setSwitchError(undefined);
-    setMode("visual");
-  };
+  const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
+    initialVisual: () => parsedArgs !== null,
+    canEnterVisual: () => {
+      const check = parseArgs(step.args);
+      if (check === null) return { ok: false, error: tr("workflows.json_switch_error") };
+      setFreeRows(objectToRows(check));
+      return { ok: true };
+    },
+  });
 
   const setParamValue = (name: string, nextVal: unknown) => {
     const base = { ...(parsedArgs ?? {}) };
@@ -474,15 +463,7 @@ export function ToolFields({ step, uid, issues, catalog, before, inputKeys, inLo
 
       <div className="step-section-head">
         <span className="field-label">{tr("workflows.argomenti")}</span>
-        <Segmented
-          label={tr("ui.mode_editor")}
-          value={mode}
-          onChange={switchMode}
-          options={[
-            { id: "visual", label: tr("ui.mode_visual") },
-            { id: "json", label: tr("ui.mode_json") },
-          ]}
-        />
+        <VisualJsonModeToggle value={mode} onChange={switchMode} />
       </div>
 
       {mode === "visual" && parsedArgs !== null ? (
@@ -559,7 +540,7 @@ export function ToolFields({ step, uid, issues, catalog, before, inputKeys, inLo
             spellCheck={false}
             value={step.args}
             onChange={(e) => {
-              setSwitchError(undefined);
+              clearSwitchError();
               onChange({ ...step, args: e.target.value });
             }}
             aria-invalid={!!(switchError ?? a.error)}
@@ -849,24 +830,13 @@ export function ForeachFields({ step, uid, issues, catalog, before, inputKeys, o
   const p = note(issues, "parallel");
   const bodyIssues = issues.filter((i) => i.field === "body");
   const parsed = parseInline(step.body, false);
-  const [mode, setMode] = useState<Mode>(() => (parsed.ok ? "visual" : "json"));
-  const [switchError, setSwitchError] = useState<string | undefined>();
-
-  const switchMode = (nextMode: Mode) => {
-    if (nextMode === mode) return;
-    if (nextMode === "json") {
-      setSwitchError(undefined);
-      setMode("json");
-      return;
-    }
-    const check = parseInline(step.body, false);
-    if (!check.ok) {
-      setSwitchError(check.error);
-      return;
-    }
-    setSwitchError(undefined);
-    setMode("visual");
-  };
+  const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
+    initialVisual: () => parsed.ok,
+    canEnterVisual: () => {
+      const check = parseInline(step.body, false);
+      return check.ok ? { ok: true } : { ok: false, error: check.error };
+    },
+  });
 
   return (
     <>
@@ -905,15 +875,7 @@ export function ForeachFields({ step, uid, issues, catalog, before, inputKeys, o
 
       <div className="step-section-head">
         <span className="field-label">{tr("workflows.passo_da_ripetere")}</span>
-        <Segmented
-          label={tr("ui.mode_editor")}
-          value={mode}
-          onChange={switchMode}
-          options={[
-            { id: "visual", label: tr("ui.mode_visual") },
-            { id: "json", label: tr("ui.mode_json") },
-          ]}
-        />
+        <VisualJsonModeToggle value={mode} onChange={switchMode} />
       </div>
 
       {mode === "visual" && parsed.ok ? (
@@ -947,7 +909,7 @@ export function ForeachFields({ step, uid, issues, catalog, before, inputKeys, o
           field="body"
           extraError={switchError}
           onChange={(body) => {
-            setSwitchError(undefined);
+            clearSwitchError();
             onChange({ ...step, body });
           }}
           hint={
@@ -971,24 +933,13 @@ export function ForeachFields({ step, uid, issues, catalog, before, inputKeys, o
 export function ParallelFields({ step, uid, issues, catalog, before, inputKeys, onChange }: Props<"parallel">) {
   const stepIssues = issues.filter((i) => i.field === "steps");
   const parsed = parseInline(step.steps, true);
-  const [mode, setMode] = useState<Mode>(() => (parsed.ok ? "visual" : "json"));
-  const [switchError, setSwitchError] = useState<string | undefined>();
-
-  const switchMode = (nextMode: Mode) => {
-    if (nextMode === mode) return;
-    if (nextMode === "json") {
-      setSwitchError(undefined);
-      setMode("json");
-      return;
-    }
-    const check = parseInline(step.steps, true);
-    if (!check.ok) {
-      setSwitchError(check.error);
-      return;
-    }
-    setSwitchError(undefined);
-    setMode("visual");
-  };
+  const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
+    initialVisual: () => parsed.ok,
+    canEnterVisual: () => {
+      const check = parseInline(step.steps, true);
+      return check.ok ? { ok: true } : { ok: false, error: check.error };
+    },
+  });
 
   const updateList = (nextSteps: WorkflowStep[]) => onChange({ ...step, steps: inlineJson(nextSteps) });
 
@@ -1019,15 +970,7 @@ export function ParallelFields({ step, uid, issues, catalog, before, inputKeys, 
     <div className="stack">
       <div className="step-section-head">
         <span className="field-label">{tr("workflows.passi_in_parallelo")}</span>
-        <Segmented
-          label={tr("ui.mode_editor")}
-          value={mode}
-          onChange={switchMode}
-          options={[
-            { id: "visual", label: tr("ui.mode_visual") },
-            { id: "json", label: tr("ui.mode_json") },
-          ]}
-        />
+        <VisualJsonModeToggle value={mode} onChange={switchMode} />
       </div>
 
       {mode === "visual" && parsed.ok ? (
@@ -1080,7 +1023,7 @@ export function ParallelFields({ step, uid, issues, catalog, before, inputKeys, 
           field="steps"
           extraError={switchError}
           onChange={(steps) => {
-            setSwitchError(undefined);
+            clearSwitchError();
             onChange({ ...step, steps });
           }}
           hint={
@@ -1105,26 +1048,16 @@ export function WorkflowFields({ step, uid, issues, catalog, before, inputKeys, 
   const i = note(issues, "inputs");
   const parsedInputs = parseArgs(step.inputs);
 
-  const [mode, setMode] = useState<Mode>(() => (parsedInputs !== null ? "visual" : "json"));
-  const [switchError, setSwitchError] = useState<string | undefined>();
   const [rows, setRows] = useState<ObjRow[]>(() => (parsedInputs ? objectToRows(parsedInputs) : []));
-
-  const switchMode = (nextMode: Mode) => {
-    if (nextMode === mode) return;
-    if (nextMode === "json") {
-      setSwitchError(undefined);
-      setMode("json");
-      return;
-    }
-    const check = parseArgs(step.inputs);
-    if (check === null) {
-      setSwitchError(tr("workflows.json_switch_error"));
-      return;
-    }
-    setRows(objectToRows(check));
-    setSwitchError(undefined);
-    setMode("visual");
-  };
+  const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
+    initialVisual: () => parsedInputs !== null,
+    canEnterVisual: () => {
+      const check = parseArgs(step.inputs);
+      if (check === null) return { ok: false, error: tr("workflows.json_switch_error") };
+      setRows(objectToRows(check));
+      return { ok: true };
+    },
+  });
 
   const updateRows = (nextRows: ObjRow[]) => {
     setRows(nextRows);
@@ -1159,15 +1092,7 @@ export function WorkflowFields({ step, uid, issues, catalog, before, inputKeys, 
 
       <div className="step-section-head">
         <span className="field-label">{tr("workflows.input_sotto_workflow")}</span>
-        <Segmented
-          label={tr("ui.mode_editor")}
-          value={mode}
-          onChange={switchMode}
-          options={[
-            { id: "visual", label: tr("ui.mode_visual") },
-            { id: "json", label: tr("ui.mode_json") },
-          ]}
-        />
+        <VisualJsonModeToggle value={mode} onChange={switchMode} />
       </div>
 
       {mode === "visual" && parsedInputs !== null ? (
@@ -1202,7 +1127,7 @@ export function WorkflowFields({ step, uid, issues, catalog, before, inputKeys, 
             spellCheck={false}
             value={step.inputs}
             onChange={(e) => {
-              setSwitchError(undefined);
+              clearSwitchError();
               onChange({ ...step, inputs: e.target.value });
             }}
             aria-invalid={!!(switchError ?? i.error)}

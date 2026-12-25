@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
 import type { McpServer, ToolInfo } from "../../shared/api/types";
 import { t as tr } from "../../shared/i18n";
-import { ignoreNotFound } from "../../shared/lib/errors";
+import { errorMessage, ignoreNotFound } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 export function useTools() {
@@ -41,8 +41,9 @@ export function useSetToolsEnabled() {
       );
       return { previous };
     },
-    onError: (_e, _v, ctx) => {
+    onError: (err, _v, ctx) => {
       if (ctx?.previous) qc.setQueryData(qk.tools(), ctx.previous);
+      toast(errorMessage(err), "crit");
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: qk.tools() }),
   });

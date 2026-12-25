@@ -8,10 +8,14 @@
 #      - apps/desktop/src-tauri/tauri.conf.json (.version)
 #      - apps/desktop/package.json (.version)
 #      - apps/ui/package.json (.version)
-#   2. When RELEASE_TAG is non-empty, it starts with `v` and matches `v<version>`.
-#   3. When RELEASE_TAG is non-empty and CHECK_RELEASE_NOTES is enabled (default: true),
+#   2. Store build numbers in apps/desktop/src-tauri/tauri.conf.json are valid and match:
+#      - bundle.android.versionCode (positive integer, rejecting booleans)
+#      - bundle.macOS.bundleVersion (positive integer string without leading zeros/whitespace)
+#      - bundle.iOS.bundleVersion (positive integer string without leading zeros/whitespace)
+#   3. When RELEASE_TAG is non-empty, it starts with `v` and matches `v<version>`.
+#   4. When RELEASE_TAG is non-empty and CHECK_RELEASE_NOTES is enabled (default: true),
 #      docs/release-notes/<RELEASE_TAG>.md exists and is not empty.
-#   4. When GITHUB_OUTPUT is set, appends `full=<version>` and `short=<version without -suffix>`.
+#   5. When GITHUB_OUTPUT is set, appends `full=<version>` and `short=<version without -suffix>`.
 #
 # Usage:
 #   scripts/ci/check-release-preflight.sh                  # manifest parity check (dry-run / PR)
@@ -30,6 +34,7 @@ run_preflight() {
   python3 - <<'PY'
 import json
 import os
+import re
 import sys
 import tomllib
 
@@ -40,6 +45,13 @@ MANIFESTS = [
     ("apps/desktop/package.json", "json", ("version",)),
     ("apps/ui/package.json", "json", ("version",)),
 ]
+TAURI_CONF_PATH = "apps/desktop/src-tauri/tauri.conf.json"
+STORE_BUILD_FIELDS = [
+    (("bundle", "android", "versionCode"), "int"),
+    (("bundle", "macOS", "bundleVersion"), "str"),
+    (("bundle", "iOS", "bundleVersion"), "str"),
+]
+POSITIVE_INT_STR_RE = re.compile(r"^[1-9][0-9]*$")
 
 
 def emit_error(msg: str) -> None:
@@ -92,6 +104,67 @@ def read_manifest_version(root: str, rel_path: str, kind: str, key_path: tuple[s
     return cur
 
 
+def validate_store_build_numbers(root: str):
+    full_path = os.path.join(root, TAURI_CONF_PATH)
+    if not os.path.isfile(full_path):
+        emit_error(f"Missing version manifest: {TAURI_CONF_PATH}")
+        return None
+    try:
+        with open(full_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception as exc:
+        emit_error(f"Failed to parse {TAURI_CONF_PATH}: {exc}")
+        return None
+
+    errors = 0
+    builds: list[tuple[str, str]] = []
+
+    for key_path, expected_type in STORE_BUILD_FIELDS:
+        dotted = ".".join(key_path)
+        cur = data
+        missing = False
+        for key in key_path:
+            if not isinstance(cur, dict) or key not in cur:
+                emit_error(f"Missing `{dotted}` in {TAURI_CONF_PATH}")
+                errors += 1
+                missing = True
+                break
+            cur = cur[key]
+        if missing:
+            continue
+
+        if expected_type == "int":
+            if isinstance(cur, bool) or not isinstance(cur, int) or cur <= 0:
+                emit_error(
+                    f"Invalid `{dotted}` value in {TAURI_CONF_PATH}: {cur!r} (expected a positive integer)"
+                )
+                errors += 1
+                continue
+            builds.append((dotted, str(cur)))
+        elif expected_type == "str":
+            if not isinstance(cur, str) or not POSITIVE_INT_STR_RE.fullmatch(cur):
+                emit_error(
+                    f"Invalid `{dotted}` value in {TAURI_CONF_PATH}: {cur!r} (expected a positive integer string without leading zeros or whitespace)"
+                )
+                errors += 1
+                continue
+            builds.append((dotted, cur))
+
+    if errors > 0:
+        return None
+
+    canonical_field, canonical_build = builds[0]
+    mismatches = [(field, val) for field, val in builds[1:] if val != canonical_build]
+    if mismatches:
+        for field, val in mismatches:
+            emit_error(
+                f"Store build number mismatch in {TAURI_CONF_PATH}: `{field}` is {val!r}, expected {canonical_build!r} (from `{canonical_field}`)"
+            )
+        return None
+
+    return canonical_build
+
+
 def main() -> int:
     root = os.environ.get("ROOT_DIR", ".")
     release_tag = os.environ.get("RELEASE_TAG", "")
@@ -124,6 +197,9 @@ def main() -> int:
         return 1
 
     unified_version = canonical_ver
+
+    if validate_store_build_numbers(root) is None:
+        return 1
 
     if release_tag != "":
         expected_tag = f"v{unified_version}"
@@ -193,6 +269,9 @@ write_fixture() {
   local v_tauri="$4"
   local v_desktop="$5"
   local v_ui="$6"
+  local b_android="${7:-5019}"
+  local b_macos=${8:-'"5019"'}
+  local b_ios=${9:-'"5019"'}
 
   mkdir -p \
     "$dir/apps/desktop/plugins/tauri-plugin-aiw-native" \
@@ -216,10 +295,28 @@ version = "$v_plugin"
 edition = "2021"
 EOF
 
+  local android_json="{}"
+  if [[ "$b_android" != "OMIT" ]]; then
+    android_json="{ \"versionCode\": $b_android }"
+  fi
+  local macos_json="{}"
+  if [[ "$b_macos" != "OMIT" ]]; then
+    macos_json="{ \"bundleVersion\": $b_macos }"
+  fi
+  local ios_json="{}"
+  if [[ "$b_ios" != "OMIT" ]]; then
+    ios_json="{ \"bundleVersion\": $b_ios }"
+  fi
+
   cat >"$dir/apps/desktop/src-tauri/tauri.conf.json" <<EOF
 {
   "productName": "AI Workspace Local",
-  "version": "$v_tauri"
+  "version": "$v_tauri",
+  "bundle": {
+    "android": $android_json,
+    "macOS": $macos_json,
+    "iOS": $ios_json
+  }
 }
 EOF
 
@@ -352,6 +449,76 @@ self_test() {
   printf '   \n\t\n' >"$case_empty_notes/docs/release-notes/v0.5.0-beta.16.md"
   assert_fail "empty release notes (whitespace)" "docs/release-notes/v0.5.0-beta.16.md" \
     env ROOT_DIR="$case_empty_notes" RELEASE_TAG="v0.5.0-beta.16" CHECK_RELEASE_NOTES="true" GITHUB_OUTPUT="" "$0"
+
+  # 11. Mismatched store build numbers (macOS and iOS diverge from Android)
+  local case_build_mismatch="$tmpdir/build_mismatch"
+  write_fixture "$case_build_mismatch" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    5019 '"5018"' '"5017"'
+  assert_fail "store build number mismatch (macOS)" "bundle.macOS.bundleVersion" \
+    env ROOT_DIR="$case_build_mismatch" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+  if ! grep -Fq -- "bundle.iOS.bundleVersion" "$err_file"; then
+    echo "FAIL (store build number mismatch): expected bundle.iOS.bundleVersion in stderr:" >&2
+    cat "$err_file" >&2
+    exit 1
+  fi
+
+  # 12. Missing store build number fields
+  local case_missing_android="$tmpdir/missing_android_build"
+  write_fixture "$case_missing_android" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    OMIT '"5019"' '"5019"'
+  assert_fail "missing bundle.android.versionCode" "Missing \`bundle.android.versionCode\`" \
+    env ROOT_DIR="$case_missing_android" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  local case_missing_macos="$tmpdir/missing_macos_build"
+  write_fixture "$case_missing_macos" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    5019 OMIT '"5019"'
+  assert_fail "missing bundle.macOS.bundleVersion" "Missing \`bundle.macOS.bundleVersion\`" \
+    env ROOT_DIR="$case_missing_macos" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  local case_missing_ios="$tmpdir/missing_ios_build"
+  write_fixture "$case_missing_ios" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    5019 '"5019"' OMIT
+  assert_fail "missing bundle.iOS.bundleVersion" "Missing \`bundle.iOS.bundleVersion\`" \
+    env ROOT_DIR="$case_missing_ios" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  # 13. Boolean android versionCode (Python bool is a subclass of int)
+  local case_bool_android="$tmpdir/bool_android_build"
+  write_fixture "$case_bool_android" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    true '"1"' '"1"'
+  assert_fail "boolean bundle.android.versionCode" "Invalid \`bundle.android.versionCode\`" \
+    env ROOT_DIR="$case_bool_android" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  # 14. Non-positive and string android versionCode
+  local case_zero_android="$tmpdir/zero_android_build"
+  write_fixture "$case_zero_android" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    0 '"0"' '"0"'
+  assert_fail "zero bundle.android.versionCode" "Invalid \`bundle.android.versionCode\`" \
+    env ROOT_DIR="$case_zero_android" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  local case_str_android="$tmpdir/str_android_build"
+  write_fixture "$case_str_android" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    '"5019"' '"5019"' '"5019"'
+  assert_fail "string bundle.android.versionCode" "Invalid \`bundle.android.versionCode\`" \
+    env ROOT_DIR="$case_str_android" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  # 15. Non-numeric, leading-zero, and whitespace Apple bundleVersion values
+  local case_alpha_macos="$tmpdir/alpha_macos_build"
+  write_fixture "$case_alpha_macos" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    5019 '"abc"' '"5019"'
+  assert_fail "non-numeric bundle.macOS.bundleVersion" "Invalid \`bundle.macOS.bundleVersion\`" \
+    env ROOT_DIR="$case_alpha_macos" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  local case_leading_zero="$tmpdir/leading_zero_ios_build"
+  write_fixture "$case_leading_zero" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    5019 '"5019"' '"05019"'
+  assert_fail "leading zero in bundle.iOS.bundleVersion" "Invalid \`bundle.iOS.bundleVersion\`" \
+    env ROOT_DIR="$case_leading_zero" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
+
+  local case_ws_macos="$tmpdir/ws_macos_build"
+  write_fixture "$case_ws_macos" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" "0.5.0-beta.16" \
+    5019 '" 5019"' '"5019"'
+  assert_fail "whitespace in bundle.macOS.bundleVersion" "Invalid \`bundle.macOS.bundleVersion\`" \
+    env ROOT_DIR="$case_ws_macos" RELEASE_TAG="" CHECK_RELEASE_NOTES="false" GITHUB_OUTPUT="" "$0"
 
   echo "check-release-preflight: self-test ok"
 }

@@ -18,3 +18,26 @@
   margin: 0;
   padding: 0;
 }
+.dev-ram-heading {
+  gap: var(--space-2);
+  align-items: center;
+}
+.dev-live-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.dev-vram-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 112px;
+  text-align: left;
+}

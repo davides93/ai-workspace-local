@@ -172,17 +172,17 @@ async fn edit_regenerate_and_retry_preserve_stored_web_search_off_when_omitted()
     let user_id = msgs.iter().find(|m| m.role == "user").unwrap().id.clone();
 
     // 1) Edit omitting web_search preserves Off.
-    let run2 = e.edit_message(&s.id, &user_id, "domanda modificata".into(), None, None, None).await.unwrap();
+    let run2 = e.edit_message(&s.id, &user_id, "domanda modificata".into(), None, None, vec![], None).await.unwrap();
     wait_finished(&e, &run2).await;
 
     // 2) Regenerate omitting web_search preserves Off.
     let msgs = e.messages(&s.id).unwrap();
     let assistant_id = msgs.iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
-    let run3 = e.regenerate_message(&s.id, &assistant_id, None, None, None).await.unwrap();
+    let run3 = e.regenerate_message(&s.id, &assistant_id, None, None, vec![], None).await.unwrap();
     wait_finished(&e, &run3).await;
 
     // 3) Retry omitting web_search preserves Off.
-    let run4 = e.retry_run(&s.id, None, None, None).await.unwrap();
+    let run4 = e.retry_run(&s.id, None, None, vec![], None).await.unwrap();
     wait_finished(&e, &run4).await;
 
     let reqs = backend.requests.lock().unwrap();
@@ -214,23 +214,23 @@ async fn edit_regenerate_and_retry_honor_explicit_web_search_off_override() {
     let user_id = msgs.iter().find(|m| m.role == "user").unwrap().id.clone();
 
     // Edit with explicit Off hides web_search.
-    let run2 = e.edit_message(&s.id, &user_id, "domanda 2".into(), None, Some(WebSearchMode::Off), None).await.unwrap();
+    let run2 = e.edit_message(&s.id, &user_id, "domanda 2".into(), None, Some(WebSearchMode::Off), vec![], None).await.unwrap();
     wait_finished(&e, &run2).await;
 
     // Regenerate with explicit On re-enables web_search.
     let msgs = e.messages(&s.id).unwrap();
     let assistant_id = msgs.iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
-    let run3 = e.regenerate_message(&s.id, &assistant_id, None, Some(WebSearchMode::On), None).await.unwrap();
+    let run3 = e.regenerate_message(&s.id, &assistant_id, None, Some(WebSearchMode::On), vec![], None).await.unwrap();
     wait_finished(&e, &run3).await;
 
     // Regenerate with explicit Off hides web_search again.
     let msgs = e.messages(&s.id).unwrap();
     let assistant_id = msgs.iter().rev().find(|m| m.role == "assistant").unwrap().id.clone();
-    let run4 = e.regenerate_message(&s.id, &assistant_id, None, Some(WebSearchMode::Off), None).await.unwrap();
+    let run4 = e.regenerate_message(&s.id, &assistant_id, None, Some(WebSearchMode::Off), vec![], None).await.unwrap();
     wait_finished(&e, &run4).await;
 
     // Retry with explicit Off keeps web_search hidden.
-    let run5 = e.retry_run(&s.id, None, Some(WebSearchMode::Off), None).await.unwrap();
+    let run5 = e.retry_run(&s.id, None, Some(WebSearchMode::Off), vec![], None).await.unwrap();
     wait_finished(&e, &run5).await;
 
     let reqs = backend.requests.lock().unwrap();

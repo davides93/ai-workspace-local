@@ -431,6 +431,36 @@ describe("HttpTransport turn edit, regenerate, retry and versions", () => {
     expect(JSON.parse(calls[2].body!)).toEqual({ web_search: "off" });
     expect(JSON.parse(calls[3].body!)).toEqual({});
   });
+
+  it("serializes optional web_search and knowledge_collections on edit, regenerate, and retry", async () => {
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({
+        method: init.method ?? "GET",
+        url: url.replace("http://h/api", ""),
+        body: init.body as string | undefined,
+      });
+      return new Response(JSON.stringify({ run_id: "r" }), { status: 200 });
+    });
+    const t = new HttpTransport("http://h", "tok");
+    await t.editMessage("s 1", "m/1", "testo", "deep", "on", ["kb_1", "kb_2"]);
+    await t.regenerateMessage("s 1", "m/2", undefined, "off", ["kb_1"]);
+    await t.retryRun("s 1", "auto", "on", []);
+    expect(JSON.parse(calls[0].body!)).toEqual({
+      content: "testo",
+      thinking: "deep",
+      web_search: "on",
+      knowledge_collections: ["kb_1", "kb_2"],
+    });
+    expect(JSON.parse(calls[1].body!)).toEqual({
+      web_search: "off",
+      knowledge_collections: ["kb_1"],
+    });
+    expect(JSON.parse(calls[2].body!)).toEqual({
+      thinking: "auto",
+      web_search: "on",
+    });
+  });
 });
 
 describe("HttpTransport memories", () => {
@@ -654,6 +684,23 @@ describe("HttpTransport.subscribeRun", () => {
     expect(statuses.at(-1)).toBe("reconnecting");
     vi.advanceTimersByTime(10_000);
     expect(FakeEventSource.instances).toHaveLength(RUN_STREAM_MAX_EMPTY_CLOSES + 1);
+  });
+
+  it("opens immediately with ?after=<afterSeq>, filters older events, and reports delivered seqs via onSeq", () => {
+    const got: AgEvent[] = [];
+    const seqs: number[] = [];
+    new HttpTransport("", null).subscribeRun("run_resume", (e) => got.push(e), {
+      afterSeq: 4,
+      onSeq: (seq) => seqs.push(seq),
+    });
+    const es = FakeEventSource.instances[0];
+    expect(es.url).toBe("/api/runs/run_resume/events?after=4");
+    es.emit(3, text("old1"));
+    es.emit(4, text("old2"));
+    es.emit(5, text("new1"));
+    es.emit(6, text("new2"));
+    expect(seqs).toEqual([5, 6]);
+    expect(got).toHaveLength(2);
   });
 });
 
@@ -892,7 +939,9 @@ describe("HttpTransport channels and mail accounts", () => {
       expect((e as ApiError).status).toBe(403);
       expect((e as ApiError).code).toBe("cloud_egress_blocked");
       expect((e as ApiError).params).toEqual({ runtime_id: "remote-openai" });
-      expect((e as ApiError).message).toBe("Remote cloud models are blocked");
+      expect((e as ApiError).message).toBe(
+        "Remote cloud models are blocked (Settings → Privacy → Local only): choose a local model or allow remote models to use remote-openai.",
+      );
     }
     expect(seenHeaders[0]["Accept-Language"]).toBe("en");
     forceLocale("it");

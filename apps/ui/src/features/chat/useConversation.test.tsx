@@ -1,8 +1,12 @@
-import { act, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../../shared/api/http";
 import { MockTransport } from "../../shared/api/mock";
-import type { AgEvent, WebSearchMode } from "../../shared/api/types";
+import type { AgEvent, ChatMessage, SessionImage, TurnVersionsResponse, WebSearchMode } from "../../shared/api/types";
 import { renderIn } from "../../test-utils/render";
+import { TeachChat } from "../teach/components/TeachChat";
+import { forgetSessionImages, rememberImage } from "./model/imageCache";
 import { useConversation } from "./useConversation";
 
 type ConvValue = ReturnType<typeof useConversation>;
@@ -11,16 +15,32 @@ function Harness({
   sessionId,
   onEvent,
   webSearch,
+  onGone,
   onCommit,
 }: {
   sessionId: string | null;
   onEvent?: (e: AgEvent) => void;
   webSearch?: WebSearchMode;
+  onGone?: (sessionId: string) => void;
   onCommit: (value: ConvValue) => void;
 }) {
-  const value = useConversation(sessionId, { onEvent, webSearch });
+  const value = useConversation(sessionId, {
+    ...(onEvent ? { onEvent } : {}),
+    ...(webSearch ? { webSearch } : {}),
+    ...(onGone ? { onGone } : {}),
+  });
   onCommit(value);
   return null;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
 }
 
 function createControllableTransport() {
@@ -267,5 +287,356 @@ describe("useConversation webSearch forwarding on re-runs", () => {
       await latest3.retryRun();
     });
     expect(retrySpy).toHaveBeenCalledWith("ses_pdf", undefined, "off");
+  });
+});
+
+function sampleToolHistory(): ChatMessage[] {
+  return [
+    { id: "m_u1", role: "user", content: "Open the page", created_at: "2026-01-01T00:00:00Z" },
+    {
+      id: "m_a1",
+      role: "assistant",
+      content: "",
+      tool_calls: [{ id: "tc_1", name: "browser_open", arguments: '{"url":"https://example.com"}' }],
+      created_at: "2026-01-01T00:00:01Z",
+    },
+    { id: "m_t1", role: "tool", tool_call_id: "tc_1", content: "ok", created_at: "2026-01-01T00:00:02Z" },
+    { id: "m_a2", role: "assistant", content: "Page opened.", created_at: "2026-01-01T00:00:03Z" },
+  ];
+}
+
+describe("useConversation parallel session open & progressive image hydration", () => {
+  const touchedSessions = new Set<string>();
+  const track = (sid: string) => {
+    touchedSessions.add(sid);
+    return sid;
+  };
+
+  afterEach(() => {
+    for (const sid of touchedSessions) forgetSessionImages(sid);
+    touchedSessions.clear();
+  });
+
+  it("dispatches all four session-open fetches concurrently and marks history ready while sessionImages is still pending", async () => {
+    const sid = track("ses_parallel_slow_images");
+    const api = new MockTransport();
+    const msgsDef = deferred<ChatMessage[]>();
+    const activeRunDef = deferred<string | null>();
+    const versionsDef = deferred<Record<string, TurnVersionsResponse>>();
+    const imagesDef = deferred<SessionImage[]>();
+
+    api.messages = vi.fn(() => msgsDef.promise);
+    api.activeRun = vi.fn(() => activeRunDef.promise);
+    api.sessionVersions = vi.fn(() => versionsDef.promise);
+    api.sessionImages = vi.fn(() => imagesDef.promise);
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId={sid}
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+    );
+
+    // All four independent requests must start without waiting for messages to settle.
+    await waitFor(() => {
+      expect(api.messages).toHaveBeenCalledWith(sid);
+      expect(api.activeRun).toHaveBeenCalledWith(sid);
+      expect(api.sessionVersions).toHaveBeenCalledWith(sid);
+      expect(api.sessionImages).toHaveBeenCalledWith(sid);
+    });
+    expect(latest.history.status).toBe("loading");
+
+    // Resolving messages alone must unlock ready state and render transcript rows.
+    await act(async () => {
+      msgsDef.resolve(sampleToolHistory());
+    });
+    await waitFor(() => {
+      expect(latest.history.status).toBe("ready");
+      expect(latest.readySessionId).toBe(sid);
+    });
+    expect(latest.items.map((i) => i.kind)).toEqual(["user", "tool", "text"]);
+    expect(latest.items[1]).toMatchObject({ kind: "tool", id: "tc_1" });
+    expect((latest.items[1] as Extract<(typeof latest.items)[number], { kind: "tool" }>).images).toBeUndefined();
+
+    // Versions resolve independently after ready.
+    const versionsPayload: Record<string, TurnVersionsResponse> = {
+      m_a2: { anchor_message_id: "m_u1", active_index: 1, total: 2, versions: [] },
+    };
+    await act(async () => {
+      versionsDef.resolve(versionsPayload);
+      activeRunDef.resolve(null);
+    });
+    await waitFor(() => expect(latest.versions).toEqual(versionsPayload));
+
+    // When sessionImages finally resolves, tool card receives its screenshot in place.
+    await act(async () => {
+      imagesDef.resolve([{ run_id: "r1", toolCallId: "tc_1", mime: "image/png", data: "BASE64_SHOT_1" }]);
+    });
+    await waitFor(() => {
+      expect(latest.items[1]).toMatchObject({
+        kind: "tool",
+        id: "tc_1",
+        images: [{ mime: "image/png", data: "BASE64_SHOT_1" }],
+      });
+    });
+  });
+
+  it("hydrates screenshots in place without losing live events or duplicating already-cached images", async () => {
+    const sid = track("ses_hydrate_with_live_events");
+    rememberImage(sid, "tc_1", { mime: "image/png", data: "CACHED_SHOT" });
+
+    const api = new MockTransport();
+    const msgsDef = deferred<ChatMessage[]>();
+    const activeRunDef = deferred<string | null>();
+    const versionsDef = deferred<Record<string, TurnVersionsResponse>>();
+    const imagesDef = deferred<SessionImage[]>();
+    let listener: ((e: AgEvent) => void) | null = null;
+
+    api.messages = vi.fn(() => msgsDef.promise);
+    api.activeRun = vi.fn(() => activeRunDef.promise);
+    api.sessionVersions = vi.fn(() => versionsDef.promise);
+    api.sessionImages = vi.fn(() => imagesDef.promise);
+    api.subscribeRun = vi.fn((_runId: string, onEvent: (e: AgEvent) => void) => {
+      listener = onEvent;
+      return () => {
+        if (listener === onEvent) listener = null;
+        return true;
+      };
+    });
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId={sid}
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+    );
+
+    // Resolve activeRun BEFORE messages to verify attach does not race ahead of initial history seed.
+    await act(async () => {
+      activeRunDef.resolve("run_live_1");
+      versionsDef.resolve({});
+    });
+    expect(api.subscribeRun).not.toHaveBeenCalled();
+
+    // Now resolve messages: cached image appears immediately and active run attaches while sessionImages is still pending.
+    await act(async () => {
+      msgsDef.resolve(sampleToolHistory());
+    });
+    await waitFor(() => {
+      expect(latest.history.status).toBe("ready");
+      expect(latest.running).toBe(true);
+      expect(latest.runId).toBe("run_live_1");
+    });
+    expect(latest.items[1]).toMatchObject({
+      kind: "tool",
+      id: "tc_1",
+      images: [{ mime: "image/png", data: "CACHED_SHOT" }],
+    });
+
+    // Live stream appends a new assistant text row while sessionImages is still in flight.
+    act(() => {
+      listener?.({ type: "TEXT_MESSAGE_START", messageId: "m_live", role: "assistant" });
+      listener?.({ type: "TEXT_MESSAGE_CONTENT", messageId: "m_live", delta: "Streaming reply" });
+    });
+    await waitFor(() => {
+      expect(latest.items.some((i) => i.kind === "text" && i.id === "m_live" && i.text === "Streaming reply")).toBe(
+        true,
+      );
+    });
+
+    // Late sessionImages resolves with both the cached shot and a second shot: patches tool card in place,
+    // deduplicates CACHED_SHOT, and preserves the live streaming row.
+    await act(async () => {
+      imagesDef.resolve([
+        { run_id: "r1", toolCallId: "tc_1", mime: "image/png", data: "CACHED_SHOT" },
+        { run_id: "r1", toolCallId: "tc_1", mime: "image/png", data: "LATE_SHOT" },
+      ]);
+    });
+    await waitFor(() => {
+      expect(latest.items[1]).toMatchObject({
+        kind: "tool",
+        id: "tc_1",
+        images: [
+          { mime: "image/png", data: "CACHED_SHOT" },
+          { mime: "image/png", data: "LATE_SHOT" },
+        ],
+      });
+    });
+    expect(latest.items.some((i) => i.kind === "text" && i.id === "m_live" && i.text === "Streaming reply")).toBe(true);
+  });
+
+  it("ignores stale responses from a prior session during rapid session switches", async () => {
+    const sidA = track("ses_rapid_a");
+    const sidB = track("ses_rapid_b");
+    const api = new MockTransport();
+
+    const aMsgs = deferred<ChatMessage[]>();
+    const aRun = deferred<string | null>();
+    const aVersions = deferred<Record<string, TurnVersionsResponse>>();
+    const aImages = deferred<SessionImage[]>();
+
+    const bMsgs = deferred<ChatMessage[]>();
+    const bRun = deferred<string | null>();
+    const bVersions = deferred<Record<string, TurnVersionsResponse>>();
+    const bImages = deferred<SessionImage[]>();
+
+    api.messages = vi.fn((sid: string) => (sid === sidA ? aMsgs.promise : bMsgs.promise));
+    api.activeRun = vi.fn((sid: string) => (sid === sidA ? aRun.promise : bRun.promise));
+    api.sessionVersions = vi.fn((sid: string) => (sid === sidA ? aVersions.promise : bVersions.promise));
+    api.sessionImages = vi.fn((sid: string) => (sid === sidA ? aImages.promise : bImages.promise));
+    api.subscribeRun = vi.fn(() => () => true);
+
+    let latest!: ConvValue;
+    const onCommit = (v: ConvValue) => {
+      latest = v;
+    };
+
+    const { rerender } = renderIn(<Harness sessionId={sidA} onCommit={onCommit} />, api);
+    await waitFor(() => expect(api.messages).toHaveBeenCalledWith(sidA));
+
+    // Rapidly switch to sidB before any of sidA's requests resolve.
+    rerender(<Harness sessionId={sidB} onCommit={onCommit} />);
+    await waitFor(() => expect(api.messages).toHaveBeenCalledWith(sidB));
+
+    // Resolve sidB first.
+    await act(async () => {
+      bMsgs.resolve([{ id: "b_u1", role: "user", content: "Session B message", created_at: "2026-01-01T00:00:00Z" }]);
+      bRun.resolve(null);
+      bVersions.resolve({ b_u1: { anchor_message_id: "b_u1", active_index: 0, total: 1, versions: [] } });
+      bImages.resolve([]);
+    });
+    await waitFor(() => {
+      expect(latest.history.status).toBe("ready");
+      expect(latest.readySessionId).toBe(sidB);
+      expect(latest.items).toEqual([{ kind: "user", id: "b_u1", text: "Session B message" }]);
+    });
+
+    // Now resolve all stale sidA promises: none may overwrite sidB's state.
+    await act(async () => {
+      aMsgs.resolve(sampleToolHistory());
+      aRun.resolve("run_stale_a");
+      aVersions.resolve({ m_a2: { anchor_message_id: "m_u1", active_index: 1, total: 3, versions: [] } });
+      aImages.resolve([{ run_id: "r_a", toolCallId: "tc_1", mime: "image/png", data: "STALE_IMG" }]);
+    });
+
+    expect(latest.readySessionId).toBe(sidB);
+    expect(latest.items).toEqual([{ kind: "user", id: "b_u1", text: "Session B message" }]);
+    expect(latest.versions).toEqual({
+      b_u1: { anchor_message_id: "b_u1", active_index: 0, total: 1, versions: [] },
+    });
+    expect(latest.runId).toBeNull();
+    expect(api.subscribeRun).not.toHaveBeenCalled();
+  });
+
+  it("handles 404 and non-404 errors on messages without attaching an active run", async () => {
+    const sidGone = track("ses_404");
+    const sidErr = track("ses_500");
+    const api = new MockTransport();
+    const onGone = vi.fn();
+
+    const activeRunDef = deferred<string | null>();
+    api.messages = vi.fn(async (sid: string) => {
+      if (sid === sidGone) throw new ApiError(404, "not found");
+      throw new ApiError(500, "internal error");
+    });
+    api.activeRun = vi.fn(() => activeRunDef.promise);
+    api.sessionVersions = vi.fn(async () => ({}));
+    api.sessionImages = vi.fn(async () => []);
+    api.subscribeRun = vi.fn(() => () => true);
+
+    let latest!: ConvValue;
+    const onCommit = (v: ConvValue) => {
+      latest = v;
+    };
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = renderIn(<Harness sessionId={sidGone} onGone={onGone} onCommit={onCommit} />, api, client);
+    await waitFor(() => expect(onGone).toHaveBeenCalledWith(sidGone));
+
+    await act(async () => {
+      activeRunDef.resolve("run_should_not_attach");
+    });
+    expect(api.subscribeRun).not.toHaveBeenCalled();
+
+    rerender(<Harness sessionId={sidErr} onGone={onGone} onCommit={onCommit} />);
+    await waitFor(() => expect(latest.history.status).toBe("error"));
+    expect(api.subscribeRun).not.toHaveBeenCalled();
+  });
+
+  it("keeps conversation open working when secondary fetches fail", async () => {
+    const sid = track("ses_secondary_failures");
+    const api = new MockTransport();
+
+    api.messages = vi.fn(
+      async (): Promise<ChatMessage[]> => [
+        { id: "u1", role: "user", content: "Still opens", created_at: "2026-01-01T00:00:00Z" },
+      ],
+    );
+    api.activeRun = vi.fn(async () => {
+      throw new Error("activeRun boom");
+    });
+    api.sessionVersions = vi.fn(async () => {
+      throw new Error("versions boom");
+    });
+    api.sessionImages = vi.fn(async () => {
+      throw new Error("images boom");
+    });
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId={sid}
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+    );
+
+    await waitFor(() => {
+      expect(latest.history.status).toBe("ready");
+      expect(latest.readySessionId).toBe(sid);
+    });
+    expect(latest.items).toEqual([{ kind: "user", id: "u1", text: "Still opens" }]);
+    expect(latest.versions).toEqual({});
+    expect(latest.runId).toBeNull();
+  });
+
+  it("unlocks TeachChat composer and suggestion buttons as soon as messages resolves while sessionImages is pending", async () => {
+    const sid = track("ses_teach_ready");
+    const api = new MockTransport();
+    const msgsDef = deferred<ChatMessage[]>();
+    const imagesDef = deferred<SessionImage[]>();
+
+    api.messages = vi.fn(() => msgsDef.promise);
+    api.activeRun = vi.fn(async () => null);
+    api.sessionVersions = vi.fn(async () => ({}));
+    api.sessionImages = vi.fn(() => imagesDef.promise);
+
+    renderIn(<TeachChat sessionId={sid} />, api);
+
+    const textbox = screen.getByRole("textbox") as HTMLTextAreaElement;
+    expect(textbox.disabled).toBe(true);
+
+    await act(async () => {
+      msgsDef.resolve([]);
+    });
+
+    await waitFor(() => {
+      expect(textbox.disabled).toBe(false);
+    });
+    const suggestionButtons = screen.getAllByRole("button").filter((b) => b.closest(".ws-suggestions"));
+    expect(suggestionButtons.length).toBeGreaterThan(0);
+    for (const btn of suggestionButtons) {
+      expect((btn as HTMLButtonElement).disabled).toBe(false);
+    }
   });
 });
