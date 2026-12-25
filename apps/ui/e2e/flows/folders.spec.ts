@@ -28,9 +28,11 @@ test.describe("allowed folders", () => {
     await expect(list).toContainText("Documenti");
 
     await panel.getByRole("button", { name: "Togli «Download»" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Togli" }).click();
     await expect(list.getByRole("listitem")).toHaveCount(1);
     await expect(list).not.toContainText("Download");
     await panel.getByRole("button", { name: "Togli «Documenti»" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Togli" }).click();
     await expect(panel.getByTestId("folders-empty")).toContainText("Nessuna cartella consentita");
     await expect(panel.getByRole("button", { name: "Aggiungi cartelle…" })).toBeEnabled();
   });

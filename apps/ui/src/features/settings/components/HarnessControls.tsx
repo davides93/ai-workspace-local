@@ -1,7 +1,9 @@
 import { useState } from "react";
 import type { ConfigView } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
-import { Button, Pill } from "../../../shared/ui";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
+import { isCloudModelsBlocked } from "../../../shared/lib/routing";
+import { Button, LiveStatus, Pill } from "../../../shared/ui";
 import { useProactiveTick } from "../../inbox/api";
 import type { WritableLayer } from "../model/config";
 import { HarnessVersions } from "./HarnessVersions";
@@ -21,11 +23,21 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
   const mode = values["routing.mode"] ?? "local_only";
   const level = values["proactive.level"] ?? "off";
   const local = mode === "local_only";
-  const restricted = values["privacy.allow_cloud_models"] === false || values["privacy.local_only"] === true;
+  const restricted = isCloudModelsBlocked(view);
   const busy = pending || tick.isPending;
   const result = tick.data;
+  const resultText = result
+    ? [
+        result.reason ?? result.model_skipped ?? t("settings.h_count", { count: result.proposals.length }),
+        result.delegated_to,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  const tickAnnouncement = useLiveAnnouncement(tick.isPending ? "" : resultText, { delay: 0 });
   return (
     <div className="panel set-bg" id="harness">
+      <LiveStatus message={tickAnnouncement.message} />
       <h3 className="set-bg-title">Harness 2 · {t("settings.assistente_proattivo")}</h3>
       <p className="set-bg-line">
         <Pill tone={local || restricted ? "ok" : "info"}>
@@ -59,13 +71,13 @@ export function HarnessControls({ view, layer, pending, commit }: Props) {
       </div>
       {restricted && <p className="set-hint">{t("settings.h_restricted")}</p>}
       {result && (
-        <p role="status" className="set-bg-line">
+        <p className="set-bg-line">
           {result.reason ?? result.model_skipped ?? t("settings.h_count", { count: result.proposals.length })}
           {result.delegated_to && <Pill>{result.delegated_to}</Pill>}
         </p>
       )}
-      <details onToggle={(event) => setVersionsOpen(event.currentTarget.open)}>
-        <summary>{t("settings.h_versions")}</summary>
+      <details className="hv-details" onToggle={(event) => setVersionsOpen(event.currentTarget.open)}>
+        <summary className="hv-summary">{t("settings.h_versions")}</summary>
         {versionsOpen && <HarnessVersions />}
       </details>
     </div>

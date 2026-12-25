@@ -2,9 +2,11 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { KbCollection } from "../../../shared/api/types";
+import type { KbCollection, SavedPrompt } from "../../../shared/api/types";
 import type { VoiceController } from "../useVoice";
-import { Composer } from "./Composer";
+import { Composer, PROMPTS_BUTTON_ID } from "./Composer";
+import { PROMPTS_PANEL_ID } from "./PromptLibraryDrawer";
+import type { SlashPromptItem } from "./SlashCommandPopover";
 
 // Dictation in the simple interface is a labelled button; in the developer interface it stays the bare microphone icon.
 const voice = {
@@ -185,6 +187,10 @@ const sampleCollections: KbCollection[] = [
     documents: 3,
     chunks: 12,
     embedded_chunks: 12,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_2",
@@ -194,6 +200,10 @@ const sampleCollections: KbCollection[] = [
     documents: 5,
     chunks: 20,
     embedded_chunks: 20,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
   {
     id: "col_3",
@@ -203,6 +213,10 @@ const sampleCollections: KbCollection[] = [
     documents: 1,
     chunks: 4,
     embedded_chunks: 4,
+    chunk_size: 1200,
+    chunk_overlap: 150,
+    top_k: 5,
+    min_similarity: 0.25,
   },
 ];
 
@@ -593,5 +607,181 @@ describe("Composer web search toggle", () => {
     expect(btn).toBeDisabled();
     expect(btn).toHaveAttribute("aria-pressed", "false");
     expect(btn).toHaveAttribute("title", "Ricerca web disattivata in Solo locale");
+  });
+
+  it("locks the developer mode web search selector to off with the privacy reason tooltip", () => {
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple={false}
+        webSearch={{
+          value: "auto",
+          onChange: vi.fn(),
+          disabled: true,
+          disabledReason: "Ricerca web disattivata in modalità privacy «Rigorosa».",
+        }}
+      />,
+    );
+    const select = screen.getByRole("combobox", { name: "Ricerca web" });
+    expect(select).toBeDisabled();
+    expect(select).toHaveValue("off");
+    expect(select.closest("label")).toHaveAttribute("title", "Ricerca web disattivata in modalità privacy «Rigorosa».");
+  });
+});
+
+const sampleSavedPrompts: SavedPrompt[] = [
+  {
+    id: "prm_1",
+    slug: "riassumi",
+    title: "Riassunto esecutivo",
+    description: "Sintetizza in punti chiave",
+    body: "Riassumi {{documento}}",
+    tags: ["pdf"],
+    pinned: true,
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: "prm_2",
+    slug: "traduci",
+    title: "Traduci in inglese",
+    description: "",
+    body: "Traduci in inglese il testo seguente",
+    tags: [],
+    pinned: false,
+    updated_at: "2026-01-02T00:00:00Z",
+  },
+];
+
+const sampleSlashPrompts: SlashPromptItem[] = sampleSavedPrompts.map((prompt) => ({
+  kind: "saved",
+  key: `saved:${prompt.id}`,
+  slug: prompt.slug,
+  title: prompt.title,
+  description: prompt.description,
+  varCount: prompt.body.includes("{{") ? 1 : 0,
+  prompt,
+}));
+
+function SlashHarness({
+  onSelectSlashPrompt = vi.fn(),
+  promptsOpen = false,
+  onOpenPrompts = vi.fn(),
+}: {
+  onSelectSlashPrompt?: (item: SlashPromptItem) => void;
+  promptsOpen?: boolean;
+  onOpenPrompts?: () => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <div>
+      <Composer
+        value={value}
+        onChange={setValue}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={null}
+        onOpenPrompts={onOpenPrompts}
+        promptsOpen={promptsOpen}
+        slashPrompts={sampleSlashPrompts}
+        onSelectSlashPrompt={(item) => onSelectSlashPrompt(item)}
+      />
+      <button type="button">Fuori</button>
+    </div>
+  );
+}
+
+describe("Composer slash command combobox and Prompts button accessibility", () => {
+  it("applies combobox ARIA on / trigger, keeps footer outside listbox, sets option ids and tabIndex=-1, and clears on Escape", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<SlashHarness />);
+
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" });
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+    expect(textarea).not.toHaveAttribute("aria-expanded");
+    expect(textarea).not.toHaveAttribute("aria-controls");
+    expect(textarea).not.toHaveAttribute("aria-activedescendant");
+
+    await user.type(textarea, "/");
+
+    const listbox = screen.getByRole("listbox", { name: "Suggerimenti comandi slash" });
+    expect(listbox).toHaveClass("ws-slash-list");
+    expect(listbox.id).toBeTruthy();
+
+    // Footer must live outside the listbox so listbox only contains option elements.
+    const footer = container.querySelector(".ws-slash-footer");
+    expect(footer).not.toBeNull();
+    expect(listbox.contains(footer)).toBe(false);
+
+    const options = within(listbox).getAllByRole("option");
+    expect(options).toHaveLength(2);
+    for (const opt of options) {
+      expect(opt.id).toBeTruthy();
+      expect(opt).toHaveAttribute("tabindex", "-1");
+    }
+
+    expect(textarea).toHaveAttribute("role", "combobox");
+    expect(textarea).toHaveAttribute("aria-autocomplete", "list");
+    expect(textarea).toHaveAttribute("aria-expanded", "true");
+    expect(textarea).toHaveAttribute("aria-controls", listbox.id);
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    await user.keyboard("{ArrowDown}");
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[1].id);
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{ArrowUp}");
+    expect(textarea).toHaveAttribute("aria-activedescendant", options[0].id);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull();
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+    expect(textarea).not.toHaveAttribute("aria-expanded");
+    expect(textarea).not.toHaveAttribute("aria-controls");
+    expect(textarea).not.toHaveAttribute("aria-activedescendant");
+  });
+
+  it("dismisses slash popover on outside mousedown and on blur outside the composer anchor", async () => {
+    const user = userEvent.setup();
+    render(<SlashHarness />);
+
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" });
+    await user.type(textarea, "/");
+    expect(screen.getByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeInTheDocument();
+
+    // Outside mousedown dismisses the popover.
+    fireEvent.mouseDown(screen.getByRole("button", { name: "Fuori" }));
+    expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull();
+    expect(textarea).not.toHaveAttribute("role", "combobox");
+
+    // Typing again reopens, then blurring out of composer anchor dismisses it.
+    await user.type(textarea, "r");
+    expect(screen.getByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeInTheDocument();
+
+    const outsideBtn = screen.getByRole("button", { name: "Fuori" });
+    fireEvent.blur(textarea, { relatedTarget: outsideBtn });
+    expect(screen.queryByRole("listbox", { name: "Suggerimenti comandi slash" })).toBeNull();
+  });
+
+  it("sets id and conditional aria-controls on the Prompts toggle button", () => {
+    const { rerender } = render(<SlashHarness promptsOpen={false} />);
+    const btn = screen.getByRole("button", { name: "Prompt" });
+    expect(btn).toHaveAttribute("id", PROMPTS_BUTTON_ID);
+    expect(btn).toHaveAttribute("aria-expanded", "false");
+    expect(btn).not.toHaveAttribute("aria-controls");
+
+    rerender(<SlashHarness promptsOpen={true} />);
+    expect(btn).toHaveAttribute("aria-expanded", "true");
+    expect(btn).toHaveAttribute("aria-controls", PROMPTS_PANEL_ID);
   });
 });

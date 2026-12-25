@@ -128,6 +128,7 @@ export const trainingEn: Record<keyof typeof trainingIt, string> = {
   "training.log_dell_addestramento": "Training log",
   "training.carico_il_log": "Loading the log…",
   "training.il_log_e_ancora_vuoto": "The log is still empty.",
+  "training.impossibile_caricare_il_log": "Could not load the training log: {error}",
   "training.avanzamento": "Progress",
   "training.confronto_con_il_modello_base": "Comparing with the base model…",
   "training.nascondi_il_log": "Hide the log",
@@ -189,4 +190,6 @@ export const trainingEn: Record<keyof typeof trainingIt, string> = {
   "training.metric_train_loss": "loss",
   "training.metric_seconds": "seconds",
   "training.summary_line": "{method} on {base} · {dataset}",
+  "training.interrompi_job_titolo": "Stop fine-tuning job",
+  "training.interrompi_job_corpo": "The training job “{name}” will stop right away and in-progress work will be lost.",
 };

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, navigate, useParams } from "../../app/router";
+import { chatSessionPath, Link, navigate, useParams, useQueryParams } from "../../app/router";
 import { openMenu } from "../../app/shell/openMenu";
 import { useUiMode } from "../../app/useUiMode";
 import { useApi } from "../../shared/api/context";
@@ -15,17 +15,30 @@ import type {
 } from "../../shared/api/types";
 import { newSessionAgentId } from "../../shared/lib/agents";
 import { errorMessage } from "../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../shared/lib/liveStatus";
 import { profileRoleLabel } from "../../shared/lib/modelRole";
 import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
 import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
 import { forgetSessionRuns } from "../../shared/lib/runIndex";
+import { resolveSelectedAgent, useSelectedAgent } from "../../shared/lib/selectedAgent";
 import { canReason } from "../../shared/lib/thinking";
 import { toast } from "../../shared/lib/toast";
+import { useDismissFocus } from "../../shared/lib/useDismissFocus";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../shared/lib/useUnsavedGuard";
 import { qk } from "../../shared/query/keys";
 import { useSystem } from "../../shared/query/system";
-import { Button, Dialog, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
+import {
+  Button,
+  Dialog,
+  Drawer,
+  Icon,
+  IconButton,
+  LiveStatus,
+  ModalShell,
+  Sheet,
+  SkeletonLines,
+} from "../../shared/ui";
 import { useAgents, useProfiles } from "../agents/api";
 import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
@@ -41,11 +54,13 @@ import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useMcpPrompts } from "../mcp/api";
 import { McpPromptPicker } from "../mcp/McpPromptPicker";
 import { useModels, useRecommend } from "../models/api";
-import { autoProfileFromAdvice, isAutoProfile } from "../models/model/adviser";
-import { useRuntimes } from "../runtimes/api";
+import { autoProfileFromAdvice, autoSummary, isAutoProfile } from "../models/model/adviser";
+import { useRuntimeAction, useRuntimes } from "../runtimes/api";
 import { useConfig } from "../settings/api";
 import {
+  cloudMaskingMode,
   cloudPrivacySummary,
+  configuredRemoteRuntimes,
   isExternalRuntime,
   isLocalOnly,
   isMaskingActiveForRuntime,
@@ -62,6 +77,7 @@ import {
   useSavedPrompts,
   useSaveSession,
   useSession,
+  useSessionSearch,
   useSessions,
   useSetSessionMode,
   useSetSessionProfile,
@@ -71,7 +87,7 @@ import { type ChatActions, ChatActionsContext } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
 import { CitationDrawer } from "./components/CitationDrawer";
-import { Composer } from "./components/Composer";
+import { Composer, PROMPTS_BUTTON_ID } from "./components/Composer";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
 import { ConversationOptions } from "./components/ConversationOptions";
 import { DownloadsStrip } from "./components/DownloadsStrip";
@@ -85,8 +101,8 @@ import { type NewSessionInput, SessionList } from "./components/SessionList";
 import { NoSessionState, SimpleEmpty } from "./components/SimpleEmpty";
 import type { SlashPromptItem } from "./components/SlashCommandPopover";
 import { StreamStatusBanner } from "./components/StreamStatusBanner";
-import { onComposerSeed, takeComposerSeed, withSeed } from "./model/composerSeed";
-import { getDraft, setDraft } from "./model/drafts";
+import { onComposerSeed, takeComposerSeed } from "./model/composerSeed";
+import { appendDraft, getAside, getDraft, giveBack, setAside, setDraft, showComposer, withTyped } from "./model/drafts";
 import { forgetSessionImages } from "./model/imageCache";
 import type { KbCitation } from "./model/items";
 import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
@@ -94,8 +110,8 @@ import { toUploads } from "./model/pending";
 import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
-import { forgetThinkingChoice } from "./model/thinkingChoice";
-import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
+import { forgetThinkingChoice, setThinkingChoice } from "./model/thinkingChoice";
+import { forgetWebSearchChoice, getWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
 import {
   consumePendingTemporaryChat,
   hasTemporaryChatParam,
@@ -103,10 +119,11 @@ import {
   onOpenTemporaryChat,
   unmarkEphemeralSession,
 } from "./openTemporaryChat";
+import { holdStart, useStartHeld } from "./runWrites";
 import { useAttachments } from "./useAttachments";
 import { useConversation } from "./useConversation";
 import { useFeedback } from "./useFeedback";
-import { COMPACT_SESSIONS_QUERY, useDraft, useInspectorMode, useInspectorOpen } from "./useLayout";
+import { COMPACT_SESSIONS_QUERY, useInspectorMode, useInspectorOpen } from "./useLayout";
 import { useThinking } from "./useThinking";
 import { useVoice } from "./useVoice";
 import { useWebSearch } from "./useWebSearch";
@@ -114,7 +131,9 @@ import "./chat.css";
 
 import { t, t as tr } from "../../shared/i18n";
 
-const chatPath = (id: string) => `/chat/${encodeURIComponent(id)}`;
+const chatPath = (id: string, messageId?: string | null) => chatSessionPath(id, messageId);
+/** A start that was waiting for the approval mode to be saved, and the save failed. */
+const startFailed = (e: unknown) => toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
 const EMPTY_AGENTS: AgentProfile[] = [];
 const EMPTY_TEAMS: TeamDef[] = [];
 // The lessons panel is only opened from the note about a proposed lesson, in the simple interface.
@@ -141,9 +160,17 @@ export function ChatView() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [lazySending, setLazySending] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const [temporaryDraft, setTemporaryDraft] = useState(
     () => hasTemporaryChatParam(location.search, location.hash) || consumePendingTemporaryChat(),
   );
+  const [temporaryAgentId, setTemporaryAgentId] = useState<string | null>(null);
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
@@ -161,9 +188,24 @@ export function ChatView() {
     [debouncedQuery, showArchived],
   );
   const sessions = useSessions(sessionsQuery);
+  const sidebarSearch = useSessionSearch(searchQuery, {
+    limit: 50,
+    includeArchived: showArchived,
+    debounceMs: 180,
+    enabled: searchQuery.trim().length > 0,
+  });
+  const searchHitsMap = useMemo(() => {
+    if (!searchQuery.trim() || sidebarSearch.hits.length === 0) return undefined;
+    const map = new Map<string, (typeof sidebarSearch.hits)[number]>();
+    for (const hit of sidebarSearch.hits) map.set(hit.session_id, hit);
+    return map;
+  }, [searchQuery, sidebarSearch.hits]);
   const agents = useAgents();
   const profiles = useProfiles();
   const runtimes = useRuntimes();
+  const runtimeAction = useRuntimeAction();
+  const runtimeActionMutate = runtimeAction.mutate;
+  const ejectPending = runtimeAction.isPending;
   const config = useConfig();
   const createSession = useCreateSession();
   const saveSession = useSaveSession();
@@ -192,6 +234,7 @@ export function ChatView() {
 
   // The open session lives in the URL (#/chat/:sessionId): back/forward, links and view switches keep it.
   const urlId = useParams().sessionId ?? null;
+  const targetMessageId = useQueryParams().message || null;
   const qc = useQueryClient();
   const list = sessions.data;
   const inSessionList = !!(
@@ -212,14 +255,41 @@ export function ChatView() {
     lastActiveRef.current = null;
   }
   const openId = active?.id ?? null;
+  const hasTopicSuggestion = Boolean(openId && active?.topic_suggestion);
+  const { regionRef: topicBarRef, markDismissed: markTopicDismissed } = useDismissFocus<HTMLDivElement>({
+    active: hasTopicSuggestion,
+    onFallback: () => document.getElementById("composer")?.focus({ preventScroll: true }),
+  });
   const isTemporary = temporaryDraft || !!active?.ephemeral;
   const draftKey = openId ?? (temporaryDraft ? "__temp__" : "__new__");
   const noSessions =
     !temporaryDraft && !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
-  // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
+  const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
-  const sessionTeamId = active ? teamIdOf(active.agent_id) : null;
-  const teams = useTeams(developer || !!sessionTeamId);
+  const teams = useTeams(developer || !!teamIdOf(active?.agent_id ?? (temporaryDraft ? (temporaryAgentId ?? "") : "")));
+  const [storedAgent, setStoredAgent] = useSelectedAgent();
+  const selectedAgent = resolveSelectedAgent(
+    storedAgent,
+    agents.data ?? EMPTY_AGENTS,
+    developer ? (teams.data ?? EMPTY_TEAMS) : EMPTY_TEAMS,
+    config.data?.effective["agent.default"],
+    uiMode,
+  );
+  const selectedAgentObj = useMemo(
+    () => (agents.data ?? EMPTY_AGENTS).find((a) => a.id === selectedAgent) ?? null,
+    [agents.data, selectedAgent],
+  );
+  const selectAgent = useCallback(
+    (id: string) => {
+      setStoredAgent(id);
+      // An unsent temporary draft follows the assistant picked in the list.
+      if (temporaryDraft) setTemporaryAgentId(id);
+    },
+    [setStoredAgent, temporaryDraft],
+  );
+  // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
+  const effectiveAgentId = active?.agent_id ?? (temporaryDraft ? temporaryAgentId || selectedAgent : undefined);
+  const sessionTeamId = effectiveAgentId ? teamIdOf(effectiveAgentId) : null;
   const sessionTeam = sessionTeamId ? teams.data?.find((t) => t.id === sessionTeamId) : undefined;
   const agent = useMemo(
     () =>
@@ -227,8 +297,8 @@ export function ChatView() {
         ? sessionTeam
           ? teamAsAgent(sessionTeam, agents.data ?? EMPTY_AGENTS)
           : null
-        : (agents.data?.find((a) => a.id === active?.agent_id) ?? null),
-    [sessionTeamId, sessionTeam, agents.data, active?.agent_id],
+        : (agents.data?.find((a) => a.id === effectiveAgentId) ?? null),
+    [sessionTeamId, sessionTeam, agents.data, effectiveAgentId],
   );
   // The model chosen for this conversation (from its options) wins over the agent's own.
   const profileId = active?.profile ?? agent?.inference_profile;
@@ -240,8 +310,6 @@ export function ChatView() {
       (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null),
     [profiles.data, profileId, recommend.data],
   );
-  const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
-
   // No session in the URL (or a stale one): open the last used one, else the most recent.
   // Never auto-redirect away from a temporary chat draft or an open ephemeral session.
   useEffect(() => {
@@ -281,7 +349,21 @@ export function ChatView() {
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
   const [webSearch, setWebSearch] = useWebSearch(openId);
   const searchProviderOff = config.data?.effective["search.provider"] === "off";
-  const activeWebSearch = searchProviderOff || webSearch === "auto" ? undefined : webSearch;
+  const cloudBlocked = isCloudModelsBlocked(config.data);
+  const strictPrivacy = cloudMaskingMode(config.data?.effective) === "strict";
+  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
+  const routingCeiling = chatRoutingCeiling(config.data);
+  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
+  const routingOverridden = active?.routing_mode !== undefined;
+  const webSearchLockReason: "provider_off" | "strict_privacy" | "local_only" | undefined = searchProviderOff
+    ? "provider_off"
+    : strictPrivacy
+      ? "strict_privacy"
+      : cloudBlocked || effectiveChatRouting === "local_only"
+        ? "local_only"
+        : undefined;
+  const webSearchLocked = webSearchLockReason !== undefined;
+  const activeWebSearch = webSearchLocked || webSearch === "auto" ? undefined : webSearch;
   const conv = useConversation(openId, {
     onGone: gone,
     thinking: reasons ? thinking : undefined,
@@ -293,7 +375,6 @@ export function ChatView() {
   // A memory lesson is a small card in the conversation; a skill lesson still points to the Panoramica.
   const memoryToConfirm = isTemporary ? undefined : memoryPendingFor(pendingLessons, openId);
   const lessonToReview = isTemporary || memoryToConfirm ? undefined : pendingFor(pendingLessons, openId);
-  const [input, setInput] = useDraft(draftKey);
   // Personal saved prompts (available in both Simple and Developer modes) + MCP prompts (Developer mode).
   const savedPrompts = useSavedPrompts();
   const mcpPrompts = useMcpPrompts(developer);
@@ -309,6 +390,7 @@ export function ChatView() {
   const [showDocuments, setShowDocuments] = useState(false);
   const [selectedCollectionIds, setSelectedCollectionIds] = useState<string[]>([]);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
+  const [attachingUrl, setAttachingUrl] = useState(false);
   const [activeCitation, setActiveCitation] = useState<KbCitation | null>(null);
   const kbCollections = useKbCollections();
   const collections = useMemo(() => kbCollections.data ?? [], [kbCollections.data]);
@@ -330,6 +412,7 @@ export function ChatView() {
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [focusModelTick, setFocusModelTick] = useState(0);
+  const [compareProfileIds, setCompareProfileIds] = useState<string[]>([]);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
   const mode = useInspectorMode();
   const panel = useInspectorOpen(mode);
@@ -373,6 +456,18 @@ export function ChatView() {
       panel.show();
     } else panel.toggle();
   }, [browserShown, promptsOpen, mode, panel]);
+  const closePrompts = useCallback(() => {
+    setPromptsOpen(false);
+    // Restore focus to the Prompts toggle button (or composer fallback) when the inline panel unmounts.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        (document.getElementById(PROMPTS_BUTTON_ID) ?? document.getElementById("composer"))?.focus({
+          preventScroll: true,
+        });
+      }
+    });
+  }, []);
   const togglePrompts = useCallback(() => {
     setPromptsOpen((was) => {
       const next = !was;
@@ -409,8 +504,8 @@ export function ChatView() {
   const insertPromptText = useCallback(
     (text: string, replaceRange?: SlashTrigger) => {
       if (replaceRange) {
-        const { nextValue, nextCursor } = replaceSlashToken(input, replaceRange, text);
-        setInput(nextValue);
+        const { nextValue, nextCursor } = replaceSlashToken(getDraft(draftKey), replaceRange, text);
+        setDraft(draftKey, nextValue);
         requestAnimationFrame(() => {
           const el = document.getElementById("composer") as HTMLTextAreaElement | null;
           if (el) {
@@ -419,12 +514,11 @@ export function ChatView() {
           }
         });
       } else {
-        const nextValue = input.trim() ? `${input.trimEnd()}\n\n${text}` : text;
-        setInput(nextValue);
+        appendDraft(draftKey, text, "\n\n");
         setFocusTick((n) => n + 1);
       }
     },
-    [input, setInput],
+    [draftKey],
   );
 
   const pickSavedPrompt = useCallback(
@@ -489,15 +583,107 @@ export function ChatView() {
     wasRunning.current = conv.running;
   }, [conv.running]);
 
+  const bannerLive = useLiveAnnouncement();
+  const tempBannerText = isTemporary ? tr("chat.chat_temporanea_avviso") : "";
+  const lessonBannerText = lessonToReview
+    ? `${tr("chat.ho_proposto_una_lezione_da")} ${tr("chat.non_viene_scritta_finche_non", { title: lessonToReview.title })}`
+    : "";
+  const topicBannerText =
+    openId && active?.topic_suggestion
+      ? `${tr("chat.cambio_argomento_rilevato")}${active.topic_suggestion.topic ? ` · ${active.topic_suggestion.topic}` : ""}`
+      : "";
+  const prevBannersRef = useRef({
+    temp: tempBannerText,
+    lesson: lessonBannerText,
+    topic: topicBannerText,
+  });
+  useEffect(() => {
+    const prev = prevBannersRef.current;
+    const newlyShown = [
+      tempBannerText && tempBannerText !== prev.temp ? tempBannerText : "",
+      lessonBannerText && lessonBannerText !== prev.lesson ? lessonBannerText : "",
+      topicBannerText && topicBannerText !== prev.topic ? topicBannerText : "",
+    ].filter(Boolean);
+    prevBannersRef.current = { temp: tempBannerText, lesson: lessonBannerText, topic: topicBannerText };
+    if (newlyShown.length > 0) {
+      bannerLive.announce(newlyShown.join(". "));
+    } else if (!tempBannerText && !lessonBannerText && !topicBannerText) {
+      bannerLive.clear();
+    }
+  }, [tempBannerText, lessonBannerText, topicBannerText, bannerLive.announce, bannerLive.clear]);
+
   const attachments = useAttachments();
   // Files and selected Knowledge Base collections belong to the conversation they were chosen in.
-  const { clear: clearAttachments } = attachments;
+  const { clear: clearAttachments, addWebpage } = attachments;
   useEffect(() => {
     clearAttachments();
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     setActiveCitation(null);
+    setCompareProfileIds([]);
   }, [openId, clearAttachments]);
+
+  // A message that does not start goes back to the chat it was written in. A chat left while a message waits keeps
+  // its files and collections aside; so does one they were given back to, until they are sent or removed.
+  const { peek: peekAttachments, restore: restoreAttachments } = attachments;
+  const waiting = useRef(new Set<string>());
+  const chosen = useRef(selectedCollectionIds);
+  chosen.current = selectedCollectionIds;
+  useEffect(() => {
+    const kept = getAside(draftKey);
+    if (kept) {
+      restoreAttachments(kept.files);
+      chosen.current = kept.collections;
+      setSelectedCollectionIds(kept.collections);
+    }
+    const leave = showComposer(draftKey, (back) => {
+      setDraft(draftKey, withTyped(back.text, getDraft(draftKey)));
+      restoreAttachments(back.files);
+      setSelectedCollectionIds((now) => [...new Set([...back.collections, ...now])]);
+    });
+    return () => {
+      leave();
+      if (getAside(draftKey) || waiting.current.has(draftKey))
+        setAside(draftKey, { files: peekAttachments(), collections: chosen.current });
+    };
+  }, [draftKey, peekAttachments, restoreAttachments]);
+
+  const primaryProfileId = profile?.id ?? profileId;
+  useEffect(() => {
+    if (!primaryProfileId) return;
+    setCompareProfileIds((prev) =>
+      prev.includes(primaryProfileId) ? prev.filter((id) => id !== primaryProfileId) : prev,
+    );
+  }, [primaryProfileId]);
+
+  const toggleCompareProfile = useCallback(
+    (id: string) => {
+      if (id === primaryProfileId) return;
+      setCompareProfileIds((prev) => {
+        if (prev.includes(id)) return prev.filter((x) => x !== id);
+        if (prev.length >= 2) return prev;
+        return [...prev, id];
+      });
+    },
+    [primaryProfileId],
+  );
+  const clearCompare = useCallback(() => setCompareProfileIds([]), []);
+  const handleSelectCompareCandidate = useCallback(
+    (groupId: string, candidateId: string) => {
+      void conv.selectCompareCandidate(groupId, candidateId).then((ok) => {
+        if (ok) setCompareProfileIds([]);
+      });
+    },
+    [conv.selectCompareCandidate],
+  );
+  const handleMergeCompare = useCallback(
+    (groupId: string) => {
+      void conv.mergeCompareResponses(groupId).then((ok) => {
+        if (ok) setCompareProfileIds([]);
+      });
+    },
+    [conv.mergeCompareResponses],
+  );
 
   useEffect(() => {
     setSelectedCollectionIds((prev) => {
@@ -515,16 +701,14 @@ export function ChatView() {
     if (!openId && !noSessions) return;
     const seed = takeComposerSeed();
     if (seed === null) return;
-    setInput(withSeed(getDraft(draftKey), seed));
+    appendDraft(draftKey, seed, "\n");
     setFocusTick((n) => n + 1);
-    // `input` is read from the store, not from this render, which may predate the session's own draft.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId, noSessions, draftKey, seedTick]);
   // What the notes of the conversation can do (see `NoticeAction`).
   const actions = useMemo<ChatActions>(
     () => ({
       askAssistant: (text) => {
-        setInput(withSeed(getDraft(draftKey), text));
+        appendDraft(draftKey, text, "\n");
         setFocusTick((n) => n + 1);
       },
       retryRun: () => {
@@ -532,7 +716,7 @@ export function ChatView() {
         void conv.retryRun();
       },
     }),
-    [draftKey, setInput, conv.retryRun],
+    [draftKey, conv.retryRun],
   );
 
   const evictTemporarySession = useCallback(
@@ -542,6 +726,7 @@ export function ChatView() {
       forgetSessionRuns(id);
       setDraft(id, "");
       forgetThinkingChoice(id);
+      forgetWebSearchChoice(id);
       unmarkEphemeralSession(id);
       qc.removeQueries({ queryKey: qk.sessions.detail(id) });
       void api.deleteSession(id).catch(() => {});
@@ -556,23 +741,43 @@ export function ChatView() {
     },
     keep: (from, to) => from === to,
   });
+  const { guardAction: guardNavAction, go: goNav, stay: stayNav } = navGuard;
 
-  const enterTemporaryDraft = useCallback(() => {
-    setSearchQuery("");
-    setDebouncedQuery("");
-    setShowSessions(false);
-    setTemporaryDraft(true);
-    setFocusTick((n) => n + 1);
-    if (urlId) navigate("/chat?temporary-chat=true");
-  }, [urlId]);
+  const stayInTemporary = useCallback(() => {
+    setTemporaryDraft(false);
+    setTemporaryAgentId(null);
+    stayNav();
+  }, [stayNav]);
 
-  useEffect(() => onOpenTemporaryChat(enterTemporaryDraft), [enterTemporaryDraft]);
+  const enterTemporaryDraft = useCallback(
+    (agentId?: string) => {
+      const enter = () => {
+        setSearchQuery("");
+        setDebouncedQuery("");
+        setShowSessions(false);
+        setTemporaryAgentId(agentId || null);
+        setTemporaryDraft(true);
+        setFocusTick((n) => n + 1);
+        if (urlId) goNav("/chat?temporary-chat=true");
+      };
+      if (hasActiveTempMessages) {
+        guardNavAction(enter);
+        return;
+      }
+      enter();
+    },
+    [urlId, hasActiveTempMessages, guardNavAction, goNav],
+  );
+
+  useEffect(() => onOpenTemporaryChat(() => enterTemporaryDraft()), [enterTemporaryDraft]);
 
   const saveTemporary = useCallback(() => {
     if (!openId || !active?.ephemeral || saveSession.isPending) return;
     saveSession.mutate(openId, {
       onSuccess: (saved) => {
         unmarkEphemeralSession(saved.id);
+        setTemporaryDraft(false);
+        setTemporaryAgentId(null);
         lastActiveRef.current = saved;
         rememberChatSession(saved.id);
         toast(tr("chat.salvata_nella_cronologia"));
@@ -583,22 +788,32 @@ export function ChatView() {
 
   const closeTemporary = useCallback(() => {
     if (openId && active?.ephemeral) {
+      if (hasActiveTempMessages) {
+        guardNavAction(() => {
+          setTemporaryDraft(false);
+          setTemporaryAgentId(null);
+          goNav("/chat", { replace: true });
+        });
+        return;
+      }
       evictTemporarySession(openId);
       setTemporaryDraft(false);
+      setTemporaryAgentId(null);
       toast(tr("chat.chat_temporanea_chiusa"));
-      navGuard.go("/chat", { replace: true });
+      goNav("/chat", { replace: true });
       return;
     }
     setTemporaryDraft(false);
-    setInput("");
-    navGuard.go("/chat", { replace: true });
-  }, [openId, active?.ephemeral, evictTemporarySession, navGuard, setInput]);
+    setTemporaryAgentId(null);
+    setDraft(draftKey, "");
+    goNav("/chat", { replace: true });
+  }, [openId, active?.ephemeral, hasActiveTempMessages, evictTemporarySession, guardNavAction, goNav, draftKey]);
 
   // Cmd+R regenerates the latest persisted assistant reply when no run is active and focus is not in an editable field.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== "r") return;
-      if (!openId || conv.running) return;
+      if (!openId || isTemporary || conv.running) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       let lastAssistantId: string | null = null;
@@ -616,86 +831,103 @@ export function ChatView() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openId, conv.running, conv.items, conv.regenerateMessage]);
+  }, [openId, isTemporary, conv.running, conv.items, conv.regenerateMessage]);
 
   const latestSendRef = useRef({
-    input,
+    draftKey,
     attachments,
     openId,
-    defaultAgent,
+    selectedAgent,
     lazySending,
     running: conv.running,
+    compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    sendCompare: conv.sendCompare,
+    compareProfileIds,
+    primaryProfileId,
     reasons,
     thinking,
     webSearch,
     activeWebSearch,
     api,
     qc,
-    setInput,
     selectedCollections,
     temporaryDraft,
+    temporaryAgentId,
     enterTemporaryDraft,
     navGuard,
   });
   latestSendRef.current = {
-    input,
+    draftKey,
     attachments,
     openId,
-    defaultAgent,
+    selectedAgent,
     lazySending,
     running: conv.running,
+    compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    sendCompare: conv.sendCompare,
+    compareProfileIds,
+    primaryProfileId,
     reasons,
     thinking,
     webSearch,
     activeWebSearch,
     api,
     qc,
-    setInput,
     selectedCollections,
     temporaryDraft,
+    temporaryAgentId,
     enterTemporaryDraft,
     navGuard,
   };
 
-  const send = useCallback(() => {
+  const send = useCallback((submittedText?: string) => {
     const {
-      input: curInput,
+      draftKey: curDraftKey,
       attachments: curAttachments,
       openId: curOpenId,
-      defaultAgent: curDefaultAgent,
+      selectedAgent: curSelectedAgent,
       lazySending: curLazySending,
       running: curRunning,
+      compareRunning: curCompareRunning,
       hasOpenPrompt: curHasOpenPrompt,
       sendConv,
+      reasons: curReasons,
+      thinking: curThinking,
+      sendCompare,
+      compareProfileIds: curCompareIds,
+      primaryProfileId: curPrimaryProfileId,
       webSearch: curWebSearch,
       activeWebSearch: curActiveWebSearch,
       api: curApi,
       qc: curQc,
-      setInput: curSetInput,
       selectedCollections: curSelectedCollections,
       temporaryDraft: curTemporaryDraft,
+      temporaryAgentId: curTemporaryAgentId,
       enterTemporaryDraft: curEnterTemporaryDraft,
       navGuard: curNavGuard,
     } = latestSendRef.current;
+    const curInput = submittedText ?? getDraft(curDraftKey);
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if (!rawText && files.length === 0) return;
     // `/temporary` slash command opens an in-memory temporary chat from any conversation.
     if (rawText.toLowerCase() === "/temporary" && files.length === 0) {
-      curSetInput("");
+      setDraft(curDraftKey, "");
       curEnterTemporaryDraft();
       return;
     }
     const pickedIds = curSelectedCollections.map((c) => c.id);
     if (!curOpenId) {
-      if (!curDefaultAgent || curLazySending) return;
+      const targetAgentId = curTemporaryDraft ? curTemporaryAgentId || curSelectedAgent : curSelectedAgent;
+      if (!targetAgentId || curLazySending) return;
       const createAsTemp = curTemporaryDraft;
+      const draftThinking = curReasons ? curThinking : undefined;
       setLazySending(true);
-      curSetInput("");
+      setDraft(curDraftKey, "");
       curAttachments.clear();
       setSelectedCollectionIds([]);
       setKnowledgePickerOpen(false);
@@ -703,7 +935,7 @@ export function ChatView() {
         try {
           const uploads = files.length > 0 ? await toUploads(files) : [];
           const s = await curApi.createSession({
-            agent_id: curDefaultAgent,
+            agent_id: targetAgentId,
             isolation: "none",
             ...(createAsTemp ? { temporary: true } : {}),
           });
@@ -717,12 +949,13 @@ export function ChatView() {
             ]);
             void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
           }
+          if (draftThinking && draftThinking !== "auto") setThinkingChoice(s.id, draftThinking);
           if (curWebSearch !== "auto") setWebSearchChoice(s.id, curWebSearch);
           await curApi.startRun(
             s.id,
             rawText,
             undefined,
-            undefined,
+            draftThinking,
             uploads.length > 0 ? uploads : undefined,
             pickedIds.length > 0 ? pickedIds : undefined,
             curActiveWebSearch,
@@ -730,14 +963,13 @@ export function ChatView() {
           if (createAsTemp) {
             void curQc.invalidateQueries({ queryKey: qk.sessions.detail(s.id) });
             setTemporaryDraft(false);
+            setTemporaryAgentId(null);
             curNavGuard.go(chatPath(s.id), { replace: true });
           } else {
             navigate(chatPath(s.id));
           }
         } catch (e) {
-          curSetInput(rawText);
-          curAttachments.restore(files);
-          setSelectedCollectionIds(pickedIds);
+          giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
           toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
         } finally {
           setLazySending(false);
@@ -745,28 +977,49 @@ export function ChatView() {
       })();
       return;
     }
-    if (curLazySending || (curRunning && !curHasOpenPrompt)) return;
-    curSetInput("");
+    if (curLazySending || curCompareRunning || (curRunning && !curHasOpenPrompt)) return;
+    // The approval mode just chosen is still being saved: the message stays in the box until it is.
+    const hold = holdStart(curQc, curOpenId);
+    if (hold === false) return;
+    if (hold) {
+      waiting.current.add(curDraftKey);
+      void hold.then(
+        () => {
+          waiting.current.delete(curDraftKey);
+          // Only what was asked: the same page, chat, text and files (switching chat empties the files).
+          const now = latestSendRef.current;
+          if (
+            alive.current &&
+            now.openId === curOpenId &&
+            getDraft(curDraftKey) === curInput &&
+            now.attachments.files === files
+          )
+            send();
+        },
+        (e) => {
+          waiting.current.delete(curDraftKey);
+          startFailed(e);
+        },
+      );
+      return;
+    }
+    setDraft(curDraftKey, "");
     curAttachments.clear();
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
     log.current?.scrollToBottom();
     // A message that could not start gives its text, files, and selected collections back.
-    void sendConv(
-      rawText,
-      () => {
-        curSetInput(rawText);
-        curAttachments.restore(files);
-        setSelectedCollectionIds(pickedIds);
-      },
-      files,
-      pickedIds,
-    );
+    const restore = () => giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
+    if (curCompareIds.length > 0 && curPrimaryProfileId) {
+      void sendCompare(rawText, [curPrimaryProfileId, ...curCompareIds], restore, files, pickedIds);
+      return;
+    }
+    void sendConv(rawText, restore, files, pickedIds);
   }, []);
 
-  const sendInNewBranch = useCallback(() => {
+  const sendInNewBranch = useCallback((submittedText?: string) => {
     const {
-      input: curInput,
+      draftKey: curDraftKey,
       attachments: curAttachments,
       openId: curOpenId,
       lazySending: curLazySending,
@@ -776,15 +1029,39 @@ export function ChatView() {
       activeWebSearch: curActiveWebSearch,
       api: curApi,
       qc: curQc,
-      setInput: curSetInput,
       selectedCollections: curSelectedCollections,
     } = latestSendRef.current;
+    const curInput = submittedText ?? getDraft(curDraftKey);
     const rawText = curInput.trim();
     const files = curAttachments.files;
     if ((!rawText && files.length === 0) || !curOpenId || curLazySending) return;
     const pickedIds = curSelectedCollections.map((c) => c.id);
+    // As in `send`, and before the branch is made: it copies mode, model and routing.
+    const hold = holdStart(curQc, curOpenId);
+    if (hold === false) return;
+    if (hold) {
+      waiting.current.add(curDraftKey);
+      void hold.then(
+        () => {
+          waiting.current.delete(curDraftKey);
+          const now = latestSendRef.current;
+          if (
+            alive.current &&
+            now.openId === curOpenId &&
+            getDraft(curDraftKey) === curInput &&
+            now.attachments.files === files
+          )
+            sendInNewBranch();
+        },
+        (e) => {
+          waiting.current.delete(curDraftKey);
+          startFailed(e);
+        },
+      );
+      return;
+    }
     setLazySending(true);
-    curSetInput("");
+    setDraft(curDraftKey, "");
     curAttachments.clear();
     setSelectedCollectionIds([]);
     setKnowledgePickerOpen(false);
@@ -802,18 +1079,21 @@ export function ChatView() {
           pickedIds.length > 0 ? pickedIds : undefined,
           curActiveWebSearch,
         );
-        curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
-          child,
-          ...(prev ?? []).filter((x) => x.id !== child.id),
-        ]);
-        void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
+        if (child.ephemeral) {
+          markEphemeralSession(child.id);
+          curQc.setQueryData<Session>(qk.sessions.detail(child.id), child);
+        } else {
+          curQc.setQueryData<Session[]>(qk.sessions.list(), (prev) => [
+            child,
+            ...(prev ?? []).filter((x) => x.id !== child.id),
+          ]);
+          void curQc.invalidateQueries({ queryKey: qk.sessions.all() });
+        }
         setSearchQuery("");
         setDebouncedQuery("");
         navigate(chatPath(child.id));
       } catch (e) {
-        curSetInput(rawText);
-        curAttachments.restore(files);
-        setSelectedCollectionIds(pickedIds);
+        giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
         toast(tr("chat.impossibile_avviare_il_run", { error: errorMessage(e) }), "crit");
       } finally {
         setLazySending(false);
@@ -832,10 +1112,12 @@ export function ChatView() {
   latestSessionOpsRef.current = { branchSession, createSession, pinSession, archiveSession, openId, showArchived };
 
   const branchFrom = useCallback((sessionId: string, opts?: BranchSessionInput) => {
+    const sourceWebSearch = getWebSearchChoice(sessionId);
     latestSessionOpsRef.current.branchSession.mutate(
       { id: sessionId, ...opts },
       {
         onSuccess: (child) => {
+          if (sourceWebSearch && sourceWebSearch !== "auto") setWebSearchChoice(child.id, sourceWebSearch);
           setSearchQuery("");
           setDebouncedQuery("");
           navigate(chatPath(child.id));
@@ -850,6 +1132,7 @@ export function ChatView() {
     latestSessionOpsRef.current.createSession.mutate(input, {
       onSuccess: (s) => {
         setTemporaryDraft(false);
+        setTemporaryAgentId(null);
         setSearchQuery("");
         setDebouncedQuery("");
         navigate(chatPath(s.id));
@@ -858,17 +1141,22 @@ export function ChatView() {
     });
   }, []);
 
-  const onDeleted = useCallback((id: string) => {
-    forgetSessionImages(id);
-    forgetSessionRuns(id);
-    setDraft(id, "");
-    forgetThinkingChoice(id);
-    forgetWebSearchChoice(id);
-    if (id === latestSessionOpsRef.current.openId) {
-      rememberChatSession(null);
-      navigate("/chat", { replace: true });
-    }
-  }, []);
+  const onDeleted = useCallback(
+    (id: string) => {
+      forgetSessionImages(id);
+      forgetSessionRuns(id);
+      setDraft(id, "");
+      forgetThinkingChoice(id);
+      forgetWebSearchChoice(id);
+      unmarkEphemeralSession(id);
+      qc.removeQueries({ queryKey: qk.sessions.detail(id) });
+      if (id === latestSessionOpsRef.current.openId) {
+        rememberChatSession(null);
+        navigate("/chat", { replace: true });
+      }
+    },
+    [qc],
+  );
 
   const onToggleArchived = useCallback(() => setShowArchived((v) => !v), []);
   const onPinSession = useCallback(
@@ -894,9 +1182,10 @@ export function ChatView() {
     );
   }, []);
   const onBranchSession = useCallback((s: Session) => branchFrom(s.id), [branchFrom]);
-  const onSelectSession = useCallback((id: string) => {
+  const onSelectSession = useCallback((id: string, messageId?: string) => {
     setTemporaryDraft(false);
-    navigate(chatPath(id));
+    setTemporaryAgentId(null);
+    navigate(chatPath(id, messageId));
     setShowSessions(false);
   }, []);
   const openSessionsDrawer = useCallback(() => setShowSessions(true), []);
@@ -924,11 +1213,14 @@ export function ChatView() {
       agents={agents.data ?? EMPTY_AGENTS}
       teams={teams.data ?? EMPTY_TEAMS}
       defaultAgent={defaultAgent}
+      selectedAgent={selectedAgent}
+      onSelectAgent={selectAgent}
       simple={simple}
       activeId={openId}
       creating={createSession.isPending}
       query={searchQuery}
       onQueryChange={setSearchQuery}
+      searchHits={searchHitsMap}
       showArchived={showArchived}
       onToggleArchived={onToggleArchived}
       onCreate={create}
@@ -945,14 +1237,36 @@ export function ChatView() {
 
   // Until there is a session to show: loading while the list loads (or the redirect to one runs), the list's own error if it failed.
   const listFailed = sessions.isError && !list;
-  const logState =
-    temporaryDraft && !openId
-      ? { status: "ready" as const }
-      : listFailed
-        ? { status: "error" as const, error: sessions.error, title: tr("chat.impossibile_caricare_le_sessioni") }
-        : sessions.isPending || (urlId && !openId && sessionDetail.isPending) || (!!list?.length && !openId)
-          ? { status: "loading" as const }
-          : conv.history;
+  const listHasItems = !!list?.length;
+  const listErrorTitle = tr("chat.impossibile_caricare_le_sessioni");
+  const logState = useMemo(
+    () =>
+      temporaryDraft && !openId
+        ? { status: "ready" as const }
+        : listFailed
+          ? { status: "error" as const, error: sessions.error, title: listErrorTitle }
+          : sessions.isPending || (urlId && !openId && sessionDetail.isPending) || (listHasItems && !openId)
+            ? { status: "loading" as const }
+            : conv.history,
+    [
+      temporaryDraft,
+      openId,
+      listFailed,
+      sessions.error,
+      listErrorTitle,
+      sessions.isPending,
+      urlId,
+      sessionDetail.isPending,
+      listHasItems,
+      conv.history,
+    ],
+  );
+  const startHeld = useStartHeld(openId);
+  const refetchSessions = sessions.refetch;
+  const onLogRetry = useCallback(() => {
+    if (listFailed) void refetchSessions();
+    else conv.reload();
+  }, [listFailed, refetchSessions, conv.reload]);
   const voice = useVoice({
     sessionId: openId,
     ready: !!openId && logState.status === "ready",
@@ -963,17 +1277,59 @@ export function ChatView() {
       log.current?.scrollToBottom();
       void conv.send(text, onRejected);
     },
-    insertText: (text) => setInput(input.trim() ? `${input.trimEnd()} ${text}` : text),
+    insertText: (text) => appendDraft(draftKey, text, " "),
   });
 
-  const pick = (text: string) => {
-    setInput(text);
+  const pick = useCallback(
+    (text: string) => {
+      setDraft(draftKey, text);
+      setFocusTick((n) => n + 1);
+    },
+    [draftKey],
+  );
+  const pickDocuments = useCallback(
+    (text: string) => {
+      setDraft(draftKey, text);
+      setKnowledgePickerOpen(true);
+    },
+    [draftKey],
+  );
+  const askProtectedField = useCallback(() => {
+    setDraft(draftKey, tr("chat.segreto_richiesta_testo"));
     setFocusTick((n) => n + 1);
-  };
-  const pickDocuments = (text: string) => {
-    setInput(text);
-    setKnowledgePickerOpen(true);
-  };
+  }, [draftKey]);
+  const onBranchMessage = useMemo(
+    () =>
+      openId && !isTemporary ? (messageId: string) => branchFrom(openId, { fork_message_id: messageId }) : undefined,
+    [openId, isTemporary, branchFrom],
+  );
+  const onEditMessage = useMemo(
+    () =>
+      openId && !isTemporary
+        ? (messageId: string, content: string) => {
+            log.current?.scrollToBottom();
+            return conv.editMessage(messageId, content);
+          }
+        : undefined,
+    [openId, isTemporary, conv.editMessage],
+  );
+  const onRegenerateMessage = useMemo(
+    () =>
+      openId && !isTemporary
+        ? (messageId: string) => {
+            log.current?.scrollToBottom();
+            void conv.regenerateMessage(messageId);
+          }
+        : undefined,
+    [openId, isTemporary, conv.regenerateMessage],
+  );
+  const onSwitchVersion = useMemo(
+    () =>
+      openId && !isTemporary
+        ? (messageId: string, versionId: string) => void conv.switchVersion(messageId, versionId)
+        : undefined,
+    [openId, isTemporary, conv.switchVersion],
+  );
   const toggleCollection = useCallback((col: KbCollection) => {
     setSelectedCollectionIds((prev) =>
       prev.includes(col.id) ? prev.filter((id) => id !== col.id) : [...prev, col.id],
@@ -982,23 +1338,108 @@ export function ChatView() {
   const removeCollection = useCallback((id: string) => {
     setSelectedCollectionIds((prev) => prev.filter((x) => x !== id));
   }, []);
-  const notice = lastRunNotice(active?.last_status, conv.items, conv.running, simple);
+  const attachWebpage = useCallback(
+    async (url: string) => {
+      setAttachingUrl(true);
+      try {
+        const page = await api.fetchKbUrl(url);
+        if (addWebpage(page)) {
+          toast(tr("chat.pagina_web_allegata", { title: page.title }));
+        }
+      } catch (e) {
+        toast(tr("chat.impossibile_allegare_pagina_web", { error: errorMessage(e) }), "crit");
+      } finally {
+        setAttachingUrl(false);
+      }
+    },
+    [api, addWebpage],
+  );
+  const notice = useMemo(
+    () => lastRunNotice(active?.last_status, conv.items, conv.running, simple),
+    [active?.last_status, conv.items, conv.running, simple],
+  );
+  const logFooter = useMemo(
+    () =>
+      memoryToConfirm && !conv.running ? <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} /> : undefined,
+    [memoryToConfirm, conv.running],
+  );
+  const emptyAgent = agent ?? selectedAgentObj;
+  const logEmpty = useMemo(
+    () =>
+      isTemporary ? (
+        <div className="ws-hero ws-temp-empty">
+          <div className="ws-temp-empty-icon">
+            <Icon name="clock" size={24} />
+          </div>
+          <h2>{tr("chat.chat_temporanea_vuota_titolo")}</h2>
+          <p className="muted">{tr("chat.chat_temporanea_vuota_desc")}</p>
+        </div>
+      ) : simple ? (
+        <SimpleEmpty
+          noSession={false}
+          agent={emptyAgent}
+          selectedAgentId={selectedAgent}
+          onPick={pick}
+          pinnedPrompts={pinnedPrompts}
+          onPickPrompt={(p) => pickSavedPrompt(p)}
+          hasDocuments={hasDocuments}
+          onOpenDocuments={openDocumentsDrawer}
+          onPickDocuments={pickDocuments}
+        />
+      ) : (
+        <ChatEmpty
+          agent={emptyAgent}
+          onPick={pick}
+          pinnedPrompts={pinnedPrompts}
+          onPickPrompt={(p) => pickSavedPrompt(p)}
+        />
+      ),
+    [
+      isTemporary,
+      simple,
+      emptyAgent,
+      selectedAgent,
+      pick,
+      pinnedPrompts,
+      pickSavedPrompt,
+      hasDocuments,
+      openDocumentsDrawer,
+      pickDocuments,
+    ],
+  );
   const compactAt = Number(config.data?.effective["context.compact_at"]) || 0.8;
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
-  const routing: "local" | "cloud" | undefined = profile
+  const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
+  const privacySummary = config.data?.effective ? cloudPrivacySummary(config.data.effective) : undefined;
+  const routing: "local" | "hybrid" | "cloud" | undefined = profile
     ? activeRuntime && isExternalRuntime(activeRuntime)
       ? "cloud"
-      : "local"
+      : effectiveChatRouting !== "local_only"
+        ? "hybrid"
+        : "local"
     : undefined;
+  const localRuntimeState: "loaded" | "unloaded" | undefined =
+    routing && routing !== "cloud" && activeRuntime
+      ? activeRuntime.status === "running" && activeRuntime.loaded_models.length > 0
+        ? "loaded"
+        : "unloaded"
+      : undefined;
+  const idleTtlRaw = config.data?.effective["runtimes.idle_ttl_minutes"];
+  const idleTtlMinutes = typeof idleTtlRaw === "number" ? idleTtlRaw : undefined;
+  const handleEjectLocal = useCallback(() => {
+    if (!activeRuntime) return;
+    runtimeActionMutate({ runtime: activeRuntime, action: "unload" });
+  }, [activeRuntime, runtimeActionMutate]);
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
-  const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
-  const cloudBlocked = isCloudModelsBlocked(config.data);
-  const privacySummary = config.data?.effective ? cloudPrivacySummary(config.data.effective) : undefined;
-  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
-  const routingCeiling = chatRoutingCeiling(config.data);
-  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
-  const routingOverridden = active?.routing_mode !== undefined;
+  const hybridMaskingActive = (() => {
+    const remotes = configuredRemoteRuntimes(runtimes.data);
+    if (remotes.length > 0) return remotes.every((r) => isMaskingActiveForRuntime(r, config.data?.effective));
+    return cloudMaskingMode(config.data?.effective) !== "off";
+  })();
+  const secretMaskingActive = routing === "cloud" ? cloudMasked : routing === "hybrid" ? hybridMaskingActive : false;
+  const composerRuntimeId = conv.runState.runtime ?? profile?.runtime_id;
+  const composerModel = conv.runState.model ?? profile?.model;
   const headerRoutingMode = useMemo(
     () => ({ effective: effectiveChatRouting, overridden: routingOverridden, locked: cloudBlocked }),
     [effectiveChatRouting, routingOverridden, cloudBlocked],
@@ -1045,6 +1486,8 @@ export function ChatView() {
       selected: selectedCollections,
       onToggle: toggleCollection,
       onRemove: removeCollection,
+      onAttachUrl: attachWebpage,
+      attachingUrl,
       onManage: simple ? openDocumentsDrawer : openDocumentsPage,
       pickerOpen: knowledgePickerOpen,
       onPickerOpenChange: setKnowledgePickerOpen,
@@ -1055,6 +1498,8 @@ export function ChatView() {
       selectedCollections,
       toggleCollection,
       removeCollection,
+      attachWebpage,
+      attachingUrl,
       openDocumentsDrawer,
       openDocumentsPage,
       knowledgePickerOpen,
@@ -1064,15 +1509,47 @@ export function ChatView() {
     () => (reasons ? { value: thinking, onChange: setThinking } : undefined),
     [reasons, thinking, setThinking],
   );
-  const webSearchDisabledReason = tr("chat.ricerca_web_disabilitata");
+  const webSearchDisabledReason =
+    webSearchLockReason === "strict_privacy"
+      ? tr("chat.ricerca_web_disabilitata_strict")
+      : webSearchLockReason === "local_only"
+        ? tr("chat.ricerca_web_disabilitata_local_only")
+        : webSearchLockReason === "provider_off"
+          ? tr("chat.ricerca_web_disabilitata_provider")
+          : tr("chat.ricerca_web_disabilitata");
   const composerWebSearch = useMemo(
     () => ({
       value: webSearch,
       onChange: setWebSearch,
-      disabled: searchProviderOff,
+      disabled: webSearchLocked,
       disabledReason: webSearchDisabledReason,
     }),
-    [webSearch, setWebSearch, searchProviderOff, webSearchDisabledReason],
+    [webSearch, setWebSearch, webSearchLocked, webSearchDisabledReason],
+  );
+  const anyRunning = conv.running || conv.compareRunning;
+  const headerCompare = useMemo(
+    () =>
+      openId && !isTemporary && !sessionTeamId && (profiles.data?.length ?? 0) > 0
+        ? {
+            activeIds: compareProfileIds,
+            profiles: profiles.data ?? [],
+            primaryProfileId,
+            disabled: anyRunning,
+            onToggleProfile: toggleCompareProfile,
+            onClear: clearCompare,
+          }
+        : undefined,
+    [
+      openId,
+      isTemporary,
+      sessionTeamId,
+      profiles.data,
+      compareProfileIds,
+      primaryProfileId,
+      anyRunning,
+      toggleCompareProfile,
+      clearCompare,
+    ],
   );
   const inspector = !simple ? (
     <InspectorBody
@@ -1080,12 +1557,15 @@ export function ChatView() {
       agent={agent}
       profile={profile}
       profiles={profiles.data}
+      runtime={activeRuntime}
       session={active}
       pending={conv.pending}
-      running={conv.running}
+      running={anyRunning || lazySending}
       respondingId={conv.respondingId}
       compactAt={compactAt}
       focusModelTick={focusModelTick}
+      compareIds={compareProfileIds}
+      onToggleCompareProfile={openId && !isTemporary && !sessionTeamId ? toggleCompareProfile : undefined}
       onPatchSession={openId ? handlePatchSession : undefined}
       onRespond={conv.respond}
     />
@@ -1110,11 +1590,16 @@ export function ChatView() {
               role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
               routing={routing}
               cloudMasked={cloudMasked}
+              localRuntimeState={localRuntimeState}
+              onEjectLocal={activeRuntime?.managed ? handleEjectLocal : undefined}
+              ejectPending={ejectPending}
+              idleTtlMinutes={activeRuntime?.managed ? idleTtlMinutes : undefined}
               routingMode={headerRoutingMode}
               usage={conv.runState.usage}
-              running={conv.running}
+              running={anyRunning}
               simple={simple}
               temporary={headerTemporary}
+              compare={headerCompare}
               onOpenMenu={simple ? openMenu : undefined}
               onOpenOptions={simple ? openOptionsDialog : undefined}
               onOpenModelControls={!simple ? openModelControls : undefined}
@@ -1126,7 +1611,7 @@ export function ChatView() {
               browserLive={headerBrowserLive}
             />
             {isTemporary && (
-              <div className="ws-temp-banner" role="status">
+              <div className="ws-temp-banner">
                 <Icon name="clock" size={15} />
                 <span>{tr("chat.chat_temporanea_avviso")}</span>
               </div>
@@ -1140,8 +1625,8 @@ export function ChatView() {
                         <Button
                           variant="primary"
                           icon="plus"
-                          disabled={!defaultAgent || createSession.isPending}
-                          onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}
+                          disabled={!selectedAgent || createSession.isPending}
+                          onClick={() => create({ agent_id: selectedAgent, isolation: "none" })}
                         >
                           {tr("chat.nuova_sessione")}
                         </Button>
@@ -1151,6 +1636,8 @@ export function ChatView() {
                   return simple ? (
                     <SimpleEmpty
                       noSession
+                      agent={selectedAgentObj}
+                      selectedAgentId={selectedAgent}
                       onPick={pick}
                       pinnedPrompts={pinnedPrompts}
                       onPickPrompt={(p) => pickSavedPrompt(p)}
@@ -1169,72 +1656,32 @@ export function ChatView() {
                 ref={log}
                 items={conv.items}
                 state={logState}
-                onRetry={listFailed ? () => void sessions.refetch() : conv.reload}
-                busy={conv.running}
+                onRetry={onLogRetry}
+                busy={anyRunning}
                 respondingId={conv.respondingId}
                 onRespond={conv.respond}
                 onAction={conv.sendAction}
                 notice={notice}
                 sessionKey={openId ?? (temporaryDraft ? "__temp__" : null)}
+                targetMessageId={targetMessageId}
                 feedback={feedback}
-                onBranch={
-                  openId && !isTemporary ? (messageId) => branchFrom(openId, { fork_message_id: messageId }) : undefined
-                }
+                onBranch={onBranchMessage}
                 onSelectCitation={setActiveCitation}
-                onEdit={
-                  openId && !isTemporary
-                    ? (messageId, content) => {
-                        log.current?.scrollToBottom();
-                        return conv.editMessage(messageId, content);
-                      }
-                    : undefined
-                }
-                onRegenerate={
-                  openId && !isTemporary
-                    ? (messageId) => {
-                        log.current?.scrollToBottom();
-                        void conv.regenerateMessage(messageId);
-                      }
-                    : undefined
-                }
+                onEdit={onEditMessage}
+                onRegenerate={onRegenerateMessage}
                 versions={conv.versions}
-                onSwitchVersion={
-                  openId && !isTemporary
-                    ? (messageId, versionId) => void conv.switchVersion(messageId, versionId)
-                    : undefined
-                }
-                footer={
-                  memoryToConfirm && !conv.running ? (
-                    <RememberCard key={memoryToConfirm.id} lesson={memoryToConfirm} />
-                  ) : undefined
-                }
-                empty={
-                  isTemporary ? (
-                    <div className="ws-hero ws-temp-empty">
-                      <div className="ws-temp-empty-icon">
-                        <Icon name="clock" size={24} />
-                      </div>
-                      <h2>{tr("chat.chat_temporanea_vuota_titolo")}</h2>
-                      <p className="muted">{tr("chat.chat_temporanea_vuota_desc")}</p>
-                    </div>
-                  ) : simple ? (
-                    <SimpleEmpty
-                      noSession={false}
-                      onPick={pick}
-                      pinnedPrompts={pinnedPrompts}
-                      onPickPrompt={(p) => pickSavedPrompt(p)}
-                      hasDocuments={hasDocuments}
-                      onOpenDocuments={() => setShowDocuments(true)}
-                      onPickDocuments={pickDocuments}
-                    />
-                  ) : (
-                    <ChatEmpty onPick={pick} pinnedPrompts={pinnedPrompts} onPickPrompt={(p) => pickSavedPrompt(p)} />
-                  )
-                }
+                onSwitchVersion={onSwitchVersion}
+                compares={conv.compares}
+                compareResolving={conv.compareResolving}
+                onStopCompareCandidate={conv.stopCompareCandidate}
+                onSelectCompareCandidate={handleSelectCompareCandidate}
+                onMergeCompare={handleMergeCompare}
+                footer={logFooter}
+                empty={logEmpty}
               />
             )}
             {lessonToReview && (
-              <div className="ws-note ws-lesson" role="status">
+              <div className="ws-note ws-lesson">
                 <Icon name="sparkle" size={18} />
                 <div className="ws-note-body">
                   <b>{tr("chat.ho_proposto_una_lezione_da")}</b>
@@ -1265,20 +1712,14 @@ export function ChatView() {
             is shown only when the agent of this session has it (an old session of the Coder or the Operatore has not, and the button
             would ask for something it cannot do); the warning is shown anyway. */}
             <SecretWarning
-              text={input}
+              draftKey={draftKey}
               remote={routing === "cloud"}
-              maskingActive={cloudMasked}
-              onAskProtectedField={
-                canRequestSecret(agent)
-                  ? () => {
-                      setInput(tr("chat.segreto_richiesta_testo"));
-                      setFocusTick((n) => n + 1);
-                    }
-                  : undefined
-              }
+              hybrid={routing === "hybrid"}
+              maskingActive={secretMaskingActive}
+              onAskProtectedField={canRequestSecret(agent) ? askProtectedField : undefined}
             />
-            {openId && active?.topic_suggestion && (
-              <div className="ws-topic-bar" role="status">
+            {openId && !isTemporary && active?.topic_suggestion && (
+              <div ref={topicBarRef} className="ws-topic-bar">
                 <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
                 <span className="ws-topic-bar-text">
                   {tr("chat.cambio_argomento_rilevato")}
@@ -1289,14 +1730,15 @@ export function ChatView() {
                   variant="ghost"
                   className="ws-topic-bar-btn"
                   disabled={branchSession.isPending}
-                  onClick={() =>
+                  onClick={() => {
+                    markTopicDismissed();
                     branchFrom(openId, {
                       mode: "suffix_extract",
                       fork_message_id: active.topic_suggestion?.message_id,
                       title: active.topic_suggestion?.topic,
                       topic: active.topic_suggestion?.topic,
-                    })
-                  }
+                    });
+                  }}
                 >
                   {tr("chat.separa_thread")}
                 </Button>
@@ -1305,7 +1747,10 @@ export function ChatView() {
                   size={14}
                   aria-label={tr("chat.ignora_suggerimento")}
                   title={tr("chat.ignora_suggerimento")}
-                  onClick={() => dismissTopicSuggestion.mutate(openId)}
+                  onClick={() => {
+                    markTopicDismissed();
+                    dismissTopicSuggestion.mutate(openId);
+                  }}
                 />
               </div>
             )}
@@ -1313,17 +1758,16 @@ export function ChatView() {
             <Composer
               attachments={composerAttachments}
               knowledge={composerKnowledge}
-              value={input}
-              onChange={setInput}
+              draftKey={draftKey}
               onSend={send}
               onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined}
-              onStop={conv.stop}
-              running={conv.running}
+              onStop={conv.compareRunning ? conv.stopAllCompares : conv.stop}
+              running={anyRunning}
               waitingPrompt={conv.hasOpenPrompt}
               disabled={
                 openId
-                  ? logState.status !== "ready" || lazySending
-                  : !defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending
+                  ? logState.status !== "ready" || lazySending || startHeld
+                  : !selectedAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending
               }
               onOpenPrompts={togglePrompts}
               promptsOpen={promptsOpen}
@@ -1340,7 +1784,11 @@ export function ChatView() {
               localOnly={localOnly}
               privacySummary={privacySummary}
               onOpenPrivacy={simple ? openPrivacyMenu : undefined}
-              modelLabel={profile ? `${profile.runtime_id} · ${profile.model || t("chat.nessun_modello")}` : undefined}
+              modelLabel={
+                profile
+                  ? `${composerRuntimeId ?? profile.runtime_id} · ${composerModel || t("chat.nessun_modello")}`
+                  : undefined
+              }
               placeholder={
                 !openId
                   ? temporaryDraft
@@ -1358,7 +1806,7 @@ export function ChatView() {
                 prompts={mcpPrompts.data}
                 onClose={() => setPromptPicker(false)}
                 onInsert={(text) => {
-                  setInput(input.trim() ? `${input.trimEnd()}\n\n${text}` : text);
+                  appendDraft(draftKey, text, "\n\n");
                   setFocusTick((n) => n + 1);
                 }}
               />
@@ -1373,9 +1821,8 @@ export function ChatView() {
                 }}
               />
             )}
-            <p className="sr-only" role="status" aria-live="polite">
-              {announce}
-            </p>
+            <LiveStatus message={announce} />
+            <LiveStatus message={bannerLive.message} />
           </section>
 
           {mode === "inline" && inspectorVisible && (
@@ -1387,9 +1834,9 @@ export function ChatView() {
             <PromptLibraryDrawer
               mode={mode}
               prompts={savedPrompts.data ?? []}
-              draftText={input}
+              draftKey={draftKey}
               onInsert={(p) => pickSavedPrompt(p)}
-              onClose={() => setPromptsOpen(false)}
+              onClose={closePrompts}
             />
           )}
           {browserShown && (
@@ -1421,13 +1868,21 @@ export function ChatView() {
             <ConversationOptions
               session={active}
               profile={profile}
+              runtime={activeRuntime}
+              profileId={profileId}
+              modelStatus={!profile && profileId ? autoSummary(profileId, recommend.data) : undefined}
               role={profileRoleLabel(profile, models.data ?? [])}
               agent={agent}
               usage={conv.runState.usage}
               compactAt={compactAt}
               memoryFit={memoryFitNotice(profileModel)}
               thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
-              webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}
+              webSearch={{
+                value: webSearch,
+                onChange: setWebSearch,
+                privacyLocked: webSearchLocked,
+                lockReason: webSearchLockReason,
+              }}
               voice={voice}
               models={profiles.data}
               chosenProfile={active?.profile}
@@ -1441,7 +1896,8 @@ export function ChatView() {
                 privacyLocked: cloudBlocked,
                 onChange: (routingMode) => openId && setSessionRoutingMode.mutate({ id: openId, routingMode }),
               }}
-              running={conv.running}
+              running={conv.running || lazySending}
+              preparingChat={lazySending}
               onPatchSession={openId ? handlePatchSession : undefined}
               onDeleted={onDeleted}
               onClose={() => setShowOptions(false)}
@@ -1467,14 +1923,14 @@ export function ChatView() {
               </Suspense>
             </Drawer>
           )}
-          {navGuard.pending !== null && (
+          {navGuard.isPending && (
             <Dialog
               title={tr("chat.chat_temporanea_lascia_titolo")}
               size="sm"
-              onClose={navGuard.stay}
+              onClose={stayInTemporary}
               footer={
                 <>
-                  <Button variant="ghost" onClick={navGuard.stay} data-autofocus>
+                  <Button variant="ghost" onClick={stayInTemporary} data-autofocus>
                     {tr("chat.chat_temporanea_resta")}
                   </Button>
                   <Button variant="danger" onClick={navGuard.leave}>
@@ -1486,14 +1942,15 @@ export function ChatView() {
                       icon="download"
                       disabled={saveSession.isPending || conv.running}
                       onClick={() => {
-                        const target = navGuard.pending;
-                        if (!target) return;
+                        if (!navGuard.isPending) return;
                         saveSession.mutate(openId, {
                           onSuccess: (saved) => {
                             unmarkEphemeralSession(saved.id);
+                            setTemporaryDraft(false);
+                            setTemporaryAgentId(null);
                             lastActiveRef.current = saved;
                             toast(tr("chat.salvata_nella_cronologia"));
-                            navGuard.go(target);
+                            navGuard.proceed();
                           },
                           onError: (e) => toast(errorMessage(e), "crit"),
                         });

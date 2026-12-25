@@ -573,7 +573,6 @@ impl Engine {
     }
 
     /// Reads the files of the attachments of one message. Images are read only when `want_images`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn load_attachment_files(&self, session_id: &str, atts: &[Attachment], want_images: bool) -> Vec<AttFile> {
         if self.is_temporary_session(session_id) {
             return self.temporary_att_files(session_id, atts, want_images);
@@ -589,14 +588,15 @@ impl Engine {
     }
 
     /// The conversation as the model gets it: [`to_msgs`] plus the attachments of the user messages,
-    /// preserving the store `seq` of each emitted message.
+    /// preserving the store `seq` of each emitted message and reporting whether any replayed
+    /// history image was stripped because `vision` is `false`.
     /// `vision` is false only when the model is known not to see images.
     pub(crate) async fn history_with_attachments_seqs(
         &self,
         session_id: &str,
         stored: Vec<(i64, ChatMessage)>,
         vision: bool,
-    ) -> Result<(Vec<Msg>, Vec<i64>)> {
+    ) -> Result<(Vec<Msg>, Vec<i64>, bool)> {
         let has_attachments = stored.iter().any(|(_, m)| m.role == "user" && m.attachments.as_ref().is_some_and(|a| !a.is_empty()));
         if !has_attachments {
             return Ok(build_history_with_seqs(&stored, vision, &mut |_, _| Vec::new()));
@@ -804,8 +804,26 @@ pub(crate) fn user_extra(files: &[AttFile], vision: bool) -> (UserExtra, bool) {
     (UserExtra { text: r.text, images: r.images }, r.vision_blocked)
 }
 
-fn has_image(m: &ChatMessage) -> bool {
+pub(crate) fn has_image(m: &ChatMessage) -> bool {
     m.attachments.as_ref().is_some_and(|a| a.iter().any(|x| x.kind == AttachmentKind::Image))
+}
+
+/// Indices into `stored` of the user messages whose images fall inside the
+/// [`HISTORY_IMAGE_MESSAGES`] replay window.
+pub(crate) fn recent_image_message_indices(stored: &[(i64, ChatMessage)]) -> Vec<usize> {
+    let with_images: Vec<usize> = stored
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, m))| m.role == "user" && has_image(m) && !to_msgs(std::slice::from_ref(m)).is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    with_images.iter().rev().take(HISTORY_IMAGE_MESSAGES).copied().collect()
+}
+
+/// True when post-compaction history contains at least one replayable user image message within
+/// [`HISTORY_IMAGE_MESSAGES`].
+pub(crate) fn history_has_replayable_images(stored: &[(i64, ChatMessage)]) -> bool {
+    !recent_image_message_indices(stored).is_empty()
 }
 
 /// Converts the stored conversation to messages for the model. User messages with attachments get
@@ -822,22 +840,18 @@ pub(crate) fn build_history_with_seqs(
     stored: &[(i64, ChatMessage)],
     vision: bool,
     load: &mut dyn FnMut(&ChatMessage, bool) -> Vec<AttFile>,
-) -> (Vec<Msg>, Vec<i64>) {
-    let with_images: Vec<usize> = stored
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, m))| m.role == "user" && has_image(m) && !to_msgs(std::slice::from_ref(m)).is_empty())
-        .map(|(i, _)| i)
-        .collect();
-    let recent: Vec<usize> = with_images.iter().rev().take(HISTORY_IMAGE_MESSAGES).copied().collect();
+) -> (Vec<Msg>, Vec<i64>, bool) {
+    let recent = recent_image_message_indices(stored);
     let mut out = Vec::with_capacity(stored.len());
     let mut seqs = Vec::with_capacity(stored.len());
+    let mut vision_blocked = false;
     for (i, (seq, m)) in stored.iter().enumerate() {
         let Some(mut msg) = to_msgs(std::slice::from_ref(m)).into_iter().next() else { continue };
         if m.role == "user" && m.attachments.as_ref().is_some_and(|a| !a.is_empty()) {
             let want_images = recent.contains(&i);
             let files = load(m, want_images && vision);
             let r = render_attachments(&files, want_images, vision);
+            vision_blocked |= want_images && r.vision_blocked;
             let text = format!("{}{}", m.content, r.text);
             msg.content = Some(if r.images.is_empty() {
                 MsgContent::Text(text)
@@ -850,5 +864,5 @@ pub(crate) fn build_history_with_seqs(
         out.push(msg);
         seqs.push(*seq);
     }
-    (out, seqs)
+    (out, seqs, vision_blocked)
 }

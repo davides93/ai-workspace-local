@@ -189,4 +189,7 @@ export const inboxEn: Record<keyof typeof inboxIt, string> = {
   "inbox.routines_manage_link": "Manage scheduled routines in Workflows →",
   "inbox.task_finished_count": "{n, plural, one {# finished task} other {# finished tasks}}",
   "inbox.task_manage_link": "Manage",
+  "inbox.routines_cancel_title": "Cancel paused run",
+  "inbox.routines_cancel_body": "The paused run of {name} will be canceled and cannot be resumed.",
+  "inbox.routines_cancel_confirm": "Cancel run",
 };

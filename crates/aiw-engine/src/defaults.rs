@@ -26,6 +26,7 @@ pub fn agents() -> Vec<AgentProfile> {
         delegate_tools: vec![],
         isolation: None,
         harness: None,
+        inference_overrides: None,
     };
     let mut assistant = a(
         ASSISTANT_ID,
@@ -298,6 +299,7 @@ pub(crate) fn profile(description: String, runtime_id: &str, model: &str, ctx: u
             adapters: vec![],
             allow_remote,
             fallback_profile_id: None,
+            ..Default::default()
         },
     }
 }
@@ -432,14 +434,24 @@ mod tests {
     }
 
     fn device(os: &str, ram_gb: u64, vram_gb: Option<u64>) -> DeviceProfile {
-        let mut accelerators =
-            vec![Accelerator { kind: "cpu".into(), name: "cpu".into(), vendor: None, memory_mb: None, driver: None, details: None }];
+        let mut accelerators = vec![Accelerator {
+            kind: "cpu".into(),
+            name: "cpu".into(),
+            vendor: None,
+            memory_mb: None,
+            memory_used_mb: None,
+            memory_free_mb: None,
+            driver: None,
+            details: None,
+        }];
         if let Some(v) = vram_gb {
             accelerators.push(Accelerator {
                 kind: "cuda".into(),
                 name: "GPU".into(),
                 vendor: Some("NVIDIA".into()),
                 memory_mb: Some(v * 1024),
+                memory_used_mb: None,
+                memory_free_mb: None,
                 driver: None,
                 details: None,
             });

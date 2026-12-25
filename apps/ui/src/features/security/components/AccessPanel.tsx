@@ -2,7 +2,18 @@ import { useState } from "react";
 import type { ApiTokenCreated, ApiTokenInfo } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
 import { useStoredUiMode } from "../../../shared/lib/uiMode";
-import { Button, CodeBlock, CopyField, Dialog, Field, FieldGroup, Input, Panel, Select } from "../../../shared/ui";
+import {
+  Button,
+  CodeBlock,
+  CopyField,
+  DecisionDialog,
+  Dialog,
+  Field,
+  FieldGroup,
+  Input,
+  Panel,
+  Select,
+} from "../../../shared/ui";
 import { useApiTokens, useCreateToken, useRevokeToken, useRotateToken } from "../api";
 import { describeExpiry, describeLastUse, EXPIRY_CHOICES, exampleFor, tokenState } from "../model/tokens";
 import { SecretsPanel } from "./SecretsPanel";
@@ -86,7 +97,7 @@ export function AccessPanel() {
       )}
       <SecretsPanel />
       {confirm && (
-        <Dialog
+        <DecisionDialog
           title={
             confirm.action === "revoke"
               ? confirm.token.kind === "device"
@@ -94,35 +105,26 @@ export function AccessPanel() {
                 : tr("security.revoca_il_token")
               : tr("security.ruota_il_token")
           }
-          size="sm"
-          onClose={() => setConfirm(null)}
-          footer={
-            <>
-              <Button onClick={() => setConfirm(null)}>{tr("security.annulla")}</Button>
-              <Button
-                variant="danger"
-                disabled={revoke.isPending || rotate.isPending}
-                onClick={() => {
-                  const t = confirm.token;
-                  if (confirm.action === "revoke") revoke.mutate(t, { onSettled: () => setConfirm(null) });
-                  else
-                    rotate.mutate(t, {
-                      onSuccess: (c) => {
-                        setConfirm(null);
-                        setShown(c);
-                      },
-                      onSettled: () => setConfirm(null),
-                    });
-                }}
-              >
-                {confirm.action === "revoke"
-                  ? confirm.token.kind === "device"
-                    ? tr("security.scollega")
-                    : tr("security.revoca")
-                  : tr("security.ruota")}
-              </Button>
-            </>
+          confirmLabel={
+            confirm.action === "revoke"
+              ? confirm.token.kind === "device"
+                ? tr("security.scollega")
+                : tr("security.revoca")
+              : tr("security.ruota")
           }
+          cancelLabel={tr("security.annulla")}
+          onCancel={() => setConfirm(null)}
+          onConfirm={async () => {
+            const token = confirm.token;
+            if (confirm.action === "revoke") {
+              await revoke.mutateAsync(token);
+              setConfirm(null);
+            } else {
+              const created = await rotate.mutateAsync(token);
+              setConfirm(null);
+              setShown(created);
+            }
+          }}
         >
           {confirm.action === "revoke" ? (
             <p>
@@ -134,7 +136,7 @@ export function AccessPanel() {
           ) : (
             <p>{trNode("security.token_value_replaced", { name: <b>{confirm.token.name}</b> })}</p>
           )}
-        </Dialog>
+        </DecisionDialog>
       )}
       {creating && (
         <NewTokenDialog

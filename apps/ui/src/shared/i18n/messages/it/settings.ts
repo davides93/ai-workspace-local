@@ -2,14 +2,50 @@
 export const settingsIt = {
   "settings.h_versions": "Versioni degli harness",
   "settings.h_archive_hint":
-    "Importa la configurazione di un agente e gestisci le versioni salvate nell’archivio degli harness.",
+    "Attivare una versione aggiorna subito il prompt attivo degli agenti collegati. Gli harness non collegati restano solo archivio.",
   "settings.h_agent": "Configurazione agente",
   "settings.h_import": "Importa configurazione",
   "settings.h_none": "Nessun harness salvato.",
-  "settings.h_active": "Versione attiva: {version}",
+  "settings.h_empty_desc": "Importa la configurazione di un agente qui sotto per creare lo snapshot v0.",
+  "settings.h_active": "Attiva: v{version}",
   "settings.h_no_active": "Nessuna versione attiva",
-  "settings.h_activate": "Attiva la versione {version}",
+  "settings.h_activate": "Attiva v{version}",
+  "settings.h_activate_short": "Attiva",
   "settings.h_archive_error": "Impossibile caricare o aggiornare l’archivio degli harness.",
+  "settings.h_scope_agent": "Agente",
+  "settings.h_scope_domain": "Dominio",
+  "settings.h_snapshots_one": "1 snapshot",
+  "settings.h_snapshots_many": "{count} snapshot",
+  "settings.h_live_bound": "Attivo su: {agents}",
+  "settings.h_unbound": "Non collegato · solo archivio",
+  "settings.h_save_snapshot": "Salva snapshot",
+  "settings.h_snapshot_source":
+    "«Salva snapshot» usa il prompt del profilo dell’agente. Gli altri file della versione attiva restano invariati.",
+  "settings.h_binding_unverified": "Collegamento non verificato",
+  "settings.h_unverified_warning":
+    "Collegamento non verificato: l’attivazione potrebbe cambiare subito il prompt di agenti non elencati qui.",
+  "settings.h_inspect": "Ispeziona",
+  "settings.h_version_active": "v{version} (Attiva)",
+  "settings.h_version_label": "v{version}",
+  "settings.h_drawer_title": "{name} · Versione v{version}",
+  "settings.h_no_files": "Nessun file in questa versione.",
+  "settings.h_drawer_impact_live": "Impatto attivo: {agents} userà v{version} al prossimo avvio.",
+  "settings.h_drawer_impact_unbound": "Solo archivio: nessun agente attivo è collegato a questo harness.",
+  "settings.h_confirm_title": "Attiva v{version} per {name}?",
+  "settings.h_confirm_live_intro": "Questa modifica aggiorna subito il prompt attivo degli agenti collegati:",
+  "settings.h_confirm_mode_own": "{agent} (own): sostituisce system_prompt con prompt.md della versione attiva.",
+  "settings.h_confirm_mode_inherit": "{agent} (inherit): aggiunge il metodo del dominio al prompt dell'agente.",
+  "settings.h_confirm_unbound":
+    "Nessun agente attivo è collegato a questo harness. L'attivazione aggiorna solo il puntatore d'archivio e non modifica i prompt attivi.",
+  "settings.h_snapshot_saved": "Snapshot v{version} salvato.",
+  "settings.h_snapshot_refused": "Snapshot non salvato.",
+  "settings.h_snapshot_missing_skills":
+    "Il prompt dell’agente non nomina queste skill della versione attiva: {skills}. Aggiungi i loro nomi al prompt dell’agente e riprova.",
+  "settings.h_snapshot_too_long":
+    "prompt.md, guardrail.md, memoria.md e strumenti.md superano insieme i {limit} caratteri: accorcia il prompt dell’agente e riprova.",
+  "settings.h_snapshot_secret":
+    "Questi file sembrano contenere una password, una chiave o un dato personale, per esempio un indirizzo email: {files}. Toglilo e riprova; prompt.md è il prompt dell’agente.",
+  "settings.h_snapshot_other": "Altri problemi da correggere nei file: {problems}.",
   "settings.h_local": "Solo locale",
   "settings.h_day": "giorno",
   "settings.h_review":
@@ -121,6 +157,7 @@ export const settingsIt = {
   "settings.diagnostica_scaricata": "Diagnostica scaricata",
   "settings.ripristinato_nello_strato": "«{title}» ripristinato nello strato {layer}",
   "settings.salvato_nello_strato": "«{title}» salvato nello strato {layer}",
+  "settings.salvato_ma_sovrascritto": "«{title}» salvato nello strato {layer}, ma prevale lo strato {overriddenBy}",
   "settings.non_disponibile": "non disponibile",
   "settings.controllo_avviato": "Controllo avviato",
   "settings.ripristina_nello_strato": "Ripristina {title} nello strato {layer}",
@@ -291,6 +328,8 @@ export const settingsIt = {
   "settings.privacy_masking_mask": "Maschera",
   "settings.privacy_masking_strict": "Rigoroso",
   "settings.privacy_masking_off": "Spento",
+  "settings.privacy_cloud_masking_workspace_restricted":
+    "La policy del workspace limita il mascheramento cloud a {mode}.",
   "settings.privacy_cloud_images": "Immagini verso il cloud",
   "settings.privacy_cloud_images_hint":
     "Policy indipendente per gli allegati immagine inviati a runtime remoti o non locali, applicata anche con mascheramento testo spento; il mascheramento Rigoroso blocca le immagini salvo override del singolo runtime.",
@@ -298,6 +337,8 @@ export const settingsIt = {
   "settings.privacy_images_strip": "Rimuovi",
   "settings.privacy_images_allow": "Consenti",
   "settings.privacy_images_block": "Blocca",
+  "settings.privacy_cloud_images_workspace_restricted":
+    "La policy del workspace limita le immagini verso il cloud a {policy}.",
   "settings.subtitle_simple": "Tema, lingua, assistente, voce e backup.",
   "settings.cerca_placeholder_simple": "Nome o descrizione",
   "settings.salvato_semplice": "«{title}» salvato",
@@ -315,4 +356,27 @@ export const settingsIt = {
   "settings.chat_importa_agente_default": "Predefinito del workspace",
   "settings.chat_importa_pulsante": "Importa chat (.json)",
   "settings.chat_importa_riepilogo": "Formato rilevato: {format} · Importate: {imported} · Non riuscite: {failed}",
+  "settings.writes_to_layer": "Scrive in {layer}",
+  "settings.scope_device_only": "Solo dispositivo",
+  "settings.scope_local_data": "Dati locali",
+  "settings.tutte_le_sezioni_ricercabili": "Tutte le {n} sezioni ricercabili",
+  "settings.privacy_override_hint":
+    "Lo strato «{p}» sovrascrive una o più impostazioni di questa sezione: scrivere qui non cambierà il valore effettivo.",
+  "settings.search_aliases_theme": "tema theme scuro dark chiaro light sistema system aspetto colori",
+  "settings.search_aliases_mode": "modalita mode interfaccia interface semplice simple sviluppatore developer vista",
+  "settings.search_aliases_language": "lingua language locale italiano italian inglese english automatica auto",
+  "settings.search_aliases_privacy":
+    "privacy offline locale local rigorosa strict cloud mascheramento masking immagini images",
+  "settings.search_aliases_updates":
+    "aggiornamenti aggiornamento update updates versione version release canale channel stabile stable beta alpha",
+  "settings.search_aliases_folders": "cartelle cartella folders folder sandbox permessi permissions accesso mac",
+  "settings.search_aliases_backup":
+    "backup ripristino restore diagnostica diagnostics esporta export importa import chat archivio archive json",
+  "settings.search_aliases_mail": "posta mail email imap casella inbox mailbox account calendario calendar",
+  "settings.search_aliases_voice": "voce voice tts sintesi speech neurale neural piper kokoro audio dettatura",
+  "settings.search_aliases_harness": "harness routine routines proattivo proactive ibrido hybrid locale local",
+  "settings.search_aliases_background": "background notifiche notifications telefono phone ios android programma",
+  "settings.cartelle_togli_titolo": "Togli il permesso alla cartella",
+  "settings.cartelle_togli_corpo":
+    "Gli agenti non potranno più leggere o scrivere in {name} finché non la aggiungerai di nuovo.",
 } as const;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { useConfig, useSetConfig } from "../features/settings/api";
-import { winningLayer } from "../features/settings/model/config";
+import { type WritableLayer, winningLayer } from "../features/settings/model/config";
 import { isLanguageSetting, type LanguageSetting, setLanguageSetting, t, useLanguageSetting } from "../shared/i18n";
 
 /** Keeps a remounted App from reverting an in-flight language switch to the stale cached config value. */
@@ -11,7 +11,7 @@ let pendingLanguageSave: LanguageSetting | null = null;
  * the configuration decides; the last known value is kept on the device so the first paint is
  * already in the right language. `auto` follows the browser / operating system language.
  */
-export function useLanguage(): [LanguageSetting, (next: LanguageSetting) => void] {
+export function useLanguage(): [LanguageSetting, (next: LanguageSetting, targetLayer?: WritableLayer) => void] {
   const stored = useLanguageSetting();
   const cfg = useConfig();
   const setConfig = useSetConfig();
@@ -27,9 +27,10 @@ export function useLanguage(): [LanguageSetting, (next: LanguageSetting) => void
   }, [fromConfig]);
 
   const set = useCallback(
-    (next: LanguageSetting) => {
+    (next: LanguageSetting, targetLayer?: WritableLayer) => {
       const before = isLanguageSetting(fromConfig) ? fromConfig : stored;
       const winner = view ? winningLayer(view, "ui.language") : "global";
+      const layer = targetLayer ?? (winner === "defaults" ? "global" : winner);
       const seq = ++seqRef.current;
       pendingLanguageSave = next;
       void setLanguageSetting(next)
@@ -37,7 +38,7 @@ export function useLanguage(): [LanguageSetting, (next: LanguageSetting) => void
           if (seq !== seqRef.current) return;
           return setConfig
             .mutateAsync({
-              layer: winner === "defaults" ? "global" : winner,
+              layer,
               key: "ui.language",
               value: next,
               title: t("common.language"),

@@ -1,7 +1,8 @@
+import { useState } from "react";
 import type { WorkflowDef, WorkflowRun } from "../../../shared/api/types";
-import { t } from "../../../shared/i18n";
+import { t, tNode } from "../../../shared/i18n";
 import { formatDateTime, formatDuration } from "../../../shared/lib/format";
-import { Button, CopyButton, Drawer, Icon, KeyValue, Led, StatusPill } from "../../../shared/ui";
+import { Button, CopyButton, DecisionDialog, Drawer, Icon, KeyValue, Led, StatusPill } from "../../../shared/ui";
 import { isActiveRun, useCancelWorkflowRun, useResumeWorkflowRun } from "../api";
 import { stepMeta } from "../model/steps";
 import { runSeconds } from "../model/triggers";
@@ -20,6 +21,7 @@ export function RunDrawer({
   const paused = run.status === "paused";
   const resumeRun = useResumeWorkflowRun();
   const cancelRun = useCancelWorkflowRun();
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const busy = resumeRun.isPending || cancelRun.isPending;
   const secs = runSeconds(run.started_at, run.finished_at);
   const p = runProgress(run);
@@ -76,7 +78,7 @@ export function RunDrawer({
               >
                 {t("inbox.routines_resume")}
               </Button>
-              <Button size="sm" variant="danger" icon="close" disabled={busy} onClick={() => cancelRun.mutate(run.id)}>
+              <Button size="sm" variant="danger" icon="close" disabled={busy} onClick={() => setConfirmCancel(true)}>
                 {t("inbox.routines_cancel")}
               </Button>
             </div>
@@ -120,6 +122,20 @@ export function RunDrawer({
           );
         })}
       </ol>
+      {confirmCancel && (
+        <DecisionDialog
+          title={t("inbox.routines_cancel_title")}
+          confirmLabel={t("inbox.routines_cancel_confirm")}
+          icon="close"
+          onCancel={() => setConfirmCancel(false)}
+          onConfirm={async () => {
+            await cancelRun.mutateAsync(run.id);
+            setConfirmCancel(false);
+          }}
+        >
+          <p>{tNode("inbox.routines_cancel_body", { name: <b>{workflow?.name ?? run.workflow_id}</b> })}</p>
+        </DecisionDialog>
+      )}
     </Drawer>
   );
 }

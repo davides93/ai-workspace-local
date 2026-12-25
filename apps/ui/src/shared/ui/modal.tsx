@@ -90,6 +90,8 @@ export interface UseModalOptions {
   fallbackFocus?: () => HTMLElement | null;
   /** Restore focus to the opener (or fallbackFocus) on close (default: true). Skipped automatically if the route path changed while open. */
   restoreFocus?: boolean;
+  /** Trap Tab navigation inside the modal surface (default: true). Set to false for non-trapping popups such as menus. */
+  trapFocus?: boolean;
 }
 
 /**
@@ -108,6 +110,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   const container = options?.container;
   const fallbackFocus = options?.fallbackFocus;
   const restoreFocus = options?.restoreFocus ?? true;
+  const trapFocus = options?.trapFocus ?? true;
 
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -119,6 +122,8 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
   fallbackFocusRef.current = fallbackFocus;
   const restoreFocusRef = useRef(restoreFocus);
   restoreFocusRef.current = restoreFocus;
+  const trapFocusRef = useRef(trapFocus);
+  trapFocusRef.current = trapFocus;
 
   useEffect(() => {
     if (!enabled) return;
@@ -164,6 +169,7 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
         return;
       }
       if (e.key !== "Tab") return;
+      if (!trapFocusRef.current) return;
       if (!isolateBackground && !el.contains(active)) return;
       const items = focusables(el);
       if (items.length === 0) {
@@ -214,13 +220,16 @@ export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void
 
 /** Backdrop + positioned surface rendered in a portal; the base of every overlay. */
 export function ModalShell({
+  id,
   variant,
   title,
   onClose,
   children,
   className,
   restoreFocus,
+  dismissible = true,
 }: {
+  id?: string;
   variant: "dialog" | "drawer" | "sheet" | "palette";
   /** Accessible name of the dialog. */
   title: string;
@@ -228,15 +237,18 @@ export function ModalShell({
   children: ReactNode;
   className?: string;
   restoreFocus?: boolean;
+  /** Allow Escape and backdrop clicks to close the modal (default: true). */
+  dismissible?: boolean;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
-  useModal(ref, onClose, { container: overlayRef, restoreFocus });
+  useModal(ref, onClose, { container: overlayRef, restoreFocus, escapeCloses: dismissible });
   return createPortal(
     <div ref={overlayRef} className={`overlay overlay-${variant}`}>
-      <div className="overlay-backdrop" onClick={onClose} aria-hidden="true" />
+      <div className="overlay-backdrop" onClick={dismissible ? onClose : undefined} aria-hidden="true" />
       <div
         ref={ref}
+        id={id}
         className={`overlay-surface ${variant}${className ? ` ${className}` : ""}`}
         role="dialog"
         aria-modal="true"
