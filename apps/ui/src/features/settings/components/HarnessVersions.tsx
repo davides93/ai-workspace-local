@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "../../../shared/api/context";
 import { ApiError } from "../../../shared/api/http";
 import type { AgentHarnessBinding, AgentProfile, HarnessSummary } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { toast } from "../../../shared/lib/toast";
+import { useDismissFocus } from "../../../shared/lib/useDismissFocus";
 import {
   Button,
   CodeBlock,
@@ -14,6 +16,7 @@ import {
   ErrorState,
   Field,
   Icon,
+  LiveStatus,
   Panel,
   Pill,
   QueryState,
@@ -29,6 +32,9 @@ interface BoundAgent {
   agentName: string;
   mode: "own" | "inherit";
 }
+
+/** What is being saved for a harness: the button that started it shows the spinner. */
+type PendingAction = "snapshot" | "activate";
 
 interface VersionTarget {
   harness: HarnessSummary;
@@ -127,13 +133,7 @@ function VersionInspectorDrawer({
           <div className="hv-drawer-actions">
             <Button onClick={onClose}>{t("ui.annulla")}</Button>
             {!isActive && (
-              <Button
-                variant="primary"
-                aria-disabled={busy ? true : undefined}
-                onClick={() => {
-                  if (!busy) onActivate();
-                }}
-              >
+              <Button variant="primary" disabled={busy} onClick={onActivate}>
                 {t("settings.h_activate", { version })}
               </Button>
             )}
@@ -199,29 +199,31 @@ export function HarnessVersions() {
   }, [agentList, bindingsQuery.data]);
 
   const [agentId, setAgentId] = useState("");
-  const [pendingActions, setPendingActions] = useState<Record<string, "save" | "activate">>({});
+  const [pendingIds, setPendingIds] = useState<ReadonlyMap<string, PendingAction>>(() => new Map());
   const [importing, setImporting] = useState(false);
   const [cardErrors, setCardErrors] = useState<Record<string, unknown>>({});
   const [importError, setImportError] = useState<unknown>(null);
   const [inspected, setInspected] = useState<VersionTarget | null>(null);
   const [confirmActivate, setConfirmActivate] = useState<VersionTarget | null>(null);
   const [activateError, setActivateError] = useState<unknown>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const activatedRef = useRef<{ id: string; version: number } | null>(null);
 
   const refresh = () => client.invalidateQueries({ queryKey: harnessesKey });
 
-  const setHarnessPending = (id: string, action: "save" | "activate" | null) => {
-    setPendingActions((prev) => {
-      const next = { ...prev };
-      if (action) next[id] = action;
-      else delete next[id];
+  const setHarnessPending = (id: string, action: PendingAction | null) => {
+    setPendingIds((prev) => {
+      const next = new Map(prev);
+      if (action) next.set(id, action);
+      else next.delete(id);
       return next;
     });
   };
 
   const handleSaveSnapshot = async (harness: HarnessSummary) => {
     const agent = agentList.find((item) => item.id === harness.agent_id);
-    if (!agent || harness.id in pendingActions) return;
-    setHarnessPending(harness.id, "save");
+    if (!agent) return;
+    setHarnessPending(harness.id, "snapshot");
     setCardErrors((prev) => {
       const next = { ...prev };
       delete next[harness.id];
@@ -244,12 +246,13 @@ export function HarnessVersions() {
   };
 
   const handleConfirmActivate = async () => {
-    if (!confirmActivate || confirmActivate.harness.id in pendingActions) return;
+    if (!confirmActivate) return;
     const { harness, version } = confirmActivate;
     setHarnessPending(harness.id, "activate");
     setActivateError(null);
     try {
       await api.activateHarness(harness.id, version, harness.active);
+      activatedRef.current = { id: harness.id, version };
       setConfirmActivate(null);
       setInspected(null);
       await refresh();
@@ -262,7 +265,8 @@ export function HarnessVersions() {
   };
 
   const handleImport = async () => {
-    if (!selected || importing) return;
+    if (!selected) return;
+    if (possible.length === 1) markImportDismissed();
     setImporting(true);
     setImportError(null);
     try {
@@ -275,8 +279,43 @@ export function HarnessVersions() {
     }
   };
 
+  const activeSummary = (list.data ?? [])
+    .map((harness) => {
+      const versionText =
+        harness.active === null ? t("settings.h_no_active") : t("settings.h_active", { version: harness.active });
+      return `${harnessDisplayName(harness, agents.data)}: ${versionText}`;
+    })
+    .join(". ");
+  const activeAnnouncement = useLiveAnnouncement(activeSummary, {
+    delay: 0,
+    enabled: list.isSuccess && agents.isSuccess,
+  });
+
   const possible = agentList.filter((agent) => !list.data?.some((harness) => harness.agent_id === agent.id));
   const selected = possible.some((agent) => agent.id === agentId) ? agentId : (possible[0]?.id ?? "");
+
+  // The row that becomes active loses its Activate button, so focus moves to its Inspect button (WCAG 2.2 SC 2.4.3).
+  useEffect(() => {
+    const target = activatedRef.current;
+    if (!target || pendingIds.has(target.id)) return;
+    if (list.data?.find((item) => item.id === target.id)?.active !== target.version) return;
+    activatedRef.current = null;
+    const current = document.activeElement;
+    if (current && current !== document.body) return;
+    const inspect = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-harness-inspect]") ?? [])];
+    inspect
+      .find((button) => button.dataset.harnessInspect === `${target.id}:${target.version}`)
+      ?.focus({ preventScroll: true });
+  }, [list.data, pendingIds]);
+
+  const focusAfterImport = useCallback(() => {
+    const root = rootRef.current;
+    (root?.querySelector<HTMLElement>("[data-harness-inspect]") ?? root)?.focus({ preventScroll: true });
+  }, []);
+  const { regionRef: importRef, markDismissed: markImportDismissed } = useDismissFocus<HTMLDivElement>({
+    active: list.isSuccess && Boolean(selected),
+    onFallback: focusAfterImport,
+  });
 
   const inspectedLiveHarness = inspected
     ? (list.data?.find((item) => item.id === inspected.harness.id) ?? inspected.harness)
@@ -284,7 +323,9 @@ export function HarnessVersions() {
   const confirmBound = confirmActivate ? (bindingsByHarness.get(confirmActivate.harness.id) ?? []) : [];
 
   return (
-    <div className="hv-root">
+    <div ref={rootRef} tabIndex={-1} className="hv-root">
+      {/* The errors have their own alert, inside ErrorState. */}
+      <LiveStatus message={activeAnnouncement.message} />
       <p className="set-note">
         <Icon name="info" size={16} />
         <span>{t("settings.h_archive_hint")}</span>
@@ -300,9 +341,8 @@ export function HarnessVersions() {
                 {harnesses.map((harness) => {
                   const name = harnessDisplayName(harness, agents.data);
                   const bound = bindingsByHarness.get(harness.id) ?? [];
-                  const pendingAction = pendingActions[harness.id];
+                  const pendingAction = pendingIds.get(harness.id);
                   const isPending = pendingAction !== undefined;
-                  const isSaving = pendingAction === "save";
                   const canSaveSnapshot = Boolean(agentList.find((item) => item.id === harness.agent_id));
                   const snapshotLabel =
                     harness.versions.length === 1
@@ -341,8 +381,8 @@ export function HarnessVersions() {
                         <Button
                           size="sm"
                           disabled={!canSaveSnapshot}
-                          pending={isSaving}
-                          aria-disabled={canSaveSnapshot && isPending ? true : undefined}
+                          pending={pendingAction === "snapshot"}
+                          aria-disabled={isPending || undefined}
                           onClick={() => void handleSaveSnapshot(harness)}
                         >
                           {t("settings.h_save_snapshot")}
@@ -368,16 +408,19 @@ export function HarnessVersions() {
                                   : t("settings.h_version_label", { version })}
                               </span>
                               <div className="hv-ver-actions">
-                                <Button size="sm" onClick={() => setInspected({ harness, version })}>
+                                <Button
+                                  size="sm"
+                                  data-harness-inspect={`${harness.id}:${version}`}
+                                  onClick={() => setInspected({ harness, version })}
+                                >
                                   {t("settings.h_inspect")}
                                 </Button>
                                 {!isActive && (
                                   <Button
                                     size="sm"
                                     variant="primary"
-                                    aria-disabled={isPending ? true : undefined}
+                                    disabled={isPending}
                                     onClick={() => {
-                                      if (isPending) return;
                                       setActivateError(null);
                                       setConfirmActivate({ harness, version });
                                     }}
@@ -397,19 +440,13 @@ export function HarnessVersions() {
             )}
 
             {selected && (
-              <div className="hv-import">
+              <div ref={importRef} className="hv-import">
                 {importError !== undefined && importError !== null && (
                   <ErrorState error={importError} onRetry={() => void handleImport()} retrying={importing} />
                 )}
                 <div className="hv-import-row">
                   <Field label={t("settings.h_agent")}>
-                    <Select
-                      value={selected}
-                      onChange={(event) => {
-                        if (!importing) setAgentId(event.target.value);
-                      }}
-                      aria-disabled={importing ? true : undefined}
-                    >
+                    <Select value={selected} onChange={(event) => setAgentId(event.target.value)} disabled={importing}>
                       {possible.map((agent) => (
                         <option key={agent.id} value={agent.id}>
                           {agent.name}
@@ -433,7 +470,7 @@ export function HarnessVersions() {
           name={harnessDisplayName(inspectedLiveHarness, agents.data)}
           bound={bindingsByHarness.get(inspectedLiveHarness.id) ?? []}
           verified={bindingsVerified}
-          busy={inspectedLiveHarness.id in pendingActions}
+          busy={pendingIds.has(inspectedLiveHarness.id)}
           onClose={() => setInspected(null)}
           onActivate={() => {
             setActivateError(null);
@@ -450,7 +487,7 @@ export function HarnessVersions() {
           })}
           confirmLabel={t("settings.h_activate", { version: confirmActivate.version })}
           tone={confirmBound.length > 0 || !bindingsVerified ? "danger" : "primary"}
-          pending={confirmActivate.harness.id in pendingActions}
+          pending={pendingIds.has(confirmActivate.harness.id)}
           error={activateError}
           onConfirm={() => void handleConfirmActivate()}
           onCancel={() => {

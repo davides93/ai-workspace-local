@@ -44,14 +44,14 @@ describe("Pending action buttons across Workflows, Documents, and Chat", () => {
 
   it("shows pending spinner, aria-busy, aria-disabled, and retains focus on Add folder and Reindex buttons in Documents", async () => {
     const api = new MockTransport();
-    const origAddPath = api.addKbPath.bind(api);
+    const origAddFolder = api.addKbWatchedFolder.bind(api);
     const origReindex = api.reindexKbCollection.bind(api);
     let releaseAdd!: () => void;
     let releaseReindex!: () => void;
-    const addPathSpy = vi.fn(
-      (collectionId: string, path: string) =>
-        new Promise<Awaited<ReturnType<typeof origAddPath>>>((resolve) => {
-          releaseAdd = () => void origAddPath(collectionId, path).then(resolve);
+    const addFolderSpy = vi.fn(
+      (...args: Parameters<typeof origAddFolder>) =>
+        new Promise<Awaited<ReturnType<typeof origAddFolder>>>((resolve) => {
+          releaseAdd = () => void origAddFolder(...args).then(resolve);
         }),
     );
     const reindexSpy = vi.fn(
@@ -60,7 +60,7 @@ describe("Pending action buttons across Workflows, Documents, and Chat", () => {
           releaseReindex = () => void origReindex(collectionId).then(resolve);
         }),
     );
-    api.addKbPath = addPathSpy;
+    api.addKbWatchedFolder = addFolderSpy;
     api.reindexKbCollection = reindexSpy;
 
     const { user } = await renderApp({ route: "/documents", mode: "developer", api });
@@ -76,7 +76,7 @@ describe("Pending action buttons across Workflows, Documents, and Chat", () => {
     releaseReindex();
     await waitFor(() => expect(reindexBtn).not.toHaveAttribute("aria-busy"));
 
-    const pathInput = screen.getByLabelText(/Aggiungi una cartella/i);
+    const pathInput = screen.getByLabelText(/Percorso della cartella/i);
     await user.type(pathInput, "/tmp/docs");
     const addBtn = screen.getByRole("button", { name: "Aggiungi cartella" });
     await user.click(addBtn);
@@ -88,7 +88,7 @@ describe("Pending action buttons across Workflows, Documents, and Chat", () => {
     expect(addBtn.querySelector(".btn-spinner")).not.toBeNull();
     await user.click(addBtn);
     await user.keyboard("{Enter}");
-    expect(addPathSpy).toHaveBeenCalledTimes(1);
+    expect(addFolderSpy).toHaveBeenCalledTimes(1);
     releaseAdd();
     await waitFor(() => expect(addBtn).not.toHaveAttribute("aria-busy"));
   });

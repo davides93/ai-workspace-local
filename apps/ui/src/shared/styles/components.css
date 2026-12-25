@@ -437,6 +437,18 @@ button.rail-update {
   margin-left: auto;
   flex: none;
 }
+.overlay-failed {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: 12px;
+  right: 12px;
+  margin-inline: auto;
+  max-width: 560px;
+  z-index: var(--z-toast);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
 
 /* Phone: rail → bottom tab bar */
 .tabbar {
@@ -1323,7 +1335,7 @@ table.data td.table-empty {
   padding: 0;
   margin-bottom: var(--space-1);
 }
-.field label,
+.field label:not(.eyebrow),
 .field-label {
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -1335,6 +1347,24 @@ table.data td.table-empty {
 }
 .field-error {
   font-size: var(--fs-xs);
+  color: var(--crit);
+}
+.decision-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--crit);
+  border-radius: var(--r-md);
+  background: var(--crit-soft);
+  color: var(--crit);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+.decision-error > svg {
+  flex: none;
+  margin-top: 2px;
   color: var(--crit);
 }
 .input,
@@ -1707,14 +1737,20 @@ textarea.input {
   flex: none;
   margin-top: 1px;
 }
+.codeblock-scroll {
+  overflow: auto;
+}
 .codeblock pre {
   margin: 0;
   padding: 10px 12px;
-  overflow-x: auto;
   font-size: 0.78rem;
   line-height: 1.5;
 }
-.codeblock pre:focus-visible {
+/* A <pre> placed straight in a code block, without ScrollRegion (tool arguments and results), scrolls by itself. */
+.codeblock > pre {
+  overflow: auto;
+}
+.codeblock > pre:focus-visible {
   outline: var(--focus-width) solid var(--accent);
   outline-offset: var(--focus-offset-inset);
   box-shadow: var(--focus-ring-inset);
@@ -1934,15 +1970,94 @@ textarea.input {
   gap: var(--space-3);
   padding: 9px var(--space-3);
   border-radius: var(--r-sm);
+  border-left: 2px solid transparent;
   cursor: pointer;
   font-size: var(--fs-md);
 }
 .palette-item[aria-selected="true"] {
   background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+.palette-item-chat {
+  align-items: flex-start;
+  padding-block: 10px;
+}
+.palette-chat-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--fg-muted);
+}
+.palette-item-chat[aria-selected="true"] .palette-chat-icon {
+  color: var(--accent);
+}
+.palette-chat-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.palette-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.palette-chat-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.palette-chat-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.palette-match-badge {
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+.palette-chat-snippet {
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .palette-empty {
   padding: var(--space-5);
   text-align: center;
+}
+.palette-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+  color: var(--fg-muted);
+}
+.palette-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.search-mark {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+  padding: 0 2px;
+  border-radius: 3px;
 }
 
 .toasts {

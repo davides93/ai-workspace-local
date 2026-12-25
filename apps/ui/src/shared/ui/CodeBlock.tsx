@@ -11,10 +11,12 @@ import {
   previewKindFor,
   type ZoomLevel,
 } from "./codePreview";
+import { Field, Input } from "./Field";
 import { grammarFor } from "./highlight/languages";
 import { useHighlight } from "./highlight/useHighlight";
 import { Icon } from "./Icon";
 import { LiveStatus } from "./LiveStatus";
+import { ScrollRegion } from "./ScrollRegion";
 import { Segmented } from "./Segmented";
 
 const ZOOM_STEPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3] as const;
@@ -80,17 +82,21 @@ export function CopyButton({
 export function CodeBlock({
   code,
   title,
+  label,
   lang,
   streaming = false,
 }: {
   code: string;
   title?: string;
+  /** Accessible name for the scrollable code region when content overflows; defaults to `title` or localized fallback. */
+  label?: string;
   lang?: string;
   streaming?: boolean;
 }) {
   const tokens = useHighlight(code, lang, !streaming);
   const grammar = grammarFor(lang);
   const kind = previewKindFor(lang);
+  const regionLabel = label?.trim() || title?.trim() || t("ui.blocco_di_codice");
 
   const [userMode, setUserMode] = useState<"code" | "preview" | null>(null);
   const [allowScripts, setAllowScripts] = useState(false);
@@ -263,21 +269,24 @@ export function CodeBlock({
           )}
         </div>
       ) : (
-        <pre tabIndex={0}>
-          <code className={grammar ? `language-${grammar}` : undefined}>
-            {tokens
-              ? tokens.map((tk, i) =>
-                  tk.k ? (
-                    <span key={i} className={`tok-${tk.k}`}>
-                      {tk.v}
-                    </span>
-                  ) : (
-                    tk.v
-                  ),
-                )
-              : code}
-          </code>
-        </pre>
+        <ScrollRegion className="codeblock-scroll" label={regionLabel}>
+          {/* <code> carries the semantic code role and ScrollRegion carries the overflow landmark; role="none" keeps <pre> consistent under content-visibility: auto. */}
+          <pre role="none">
+            <code className={grammar ? `language-${grammar}` : undefined}>
+              {tokens
+                ? tokens.map((tk, i) =>
+                    tk.k ? (
+                      <span key={i} className={`tok-${tk.k}`}>
+                        {tk.v}
+                      </span>
+                    ) : (
+                      tk.v
+                    ),
+                  )
+                : code}
+            </code>
+          </pre>
+        </ScrollRegion>
       )}
     </div>
   );
@@ -296,14 +305,11 @@ export function CopyField({
   hint?: string;
 }) {
   const [shown, setShown] = useState(!secret);
-  const id = useId();
   return (
-    <div className="field copyfield">
-      <label htmlFor={id}>{label}</label>
+    <Field label={label} hint={hint} className="copyfield">
       <div className="copyfield-row">
-        <input
-          id={id}
-          className="input mono"
+        <Input
+          mono
           readOnly
           value={shown ? value : "•".repeat(Math.min(24, value.length))}
           onFocus={(e) => shown && e.currentTarget.select()}
@@ -315,7 +321,6 @@ export function CopyField({
         )}
         <CopyButton text={value} />
       </div>
-      {hint && <span className="hint">{hint}</span>}
-    </div>
+    </Field>
   );
 }

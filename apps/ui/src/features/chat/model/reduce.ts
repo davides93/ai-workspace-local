@@ -23,6 +23,7 @@ import {
   CHECK,
   CITATIONS_EVENT,
   checkText,
+  ESCALATION_EVENT,
   FORMAT_CHECK,
   formatCheckText,
   HANDOFF,
@@ -83,6 +84,27 @@ function updateInState<K extends "text" | "reasoning" | "tool" | "subagent">(
   const cur = state.items[i] as Of<K>;
   const next = fn(cur);
   if (next !== cur) replaceAt(state, i, next);
+}
+
+/** A well-formed cloud escalation notice payload (`aiw.escalation` live event or persisted `aiw.cloud_notice` system message). */
+export function parseCloudNotice(value: unknown): { provider: string; model?: string; reason?: string } | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  const str = (k: string): string | undefined =>
+    typeof v[k] === "string" && v[k].trim().length > 0 ? v[k].trim() : undefined;
+  const provider = str("provider") ?? str("name") ?? str("runtime");
+  if (!provider) return null;
+  const model = str("model");
+  const fallbackNote =
+    v.fallback && typeof v.fallback === "object" && typeof (v.fallback as Record<string, unknown>).note === "string"
+      ? ((v.fallback as Record<string, unknown>).note as string).trim() || undefined
+      : undefined;
+  const reason = str("escalation_reason") ?? str("reason") ?? fallbackNote;
+  return {
+    provider,
+    ...(model ? { model } : {}),
+    ...(reason ? { reason } : {}),
+  };
 }
 
 /** A well-formed `aiw.privacy` custom event (count-only telemetry, never raw secrets/PII/image bytes). */
@@ -423,6 +445,12 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case "aiw.runtime":
       append(state, ...runtimeRows(items.length, value));
       return;
+    case ESCALATION_EVENT: {
+      const notice = parseCloudNotice(value);
+      if (!notice) return;
+      append(state, { kind: "cloud_notice", id: `cn-${items.length}`, ...notice });
+      return;
+    }
     case "aiw.roles": {
       const notes = (value as { notes?: string[] }).notes ?? [];
       if (notes.length > 0) append(state, { kind: "note", id: `rl-${items.length}`, text: rolesNoteText(notes) });

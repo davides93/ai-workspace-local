@@ -104,4 +104,60 @@ describe("knowledge base in the demo", () => {
     const saved = await t.saveAgent({ ...agent, knowledge: ["kbk_demo_casa"] });
     expect(saved.knowledge).toEqual(["kbk_demo_casa"]);
   });
+
+  it("links, updates, syncs, and unlinks watched folders", async () => {
+    const t = new MockTransport();
+    const c = await t.createKbCollection({ name: "Archivio" });
+    expect(await t.kbWatchedFolders(c.id)).toEqual([]);
+    await expect(t.addKbWatchedFolder(c.id, { path: "relativo/dir" })).rejects.toMatchObject({ status: 400 });
+    await expect(t.addKbWatchedFolder(c.id, { path: "/tmp/docs", interval_secs: 10 })).rejects.toMatchObject({
+      status: 400,
+    });
+
+    const added = await t.addKbWatchedFolder(c.id, { path: "/tmp/docs", auto_sync: true, interval_secs: 300 });
+    expect(added.folder.path).toBe("/tmp/docs");
+    expect(added.job.folder_id).toBe(added.folder.id);
+    await vi.advanceTimersByTimeAsync(800);
+
+    const listed = await t.kbWatchedFolders(c.id);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ path: "/tmp/docs", last_status: "ok", auto_sync: true, interval_secs: 300 });
+
+    const patched = await t.updateKbWatchedFolder(added.folder.id, { auto_sync: false, interval_secs: 900 });
+    expect(patched).toMatchObject({ auto_sync: false, interval_secs: 900 });
+
+    const synced = await t.syncKbWatchedFolder(added.folder.id);
+    expect(synced.job.folder_id).toBe(added.folder.id);
+    await vi.advanceTimersByTimeAsync(800);
+
+    await t.deleteKbWatchedFolder(added.folder.id);
+    expect(await t.kbWatchedFolders(c.id)).toEqual([]);
+  });
+
+  it("ingests web URLs, deduplicates them, skips URL sources on reindex, and blocks private hosts", async () => {
+    const t = new MockTransport();
+    const c = await t.createKbCollection({ name: "Web" });
+
+    await expect(t.addKbUrls(c.id, [])).rejects.toMatchObject({ status: 400 });
+    await expect(t.addKbUrls(c.id, ["http://127.0.0.1/secret"])).rejects.toMatchObject({ status: 403 });
+    await expect(t.addKbUrls(c.id, ["file:///etc/passwd"])).rejects.toMatchObject({ status: 403 });
+
+    const { job } = await t.addKbUrls(c.id, ["https://docs.example.com/guide"]);
+    expect(job.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(800);
+    expect((await t.kbStatus()).jobs[0]).toMatchObject({ state: "done", added: 1, done: 1 });
+
+    const docs = await t.kbDocuments(c.id);
+    expect(docs).toHaveLength(1);
+    expect(docs[0].source).toBe("https://docs.example.com/guide");
+
+    await t.addKbUrls(c.id, ["https://docs.example.com/guide"]);
+    await vi.advanceTimersByTimeAsync(800);
+    expect((await t.kbStatus()).jobs[0]).toMatchObject({ added: 0, unchanged: 1 });
+
+    const fetched = await t.fetchKbUrl("https://docs.example.com/guide");
+    expect(fetched.url).toBe("https://docs.example.com/guide");
+    expect(fetched.text.length).toBeGreaterThan(0);
+    await expect(t.fetchKbUrl("http://localhost:8080/internal")).rejects.toMatchObject({ status: 403 });
+  });
 });

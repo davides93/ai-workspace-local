@@ -240,7 +240,17 @@ export function TaskCard({
           icon="close"
           pending={busy}
           onCancel={() => setAsking(false)}
-          onConfirm={() => actions.cancel(task.id, { onSettled: () => setAsking(false) })}
+          onConfirm={() =>
+            new Promise<void>((resolve, reject) => {
+              actions.cancel(task.id, {
+                onSuccess: () => {
+                  setAsking(false);
+                  resolve();
+                },
+                onError: reject,
+              });
+            })
+          }
         >
           <p>{t("inbox.task_cancel_body", { title: task.title })}</p>
         </DecisionDialog>
