@@ -62,8 +62,3 @@ export function wavBytes(samples: Float32Array, rate: number): Uint8Array<ArrayB
 export function encodeWav(samples: Float32Array, rate: number): Blob {
   return new Blob([wavBytes(samples, rate)], { type: "audio/wav" });
 }
-
-/** Duration of a WAV made by [`wavBytes`] (16-bit mono), in milliseconds. */
-export function wavDurationMs(sizeBytes: number, rate = TARGET_RATE): number {
-  return Math.round((Math.max(0, sizeBytes - 44) / 2 / rate) * 1000);
-}
