@@ -3,6 +3,8 @@
 ## Non rilasciato
 
 - **Scritture nello strato attivo, batch sequenziale «Modalità offline rigorosa», limiti workspace per privacy cloud e sblocco cloud inline.** I controlli di privacy, routing cloud e assistente proattivo in modalità Semplice e nel pannello Privacy scrivono ora nello strato `device` quando è presente un override locale (altrimenti `global`, mai `workspace`), avvisando se uno strato superiore prevale ancora; l'interruttore «Modalità offline rigorosa» esegue le scritture in sequenza emettendo un solo toast; `CloudPrivacyControls` rispetta i limiti restrittivi del workspace per mascheramento e immagini; in modalità Semplice l'avviso di blocco del routing cloud offre un pulsante diretto «Consenti modelli cloud» quando la modalità offline rigorosa è spenta; rimosso il controllo morto su `privacy.local_only` in `HarnessControls`.
+- **Accessibilità del selettore documenti nel composer.** Quando il selettore delle raccolte si apre esternamente (per esempio dalla chat vuota), il focus entra automaticamente nell'elenco o nel pulsante «Gestisci documenti» senza che il campo di testo lo riprenda; `Shift+Tab` chiude il popover quando il focus esce dal dialogo e il pulsante di rimozione dei chip rispetta la dimensione minima di 24×24 px (40×40 px su schermi touch).
+- **Chat semplice: nessun avviso di pausa quando l'automazione è spenta.** `ProactiveStrip` non mostra più i banner di batteria, orari di silenzio o budget giornaliero quando `proactive.level` è `off` e non ci sono lavori in background aperti, routine in pausa o workflow pianificati attivi; gli avvisi reali (`workflow_skipped_reason`, kill switch, riepiloghi, proposte, lavori o routine in pausa) e `AutomationSafetyBar` restano invariati.
 
 ## 0.5.0-beta.18 - pre-release
 
@@ -24,7 +26,6 @@
 - **Prestazioni.** Le esecuzioni concluse non restano più in memoria, gli allegati grandi non bloccano le altre richieste e l'esportazione delle tracce legge meno dati.
 - **Sviluppo.** Biome per lint e formato dell'interfaccia, con hook pre-commit facoltativo e controllo in CI; rimosse API Rust inutilizzate. Build store 5020.
 - Provato con test automatici e interfaccia dimostrativa; **non provato su un dispositivo reale né con un modello locale attivo**.
->>>>>>> origin/main
 
 ## 0.5.0-beta.17 - pre-release
 
