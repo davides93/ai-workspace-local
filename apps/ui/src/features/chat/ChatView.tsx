@@ -41,7 +41,7 @@ import { memoryPendingFor, pendingFor } from "../learning/model/lessons";
 import { useMcpPrompts } from "../mcp/api";
 import { McpPromptPicker } from "../mcp/McpPromptPicker";
 import { useModels, useRecommend } from "../models/api";
-import { autoProfileFromAdvice, autoSummary } from "../models/model/adviser";
+import { autoProfileFromAdvice, autoSummary, isAutoProfile } from "../models/model/adviser";
 import { useRuntimes } from "../runtimes/api";
 import { useConfig } from "../settings/api";
 import {
@@ -230,10 +230,10 @@ export function ChatView() {
         : (agents.data?.find((a) => a.id === active?.agent_id) ?? null),
     [sessionTeamId, sessionTeam, agents.data, active?.agent_id],
   );
-  // An `auto:*` profile is not stored: show what the adviser resolves it to.
-  const recommend = useRecommend();
   // The model chosen for this conversation (from its options) wins over the agent's own.
   const profileId = active?.profile ?? agent?.inference_profile;
+  // An `auto:*` profile is not stored: show what the adviser resolves it to.
+  const recommend = useRecommend(isAutoProfile(profileId) && !profiles.data?.some((p) => p.id === profileId));
   const profile = useMemo(
     () =>
       profiles.data?.find((p) => p.id === profileId) ??
@@ -972,7 +972,6 @@ export function ChatView() {
   };
   const pickDocuments = (text: string) => {
     setInput(text);
-    setFocusTick((n) => n + 1);
     setKnowledgePickerOpen(true);
   };
   const toggleCollection = useCallback((col: KbCollection) => {
@@ -1093,8 +1092,8 @@ export function ChatView() {
   ) : null;
 
   return (
-    <ChatActionsContext.Provider value={actions}>
-      <BrowserUiContext.Provider value={browserUi}>
+    <ChatActionsContext value={actions}>
+      <BrowserUiContext value={browserUi}>
         <div className="ws">
           <h1 className="sr-only">{tr("chat.workspace")}</h1>
           {!compactSessions && (
@@ -1512,7 +1511,7 @@ export function ChatView() {
             </Dialog>
           )}
         </div>
-      </BrowserUiContext.Provider>
-    </ChatActionsContext.Provider>
+      </BrowserUiContext>
+    </ChatActionsContext>
   );
 }
