@@ -618,7 +618,7 @@ impl Engine {
             resolved_at: &now,
         })?;
         // The turn just written is the whole live tail: nothing to read again that could have changed meanwhile.
-        let versions = self.build_turn_versions(session_id, &[(0, anchor_msg), (1, chosen_msg.clone())], 0)?;
+        let versions = self.build_turn_versions(session_id, false, &[(0, anchor_msg), (1, chosen_msg.clone())], 0)?;
         let updated_group = self.0.store.compare_group(session_id, group_id)?;
         Ok(CompareResolveResponse { group: updated_group, message: chosen_msg, versions })
     }
@@ -742,7 +742,7 @@ impl Engine {
             reply: &merged_msg,
             resolved_at: &now,
         })?;
-        let versions = self.build_turn_versions(session_id, &[(0, anchor_msg), (1, merged_msg.clone())], 0)?;
+        let versions = self.build_turn_versions(session_id, false, &[(0, anchor_msg), (1, merged_msg.clone())], 0)?;
         let updated_group = self.0.store.compare_group(session_id, group_id)?;
         Ok(CompareResolveResponse { group: updated_group, message: merged_msg, versions })
     }
