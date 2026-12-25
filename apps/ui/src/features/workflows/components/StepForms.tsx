@@ -416,7 +416,7 @@ export function ToolFields({ step, uid, issues, catalog, before, inputKeys, inLo
   const [freeRows, setFreeRows] = useState<ObjRow[]>(() => (parsedArgs ? objectToRows(parsedArgs) : []));
   const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
     initialVisual: () => parsedArgs !== null,
-    onEnterVisual: () => {
+    canEnterVisual: () => {
       const check = parseArgs(step.args);
       if (check === null) return { ok: false, error: tr("workflows.json_switch_error") };
       setFreeRows(objectToRows(check));
@@ -832,7 +832,7 @@ export function ForeachFields({ step, uid, issues, catalog, before, inputKeys, o
   const parsed = parseInline(step.body, false);
   const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
     initialVisual: () => parsed.ok,
-    onEnterVisual: () => {
+    canEnterVisual: () => {
       const check = parseInline(step.body, false);
       return check.ok ? { ok: true } : { ok: false, error: check.error };
     },
@@ -935,7 +935,7 @@ export function ParallelFields({ step, uid, issues, catalog, before, inputKeys, 
   const parsed = parseInline(step.steps, true);
   const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
     initialVisual: () => parsed.ok,
-    onEnterVisual: () => {
+    canEnterVisual: () => {
       const check = parseInline(step.steps, true);
       return check.ok ? { ok: true } : { ok: false, error: check.error };
     },
@@ -1051,7 +1051,7 @@ export function WorkflowFields({ step, uid, issues, catalog, before, inputKeys, 
   const [rows, setRows] = useState<ObjRow[]>(() => (parsedInputs ? objectToRows(parsedInputs) : []));
   const { mode, switchError, clearSwitchError, switchMode } = useVisualJsonMode({
     initialVisual: () => parsedInputs !== null,
-    onEnterVisual: () => {
+    canEnterVisual: () => {
       const check = parseArgs(step.inputs);
       if (check === null) return { ok: false, error: tr("workflows.json_switch_error") };
       setRows(objectToRows(check));

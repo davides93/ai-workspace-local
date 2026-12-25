@@ -8,7 +8,7 @@ export interface VisualJsonModeToggleProps {
   className?: string;
 }
 
-/** Shared Visual / JSON mode toggle for guided editors with a raw JSON fallback. */
+/** Shared Visual / JSON mode switcher used by guided editors. */
 export function VisualJsonModeToggle({ value, onChange, className }: VisualJsonModeToggleProps) {
   return (
     <Segmented

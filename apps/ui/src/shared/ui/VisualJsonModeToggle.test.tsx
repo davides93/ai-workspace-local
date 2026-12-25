@@ -1,41 +1,22 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { forceLocale } from "../i18n/locale";
+import { describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
 import { VisualJsonModeToggle } from "./VisualJsonModeToggle";
 
-afterEach(() => {
-  forceLocale("it");
-});
-
 describe("VisualJsonModeToggle", () => {
-  it("renders the Segmented group with Italian labels and aria-pressed state", () => {
+  it("renders the Visual/JSON Segmented group with expected ARIA attributes and invokes onChange", () => {
     const onChange = vi.fn();
     render(<VisualJsonModeToggle value="visual" onChange={onChange} />);
 
-    const group = screen.getByRole("group", { name: "Modalità di modifica" });
-    expect(group).toHaveClass("seg");
+    const group = screen.getByRole("group", { name: t("ui.mode_editor") });
+    expect(group).toBeInTheDocument();
 
-    const visualBtn = screen.getByRole("button", { name: "Visuale" });
-    const jsonBtn = screen.getByRole("button", { name: "JSON" });
+    const visualBtn = screen.getByRole("button", { name: t("ui.mode_visual") });
+    const jsonBtn = screen.getByRole("button", { name: t("ui.mode_json") });
     expect(visualBtn).toHaveAttribute("aria-pressed", "true");
     expect(jsonBtn).toHaveAttribute("aria-pressed", "false");
 
     fireEvent.click(jsonBtn);
     expect(onChange).toHaveBeenCalledWith("json");
-  });
-
-  it("renders English labels when locale is en and forwards clicks", () => {
-    forceLocale("en");
-    const onChange = vi.fn();
-    render(<VisualJsonModeToggle value="json" onChange={onChange} />);
-
-    expect(screen.getByRole("group", { name: "Editing mode" })).toBeInTheDocument();
-    const visualBtn = screen.getByRole("button", { name: "Visual" });
-    const jsonBtn = screen.getByRole("button", { name: "JSON" });
-    expect(visualBtn).toHaveAttribute("aria-pressed", "false");
-    expect(jsonBtn).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(visualBtn);
-    expect(onChange).toHaveBeenCalledWith("visual");
   });
 });

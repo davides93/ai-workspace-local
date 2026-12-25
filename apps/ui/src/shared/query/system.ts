@@ -1,5 +1,5 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useApi, useOptionalApi } from "../api/context";
 import type { KillResult } from "../api/types";
 import { t } from "../i18n";
@@ -9,6 +9,21 @@ import { qk } from "./keys";
 import { useWorkspaceEventsConnected } from "./workspaceEvents";
 /** Polling interval of the system snapshot (device, version, pairing code, peers). */
 export const SYSTEM_POLL_MS = 15_000;
+/** Polling interval of the lightweight live RAM/VRAM telemetry endpoint. */
+export const TELEMETRY_POLL_MS = 3_000;
+
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(() =>
+    typeof document === "undefined" ? true : document.visibilityState !== "hidden",
+  );
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onChange = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
+}
 
 const wasLostByClient = new WeakMap<QueryClient, boolean>();
 
@@ -27,6 +42,24 @@ export function useSystem() {
     queryFn: () => api!.system(),
     enabled: api !== null,
     refetchInterval: live ? false : SYSTEM_POLL_MS,
+  });
+}
+
+/**
+ * Live host RAM and GPU VRAM telemetry (`GET /api/system/telemetry`).
+ * Keeps polling every 3 s even while workspace SSE is connected, and pauses when the tab is hidden
+ * or when `enabled` is false (e.g. while offline or waiting for pairing).
+ */
+export function useSystemTelemetry(options?: { enabled?: boolean }) {
+  const api = useOptionalApi();
+  const visible = useDocumentVisible();
+  const enabled = api !== null && (options?.enabled ?? true);
+  return useQuery({
+    queryKey: qk.telemetry(),
+    queryFn: () => api!.telemetry(),
+    enabled,
+    refetchInterval: visible ? TELEMETRY_POLL_MS : false,
+    refetchIntervalInBackground: false,
   });
 }
 
@@ -98,6 +131,7 @@ export function useKill() {
       void qc.invalidateQueries({ queryKey: qk.tasks.all() });
       void qc.invalidateQueries({ queryKey: qk.workflows.runs() });
       void qc.invalidateQueries({ queryKey: qk.channels.all() });
+      void qc.invalidateQueries({ queryKey: qk.telemetry() });
       void qc.invalidateQueries({ queryKey: qk.questions() });
       void qc.invalidateQueries({ queryKey: qk.secretRequests() });
       void qc.invalidateQueries({ queryKey: qk.browser() });

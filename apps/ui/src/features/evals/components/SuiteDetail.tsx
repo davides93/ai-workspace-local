@@ -78,15 +78,15 @@ export function SuiteDetail({ suiteId, suites }: { suiteId: string; suites: Eval
   const [localError, setLocalError] = useState<string | undefined>();
   const [schemaBuffers, setSchemaBuffers] = useState<Record<string, { raw: string; error?: string }>>({});
   const { mode, switchMode } = useVisualJsonMode({
-    initialVisual: () => !!parseSuiteText(initial).suite,
+    initialVisual: () => Boolean(parseSuiteText(initial).suite),
     onEnterJson: () => setLocalError(undefined),
-    onEnterVisual: () => {
+    onSwitchError: setLocalError,
+    canEnterVisual: () => {
       const check = parseSuiteText(text);
       if (!check.suite) return { ok: false, error: check.error };
       setSchemaBuffers({});
       return { ok: true };
     },
-    onError: setLocalError,
   });
   const save = useSaveEvalSuite();
   const remove = useDeleteEvalSuite();

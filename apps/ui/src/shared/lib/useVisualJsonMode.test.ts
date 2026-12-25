@@ -4,131 +4,93 @@ import { describe, expect, it, vi } from "vitest";
 import { useVisualJsonMode } from "./useVisualJsonMode";
 
 describe("useVisualJsonMode", () => {
-  it("initializes mode from initialVisual predicate once on mount", () => {
-    const visualPred = vi.fn(() => true);
-    const { result, rerender } = renderHook(() =>
-      useVisualJsonMode({
-        initialVisual: visualPred,
-        onEnterVisual: () => ({ ok: true }),
-      }),
+  it("initializes mode from boolean or predicate", () => {
+    const predicate = vi.fn(() => false);
+    const { result: fromBool } = renderHook(() =>
+      useVisualJsonMode({ initialVisual: true, canEnterVisual: () => ({ ok: true }) }),
+    );
+    const { result: fromFn, rerender } = renderHook(() =>
+      useVisualJsonMode({ initialVisual: predicate, canEnterVisual: () => ({ ok: true }) }),
     );
 
-    expect(result.current.mode).toBe("visual");
-    expect(result.current.switchError).toBeUndefined();
-    expect(visualPred).toHaveBeenCalledTimes(1);
-
+    expect(fromBool.current.mode).toBe("visual");
+    expect(fromBool.current.switchError).toBeUndefined();
+    expect(fromFn.current.mode).toBe("json");
     rerender();
-    expect(visualPred).toHaveBeenCalledTimes(1);
-
-    const { result: jsonResult } = renderHook(() =>
-      useVisualJsonMode({
-        initialVisual: () => false,
-        onEnterVisual: () => ({ ok: true }),
-      }),
-    );
-    expect(jsonResult.current.mode).toBe("json");
+    expect(predicate).toHaveBeenCalledTimes(1);
   });
 
-  it("switches between visual and json modes and ignores no-op switches", () => {
+  it("switches validly between visual and json and invokes callbacks", () => {
     const onEnterJson = vi.fn();
-    const onEnterVisual = vi.fn(() => ({ ok: true as const }));
-    const onError = vi.fn();
+    const onSwitchError = vi.fn();
+    const canEnterVisual = vi.fn(() => ({ ok: true as const }));
 
     const { result } = renderHook(() =>
-      useVisualJsonMode({
-        initialVisual: () => true,
-        onEnterVisual,
-        onEnterJson,
-        onError,
-      }),
+      useVisualJsonMode({ initialVisual: true, canEnterVisual, onEnterJson, onSwitchError }),
     );
 
-    // No-op switch to current mode
+    // Switching to the current mode is a no-op
     act(() => result.current.switchMode("visual"));
-    expect(onEnterVisual).not.toHaveBeenCalled();
+    expect(canEnterVisual).not.toHaveBeenCalled();
     expect(onEnterJson).not.toHaveBeenCalled();
 
-    // Switch to JSON
+    // Visual -> JSON
     act(() => result.current.switchMode("json"));
     expect(result.current.mode).toBe("json");
     expect(onEnterJson).toHaveBeenCalledTimes(1);
 
-    // No-op switch to JSON again
+    // JSON -> JSON is a no-op
     act(() => result.current.switchMode("json"));
     expect(onEnterJson).toHaveBeenCalledTimes(1);
 
-    // Switch back to Visual
+    // JSON -> Visual
     act(() => result.current.switchMode("visual"));
+    expect(canEnterVisual).toHaveBeenCalledTimes(1);
     expect(result.current.mode).toBe("visual");
-    expect(onEnterVisual).toHaveBeenCalledTimes(1);
-    expect(onError).toHaveBeenCalledWith(undefined);
     expect(result.current.switchError).toBeUndefined();
+    expect(onSwitchError).toHaveBeenLastCalledWith(undefined);
   });
 
-  it("blocks switching to visual with an error message and reports it via onError", () => {
-    const onError = vi.fn();
+  it("blocks switching to visual with an error message and allows clearing it", () => {
+    let valid = false;
+    const onSwitchError = vi.fn();
     const { result } = renderHook(() =>
       useVisualJsonMode({
-        initialVisual: () => false,
-        onEnterVisual: () => ({ ok: false, error: "Invalid JSON" }),
-        onError,
+        initialVisual: false,
+        canEnterVisual: () => (valid ? { ok: true } : { ok: false, error: "Invalid JSON" }),
+        onSwitchError,
       }),
     );
 
     act(() => result.current.switchMode("visual"));
     expect(result.current.mode).toBe("json");
     expect(result.current.switchError).toBe("Invalid JSON");
-    expect(onError).toHaveBeenCalledWith("Invalid JSON");
+    expect(onSwitchError).toHaveBeenLastCalledWith("Invalid JSON");
+
+    act(() => result.current.clearSwitchError());
+    expect(result.current.switchError).toBeUndefined();
+    expect(onSwitchError).toHaveBeenLastCalledWith(undefined);
+
+    // Retrying after fixing succeeds and switches to visual
+    valid = true;
+    act(() => result.current.switchMode("visual"));
+    expect(result.current.mode).toBe("visual");
+    expect(result.current.switchError).toBeUndefined();
   });
 
-  it("blocks switching to visual without an error message without setting switchError or calling onError", () => {
-    const onError = vi.fn();
-    const onBlocked = vi.fn();
+  it("blocks switching to visual without an error message", () => {
+    const onSwitchError = vi.fn();
     const { result } = renderHook(() =>
       useVisualJsonMode({
-        initialVisual: () => false,
-        onEnterVisual: () => {
-          onBlocked();
-          return { ok: false };
-        },
-        onError,
+        initialVisual: false,
+        canEnterVisual: () => ({ ok: false }),
+        onSwitchError,
       }),
     );
 
     act(() => result.current.switchMode("visual"));
     expect(result.current.mode).toBe("json");
-    expect(onBlocked).toHaveBeenCalledTimes(1);
     expect(result.current.switchError).toBeUndefined();
-    expect(onError).not.toHaveBeenCalled();
-  });
-
-  it("clears switchError via clearSwitchError and on subsequent valid visual switch", () => {
-    let valid = false;
-    const onError = vi.fn();
-    const { result } = renderHook(() =>
-      useVisualJsonMode({
-        initialVisual: () => false,
-        onEnterVisual: () => (valid ? { ok: true } : { ok: false, error: "Bad syntax" }),
-        onError,
-      }),
-    );
-
-    act(() => result.current.switchMode("visual"));
-    expect(result.current.switchError).toBe("Bad syntax");
-    expect(onError).toHaveBeenLastCalledWith("Bad syntax");
-
-    act(() => result.current.clearSwitchError());
-    expect(result.current.switchError).toBeUndefined();
-    expect(onError).toHaveBeenLastCalledWith(undefined);
-
-    // Trigger error again, then succeed
-    act(() => result.current.switchMode("visual"));
-    expect(result.current.switchError).toBe("Bad syntax");
-
-    valid = true;
-    act(() => result.current.switchMode("visual"));
-    expect(result.current.mode).toBe("visual");
-    expect(result.current.switchError).toBeUndefined();
-    expect(onError).toHaveBeenLastCalledWith(undefined);
+    expect(onSwitchError).not.toHaveBeenCalled();
   });
 });

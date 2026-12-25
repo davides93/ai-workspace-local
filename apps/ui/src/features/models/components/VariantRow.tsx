@@ -1,4 +1,4 @@
-import type { DownloadProgress, ModelVariant } from "../../../shared/api/types";
+import type { DownloadProgress, LocalModel, ModelVariant } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatBytes, formatPercent, formatSpeed } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
@@ -16,6 +16,8 @@ export function VariantRow({
   modelName,
   revision,
   job,
+  local,
+  onUse,
   showRuntimes,
   onSetToken,
 }: {
@@ -28,6 +30,9 @@ export function VariantRow({
   showRuntimes: boolean;
   /** The active download of this very variant, when there is one. */
   job?: DownloadProgress;
+  /** The matching local model when this variant is installed. */
+  local?: LocalModel;
+  onUse?: (m: LocalModel) => void;
   onSetToken: () => void;
 }) {
   const pull = usePullModel({ handled: true });
@@ -109,22 +114,29 @@ export function VariantRow({
             </Button>
           </div>
         </div>
-      ) : (
-        !v.installed && (
+      ) : v.installed ? (
+        local &&
+        onUse && (
           <div className="mh-variant-action">
-            <Button
-              variant={v.recommended ? "primary" : "default"}
-              size="sm"
-              icon="download"
-              disabled={blocked || pull.isPending}
-              onClick={start}
-              title={blocked ? t("models.questa_variante_non_ci_sta") : undefined}
-            >
-              {pull.isPending ? t("models.avvio") : t("models.scarica_2", { p: formatBytes(v.size_bytes) })}
+            <Button variant="primary" size="sm" icon="link" onClick={() => onUse(local)}>
+              {t("models.usa_nel_profilo")}
             </Button>
-            {blocked && <span className="faint text-xs">{t("models.non_ci_sta_su_questo")}</span>}
           </div>
         )
+      ) : (
+        <div className="mh-variant-action">
+          <Button
+            variant={v.recommended ? "primary" : "default"}
+            size="sm"
+            icon="download"
+            disabled={blocked || pull.isPending}
+            onClick={start}
+            title={blocked ? t("models.questa_variante_non_ci_sta") : undefined}
+          >
+            {pull.isPending ? t("models.avvio") : t("models.scarica_2", { p: formatBytes(v.size_bytes) })}
+          </Button>
+          {blocked && <span className="faint text-xs">{t("models.non_ci_sta_su_questo")}</span>}
+        </div>
       )}
       {pull.isError && <InlineError error={pull.error} onSetToken={onSetToken} />}
     </li>

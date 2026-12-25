@@ -52,8 +52,13 @@ export function OutputSection({
   const [error, setError] = useState<string | null>(null);
   const [advancedNotice, setAdvancedNotice] = useState(!initialFlat);
   const { mode, switchMode } = useVisualJsonMode({
-    initialVisual: () => initialFlat,
-    onEnterVisual: () => {
+    initialVisual: initialFlat,
+    onSwitchError: (err) => {
+      const msg = err ?? null;
+      setError(msg);
+      onError(msg);
+    },
+    canEnterVisual: () => {
       const r = parseSchemaText(text);
       if (r.error) return { ok: false, error: r.error };
       if (!isFlatObjectSchema(r.value)) {
@@ -65,10 +70,6 @@ export function OutputSection({
       setExtraRoot(converted.extraRoot);
       setAdvancedNotice(false);
       return { ok: true };
-    },
-    onError: (msg) => {
-      setError(msg ?? null);
-      onError(msg ?? null);
     },
   });
 
