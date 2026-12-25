@@ -97,6 +97,10 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
     if (leaked.length > 0) {
       problems.push(`${dir}: unexpected mock/scenario chunk(s) emitted in production build: ${leaked.join(", ")}`);
     }
+    const katexChunks = m.relFiles.filter((f) => /^katex-.+\.js$/i.test(path.basename(f)));
+    if (katexChunks.length > 1) {
+      problems.push(`${dir}: duplicate KaTeX chunks emitted in production build: ${katexChunks.join(", ")}`);
+    }
   }
 }
 if (problems.length > 0) {
