@@ -9,7 +9,6 @@ use crate::registry::ModelResolver;
 use crate::types::*;
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
-use futures::StreamExt;
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
@@ -210,26 +209,6 @@ pub fn render_prompt(model: &LlamaModel, req: &ChatRequest) -> Result<String> {
     model.apply_chat_template(&template, &chat, true).map_err(|e| Error::Runtime(format!("chat template: {e}")))
 }
 
-/// Emits the longest valid UTF-8 prefix of `pending`, keeping an incomplete tail for later.
-fn take_utf8(pending: &mut Vec<u8>) -> String {
-    match std::str::from_utf8(pending) {
-        Ok(s) => {
-            let out = s.to_string();
-            pending.clear();
-            out
-        }
-        Err(e) => {
-            let valid = e.valid_up_to();
-            let out = String::from_utf8_lossy(&pending[..valid]).into_owned();
-            pending.drain(..valid);
-            if e.error_len().is_some() {
-                pending.clear(); // invalid bytes, not just an unfinished sequence
-            }
-            out
-        }
-    }
-}
-
 /// The grammar for the requested answer format. A schema the compiler cannot express leaves decoding
 /// unconstrained; one over its limits is refused, so the caller learns why.
 fn grammar_text(format: Option<&ResponseFormat>) -> Result<Option<String>> {
@@ -327,7 +306,7 @@ fn generate(
             break;
         }
         pending.extend(vocab.token_to_piece(token, false, None));
-        let piece = take_utf8(&mut pending);
+        let piece = crate::textproto::take_utf8(&mut pending);
         produced += 1;
         if !piece.is_empty() {
             text.push_str(&piece);
@@ -345,14 +324,7 @@ fn generate(
         n_cur += 1;
         ctx.decode(&mut batch).map_err(|e| Error::Runtime(format!("decode: {e}")))?;
     }
-    let secs = started.elapsed().as_secs_f64().max(1e-6);
-    let _ = tx.send(Ok(ChatDelta::Usage(TokenUsage {
-        prompt_tokens: n_prompt as u64,
-        completion_tokens: produced as u64,
-        tokens_per_s: Some(produced as f64 / secs),
-        ttft_ms: None,
-    })));
-    let _ = tx.send(Ok(ChatDelta::Done { finish_reason: Some(finish.into()) }));
+    crate::textproto::emit_usage_and_done(&tx, started, n_prompt as u64, produced as u64, finish);
     Ok(())
 }
 
@@ -391,28 +363,17 @@ impl ChatBackend for EmbeddedLlama {
         crate::textproto::reject_embedded_images(&req)?;
         let inner = self.inner.clone();
         let settings = effective_settings(&inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let tx2 = tx.clone();
         // Model loading and generation run on a dedicated thread (blocking FFI).
-        std::thread::Builder::new()
-            .name("aiw-llama".into())
-            .spawn(move || {
-                let result =
-                    inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx2.clone(), cancel));
-                if let Err(e) = result {
-                    let _ = tx2.send(Err(e));
-                }
-            })
-            .map_err(|e| Error::Runtime(e.to_string()))?;
-        drop(tx);
-        let mut rx = rx;
-        Ok(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed())
+        crate::textproto::spawn_delta_stream("aiw-llama", move |tx| {
+            inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx, cancel))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::StreamExt;
 
     #[test]
     fn profile_context_and_gpu_layers_override_the_runtime_settings() {
@@ -479,16 +440,6 @@ mod tests {
         assert_eq!(loads, vec![999, 16]);
         assert_eq!(cache.lock().unwrap().len(), 1);
         assert!(cache.lock().unwrap().contains_key(&(path, 16)));
-    }
-
-    #[test]
-    fn utf8_pieces_are_reassembled() {
-        let mut p = "è".as_bytes()[..1].to_vec();
-        assert_eq!(take_utf8(&mut p), "");
-        p.extend(&"è".as_bytes()[1..]);
-        p.extend(b"!");
-        assert_eq!(take_utf8(&mut p), "è!");
-        assert!(p.is_empty());
     }
 
     #[tokio::test]
