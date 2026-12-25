@@ -56,12 +56,12 @@ export interface AppRoute extends RoutePattern {
   preload: () => Promise<unknown>;
 }
 
-export const GROUPS: { id: GroupId; label?: MessageKey; simpleLabel?: MessageKey }[] = [
-  { id: "overview" },
-  { id: "work", label: "nav.group_work" },
-  { id: "capabilities", label: "nav.group_capabilities" },
-  { id: "inference", label: "nav.group_inference", simpleLabel: "nav.group_inference_simple" },
-  { id: "control", label: "nav.group_control" },
+export const GROUPS: { id: GroupId; icon: IconName; label?: MessageKey; simpleLabel?: MessageKey }[] = [
+  { id: "overview", icon: "home" },
+  { id: "work", icon: "chat", label: "nav.group_work" },
+  { id: "capabilities", icon: "tool", label: "nav.group_capabilities" },
+  { id: "inference", icon: "chip", label: "nav.group_inference", simpleLabel: "nav.group_inference_simple" },
+  { id: "control", icon: "settings", label: "nav.group_control" },
 ];
 
 export function createLazyView<K extends string>(
