@@ -1,4 +1,4 @@
-import { forwardRef, memo, type ReactNode, useImperativeHandle, useRef } from "react";
+import { memo, type ReactNode, type Ref, useImperativeHandle, useRef } from "react";
 import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { isUnauthorized } from "../../../shared/lib/errors";
@@ -47,6 +47,7 @@ interface Props {
   onSwitchVersion?: (messageId: string, versionId: string) => void;
   /** Something that belongs to the conversation after its last row (a proposal waiting for an answer). */
   footer?: ReactNode;
+  ref?: Ref<ConversationLogHandle>;
 }
 
 /**
@@ -54,108 +55,104 @@ interface Props {
  * there; otherwise a "Nuovi messaggi" pill appears. Announces nothing token by token: the live
  * region of the view tells when a reply starts and ends.
  */
-export const ConversationLog = memo(
-  forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-    {
-      items,
-      state,
-      onRetry,
-      busy,
-      respondingId,
-      onRespond,
-      onAction,
-      notice,
-      empty,
-      sessionKey,
-      feedback,
-      onBranch,
-      onSelectCitation,
-      onEdit,
-      onRegenerate,
-      versions,
-      onSwitchVersion,
-      footer,
-    },
-    ref,
-  ) {
-    const { lost } = useConnection();
-    const scrollRef = useRef<HTMLDivElement>(null);
-    const contentRef = useRef<HTMLDivElement>(null);
-    // The rows that are far from the end when the conversation opens (see `coldBefore`); the boundary stays where it was while rows arrive.
-    const opened = useRef<{ key: string | null; count: number } | null>(null);
-    if (state.status !== "ready") opened.current = null;
-    else if (!opened.current || opened.current.key !== sessionKey)
-      opened.current = { key: sessionKey, count: items.length };
-    const cold = opened.current ? coldBefore(opened.current.count) : 0;
-    const { unseen, scrollToBottom } = useStickToBottom(
-      scrollRef,
-      contentRef,
-      sessionKey,
-      tailSignature(items, { notice: !!notice, footer: !!footer }),
-    );
-    useImperativeHandle(ref, () => ({ scrollToBottom }), [scrollToBottom]);
+export const ConversationLog = memo(function ConversationLog({
+  items,
+  state,
+  onRetry,
+  busy,
+  respondingId,
+  onRespond,
+  onAction,
+  notice,
+  empty,
+  sessionKey,
+  feedback,
+  onBranch,
+  onSelectCitation,
+  onEdit,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
+  footer,
+  ref,
+}: Props) {
+  const { lost } = useConnection();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  // The rows that are far from the end when the conversation opens (see `coldBefore`); the boundary stays where it was while rows arrive.
+  const opened = useRef<{ key: string | null; count: number } | null>(null);
+  if (state.status !== "ready") opened.current = null;
+  else if (!opened.current || opened.current.key !== sessionKey)
+    opened.current = { key: sessionKey, count: items.length };
+  const cold = opened.current ? coldBefore(opened.current.count) : 0;
+  const { unseen, scrollToBottom } = useStickToBottom(
+    scrollRef,
+    contentRef,
+    sessionKey,
+    tailSignature(items, { notice: !!notice, footer: !!footer }),
+  );
+  useImperativeHandle(ref, () => ({ scrollToBottom }), [scrollToBottom]);
 
-    return (
-      <div className="ws-log-wrap">
-        <div
-          className="ws-log"
-          ref={scrollRef}
-          role="log"
-          aria-label={t("chat.conversazione")}
-          aria-live="off"
-          tabIndex={0}
-        >
-          <div className="ws-log-inner" ref={contentRef}>
-            {state.status === "loading" && <SkeletonLines lines={5} />}
-            {state.status === "error" &&
-              (lost && !isUnauthorized(state.error) ? (
-                <OfflineState />
-              ) : (
-                <ErrorState
-                  title={state.title ?? t("chat.impossibile_caricare_la_conversazione")}
-                  error={state.error}
-                  onRetry={onRetry}
-                />
-              ))}
-            {state.status === "ready" && items.length === 0 && empty}
-            {state.status === "ready" &&
-              items.map((it, i) => (
-                <ItemView
-                  key={itemKey(it, i)}
-                  it={it}
-                  cold={i < cold}
-                  sessionId={sessionKey ?? undefined}
-                  onRespond={onRespond}
-                  onAction={onAction}
-                  busy={busy}
-                  respondingId={respondingId}
-                  onBranch={onBranch}
-                  onSelectCitation={onSelectCitation}
-                  onEdit={onEdit}
-                  onRegenerate={onRegenerate}
-                  versions={it.kind === "text" ? versions?.[it.id] : undefined}
-                  onSwitchVersion={onSwitchVersion}
-                  {...(it.kind === "text" && feedback
-                    ? {
-                        rateable: feedback.rateable.has(it.id),
-                        rating: feedback.ratings.get(it.id),
-                        ratePending: feedback.pendingId === it.id,
-                        onRate: feedback.onRate,
-                        onClear: feedback.onClear,
-                      }
-                    : {})}
-                />
-              ))}
-            {state.status === "ready" && notice && <RunNote info={notice} busy={busy} />}
-            {state.status === "ready" && footer}
-          </div>
+  return (
+    <div className="ws-log-wrap">
+      <div
+        className="ws-log"
+        ref={scrollRef}
+        role="log"
+        aria-label={t("chat.conversazione")}
+        aria-live="off"
+        tabIndex={0}
+      >
+        <div className="ws-log-inner" ref={contentRef}>
+          {state.status === "loading" && <SkeletonLines lines={5} />}
+          {state.status === "error" &&
+            (lost && !isUnauthorized(state.error) ? (
+              <OfflineState />
+            ) : (
+              <ErrorState
+                title={state.title ?? t("chat.impossibile_caricare_la_conversazione")}
+                error={state.error}
+                onRetry={onRetry}
+              />
+            ))}
+          {state.status === "ready" && items.length === 0 && empty}
+          {state.status === "ready" &&
+            items.map((it, i) => (
+              <ItemView
+                key={itemKey(it, i)}
+                it={it}
+                cold={i < cold}
+                sessionId={sessionKey ?? undefined}
+                onRespond={onRespond}
+                onAction={onAction}
+                busy={busy}
+                respondingId={respondingId}
+                onBranch={onBranch}
+                onSelectCitation={onSelectCitation}
+                onEdit={onEdit}
+                onRegenerate={onRegenerate}
+                versions={it.kind === "text" ? versions?.[it.id] : undefined}
+                onSwitchVersion={onSwitchVersion}
+                {...(it.kind === "text" && feedback
+                  ? {
+                      rateable: feedback.rateable.has(it.id),
+                      rating: feedback.ratings.get(it.id),
+                      ratePending: feedback.pendingId === it.id,
+                      onRate: feedback.onRate,
+                      onClear: feedback.onClear,
+                    }
+                  : {})}
+              />
+            ))}
+          {state.status === "ready" && notice && <RunNote info={notice} busy={busy} />}
+          {state.status === "ready" && footer}
         </div>
-        {unseen && (
-          <button type="button" className="ws-newmsg" onClick={scrollToBottom}>
-            <Icon name="down" size={14} /> {tr("chat.nuovi_messaggi")}
-          </button>
-        )}
       </div>
-    );
-  }),
-);
+      {unseen && (
+        <button type="button" className="ws-newmsg" onClick={scrollToBottom}>
+          <Icon name="down" size={14} /> {tr("chat.nuovi_messaggi")}
+        </button>
+      )}
+    </div>
+  );
+});
