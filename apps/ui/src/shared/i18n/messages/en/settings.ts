@@ -367,4 +367,6 @@ export const settingsEn: Record<keyof typeof settingsIt, string> = {
   "settings.search_aliases_voice": "voice tts speech neural piper kokoro audio dictation voce",
   "settings.search_aliases_harness": "harness routine routines proactive hybrid local",
   "settings.search_aliases_background": "background notifications phone ios android schedule notifiche",
+  "settings.cartelle_togli_titolo": "Remove folder permission",
+  "settings.cartelle_togli_corpo": "Agents will no longer be able to read or write in {name} until you add it again.",
 };

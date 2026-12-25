@@ -380,4 +380,7 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.load_err_ctx": "Context length must be between 512 and 1,048,576.",
   "models.load_err_gpu": "GPU layers must be between -1 and 999.",
   "models.load_err_threads": "CPU threads must be between 1 and 256.",
+  "models.rimuovi_il_token_titolo": "Remove the token",
+  "models.rimuovi_il_token_corpo":
+    "The saved token for {name} will be removed from this device. It cannot be recovered: to connect again you will need to paste a new one.",
 };

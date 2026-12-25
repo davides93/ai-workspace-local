@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { CheckpointInfo } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { qk } from "../../../shared/query/keys";
-import { Button, Dialog } from "../../../shared/ui";
+import { Button, DecisionDialog } from "../../../shared/ui";
 import { useCheckpoints, useRewind } from "../api";
 /** Files a run changed or created, with the way back: put the originals back and delete what the run created. */
 export function CheckpointPanel({ sessionId, running }: { sessionId: string; running: boolean }) {
@@ -64,29 +64,21 @@ function FileList({ title, files }: { title: string; files: string[] }) {
 function RewindDialog({ sessionId, info, onClose }: { sessionId: string; info: CheckpointInfo; onClose: () => void }) {
   const rewind = useRewind(sessionId);
   return (
-    <Dialog
+    <DecisionDialog
       title={t("chat.ripristina_i_file")}
-      size="sm"
-      onClose={onClose}
-      footer={
-        <>
-          <Button onClick={onClose} data-autofocus>
-            {t("chat.annulla")}
-          </Button>
-          <Button
-            variant="danger"
-            disabled={rewind.isPending}
-            onClick={() => rewind.mutate(info.run_id, { onSuccess: onClose })}
-          >
-            {rewind.isPending ? t("chat.ripristino") : t("chat.ripristina")}
-          </Button>
-        </>
-      }
+      confirmLabel={t("chat.ripristina")}
+      pendingLabel={t("chat.ripristino")}
+      cancelLabel={t("chat.annulla")}
+      onCancel={onClose}
+      onConfirm={async () => {
+        await rewind.mutateAsync(info.run_id);
+        onClose();
+      }}
     >
       <p>{tNode("chat.il_run_torna_com_era_prima", { run: <code>{info.run_id}</code> })}</p>
       <FileList title={t("chat.tornano_com_erano")} files={info.restore} />
       <FileList title={t("chat.vengono_eliminati_li_ha_creati")} files={info.delete} />
       <FileList title={t("chat.fuori_dal_workspace_non_vengono")} files={info.external} />
-    </Dialog>
+    </DecisionDialog>
   );
 }

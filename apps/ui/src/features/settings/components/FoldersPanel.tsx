@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { useApi } from "../../../shared/api/context";
-import { t } from "../../../shared/i18n";
+import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
-import { Button, Pill, Section } from "../../../shared/ui";
+import { Button, DecisionDialog, Pill, Section } from "../../../shared/ui";
 import { useFolderActions, useFolders } from "../api";
 
 /**
@@ -16,6 +17,7 @@ export function FoldersPanel({ workspace }: { workspace: string }) {
   const canEdit = api.addFolders !== undefined && api.removeFolder !== undefined;
   const list = folders.data?.folders ?? [];
   const refused = actions.add.data?.refused ?? [];
+  const [removing, setRemoving] = useState<(typeof list)[number] | null>(null);
 
   return (
     <Section
@@ -51,9 +53,10 @@ export function FoldersPanel({ workspace }: { workspace: string }) {
                 {canEdit && (
                   <Button
                     size="sm"
+                    variant="danger"
                     aria-label={t("settings.cartelle_togli_nome", { name: f.name })}
                     disabled={actions.remove.isPending}
-                    onClick={() => actions.remove.mutate({ id: f.id, name: f.name })}
+                    onClick={() => setRemoving(f)}
                   >
                     {t("settings.cartelle_togli")}
                   </Button>
@@ -85,6 +88,20 @@ export function FoldersPanel({ workspace }: { workspace: string }) {
         )}
         <p className="set-hint">{t("settings.cartelle_nota_file")}</p>
       </div>
+      {removing && (
+        <DecisionDialog
+          title={t("settings.cartelle_togli_titolo")}
+          confirmLabel={t("settings.cartelle_togli")}
+          icon="trash"
+          onCancel={() => setRemoving(null)}
+          onConfirm={async () => {
+            await actions.remove.mutateAsync({ id: removing.id, name: removing.name });
+            setRemoving(null);
+          }}
+        >
+          <p>{tNode("settings.cartelle_togli_corpo", { name: <b>{removing.name}</b> })}</p>
+        </DecisionDialog>
+      )}
     </Section>
   );
 }

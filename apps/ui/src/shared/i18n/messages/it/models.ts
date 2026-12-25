@@ -381,4 +381,7 @@ export const modelsIt = {
   "models.load_err_ctx": "La lunghezza del contesto deve essere tra 512 e 1.048.576.",
   "models.load_err_gpu": "I layer GPU devono essere tra -1 e 999.",
   "models.load_err_threads": "I thread CPU devono essere tra 1 e 256.",
+  "models.rimuovi_il_token_titolo": "Rimuovi il token",
+  "models.rimuovi_il_token_corpo":
+    "Il token salvato per {name} verrà rimosso da questo dispositivo. Non può essere recuperato: per accedere di nuovo dovrai incollarne uno nuovo.",
 } as const;

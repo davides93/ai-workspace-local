@@ -7,6 +7,7 @@ import { toast } from "../../../shared/lib/toast";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   Button,
+  DecisionDialog,
   Dialog,
   ErrorState,
   Field,
@@ -55,6 +56,7 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
   const [token, setToken] = useState("");
   const [endpoint, setEndpoint] = useState(info.endpoint);
   const [reset, setReset] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const badge = authBadge(info);
   const usesToken = info.auth !== "none";
@@ -92,16 +94,12 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
     void save();
   };
 
-  const removeToken = () =>
-    set.mutate(
-      { id: info.id, token: null },
-      {
-        onSuccess: () => {
-          toast(t("models.token_di_rimosso", { name: info.name }));
-          onClose();
-        },
-      },
-    );
+  const removeToken = async () => {
+    await set.mutateAsync({ id: info.id, token: null });
+    toast(t("models.token_di_rimosso", { name: info.name }));
+    setConfirmRemove(false);
+    onClose();
+  };
 
   return (
     <Dialog
@@ -162,7 +160,13 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
             </span>
             {info.auth_configured && (
               <div className="row">
-                <Button variant="danger" size="sm" icon="trash" onClick={removeToken} disabled={set.isPending}>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  icon="trash"
+                  onClick={() => setConfirmRemove(true)}
+                  disabled={set.isPending}
+                >
                   {t("models.rimuovi_il_token")}
                 </Button>
               </div>
@@ -200,7 +204,7 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
         {!usesToken && !usesEndpoint && <p className="muted">{t("models.questo_provider_non_ha_impostazioni")}</p>}
         <LiveAlert message={errorAnnouncement.message} />
         <LiveStatus message={pendingAnnouncement.message} />
-        {set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
+        {!confirmRemove && set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
         {set.isPending && payload.token && <p className="faint text-sm">{t("models.verifico_il_token_con_il")}</p>}
       </form>
       <UnsavedChangesDialog
@@ -210,6 +214,21 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
         saving={set.isPending}
         canSave={dirty && !endpointError}
       />
+      {confirmRemove && (
+        <DecisionDialog
+          title={t("models.rimuovi_il_token_titolo")}
+          confirmLabel={t("models.rimuovi_il_token")}
+          cancelLabel={t("models.annulla")}
+          icon="trash"
+          onCancel={() => {
+            setConfirmRemove(false);
+            set.reset();
+          }}
+          onConfirm={removeToken}
+        >
+          <p>{tNode("models.rimuovi_il_token_corpo", { name: <b>{info.name}</b> })}</p>
+        </DecisionDialog>
+      )}
     </Dialog>
   );
 }

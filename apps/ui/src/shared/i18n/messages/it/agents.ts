@@ -361,4 +361,7 @@ export const agentsIt = {
   "agents.cpu_threads": "Thread CPU",
   "agents.cpu_threads_hint": "1–256, oppure lascia vuoto per ereditare",
   "agents.cpu_threads_err": "I thread CPU devono essere tra 1 e 256.",
+  "agents.azzera_router_titolo": "Azzera le statistiche del router",
+  "agents.azzera_router_corpo":
+    "Le valutazioni e le medie accumulate per {name} verranno cancellate definitivamente e il router ripartirà da zero.",
 } as const;

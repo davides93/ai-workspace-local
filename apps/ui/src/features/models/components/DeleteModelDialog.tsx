@@ -1,7 +1,7 @@
 import type { InferenceProfile, LocalModel } from "../../../shared/api/types";
 import { t, tNode, t as tr } from "../../../shared/i18n";
 import { formatBytes } from "../../../shared/lib/format";
-import { Button, Dialog, KeyValue } from "../../../shared/ui";
+import { DecisionDialog, KeyValue } from "../../../shared/ui";
 import { useProfiles } from "../../agents/api";
 import { useDeleteModel } from "../api";
 import { originInfo } from "../model/origin";
@@ -12,25 +12,17 @@ export function DeleteModelDialog({ model, onClose }: { model: LocalModel; onClo
   const profiles = useProfiles();
   const using: InferenceProfile[] = profilesUsingModel(profiles.data ?? [], model.id);
   return (
-    <Dialog
+    <DecisionDialog
       title={t("models.elimina_il_modello")}
-      size="sm"
-      onClose={onClose}
-      footer={
-        <>
-          <Button data-autofocus onClick={onClose}>
-            {t("models.annulla")}
-          </Button>
-          <Button
-            variant="danger"
-            icon="trash"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate(model.id, { onSuccess: onClose })}
-          >
-            {remove.isPending ? t("models.elimino") : t("models.elimina_dal_disco")}
-          </Button>
-        </>
-      }
+      confirmLabel={t("models.elimina_dal_disco")}
+      pendingLabel={t("models.elimino")}
+      cancelLabel={t("models.annulla")}
+      icon="trash"
+      onCancel={onClose}
+      onConfirm={async () => {
+        await remove.mutateAsync(model.id);
+        onClose();
+      }}
     >
       <p>{tNode("models.stai_per_eliminare_dal_disco", { name: <b>{model.name}</b> })}</p>
       <KeyValue
@@ -59,6 +51,6 @@ export function DeleteModelDialog({ model, onClose }: { model: LocalModel; onClo
           })}
         </p>
       )}
-    </Dialog>
+    </DecisionDialog>
   );
 }

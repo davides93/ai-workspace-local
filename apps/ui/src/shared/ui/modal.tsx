@@ -226,6 +226,7 @@ export function ModalShell({
   children,
   className,
   restoreFocus,
+  dismissible = true,
 }: {
   variant: "dialog" | "drawer" | "sheet" | "palette";
   /** Accessible name of the dialog. */
@@ -234,13 +235,15 @@ export function ModalShell({
   children: ReactNode;
   className?: string;
   restoreFocus?: boolean;
+  /** Allow Escape and backdrop clicks to close the modal (default: true). */
+  dismissible?: boolean;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLDivElement>(null);
-  useModal(ref, onClose, { container: overlayRef, restoreFocus });
+  useModal(ref, onClose, { container: overlayRef, restoreFocus, escapeCloses: dismissible });
   return createPortal(
     <div ref={overlayRef} className={`overlay overlay-${variant}`}>
-      <div className="overlay-backdrop" onClick={onClose} aria-hidden="true" />
+      <div className="overlay-backdrop" onClick={dismissible ? onClose : undefined} aria-hidden="true" />
       <div
         ref={ref}
         className={`overlay-surface ${variant}${className ? ` ${className}` : ""}`}

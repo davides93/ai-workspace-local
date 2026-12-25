@@ -376,4 +376,7 @@ export const settingsIt = {
   "settings.search_aliases_voice": "voce voice tts sintesi speech neurale neural piper kokoro audio dettatura",
   "settings.search_aliases_harness": "harness routine routines proattivo proactive ibrido hybrid locale local",
   "settings.search_aliases_background": "background notifiche notifications telefono phone ios android programma",
+  "settings.cartelle_togli_titolo": "Togli il permesso alla cartella",
+  "settings.cartelle_togli_corpo":
+    "Gli agenti non potranno più leggere o scrivere in {name} finché non la aggiungerai di nuovo.",
 } as const;

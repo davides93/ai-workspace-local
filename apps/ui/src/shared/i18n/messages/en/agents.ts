@@ -361,4 +361,7 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.cpu_threads": "CPU threads",
   "agents.cpu_threads_hint": "1–256, or leave blank to inherit",
   "agents.cpu_threads_err": "CPU threads must be between 1 and 256.",
+  "agents.azzera_router_titolo": "Reset router statistics",
+  "agents.azzera_router_corpo":
+    "All ratings and averages collected for {name} will be permanently cleared and the router will start from scratch.",
 };
