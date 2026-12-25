@@ -25,6 +25,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Self-test workflow action pins script
+        run: bash scripts/ci/check-workflow-pins.sh --self-test
+      - name: Self-test Dockerfile base image pins script
+        run: bash scripts/ci/check-dockerfile-pins.sh --self-test
       - name: Verify workflow action pins
         run: bash scripts/ci/check-workflow-pins.sh
       - name: Verify Dockerfile base image pins
@@ -36,8 +40,22 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Self-test workflow job timeouts script
+        run: bash scripts/ci/check-workflow-timeouts.sh --self-test
       - name: Verify workflow job timeouts
         run: bash scripts/ci/check-workflow-timeouts.sh
+
+  ci-scripts:
+    name: CI scripts (unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - name: Run TestFlight readiness helper tests
+        run: node --test scripts/ci/testflight-ready.test.mjs
 
   core:
     name: Core Rust (fmt, clippy, test)
