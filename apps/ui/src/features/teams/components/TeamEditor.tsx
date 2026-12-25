@@ -1,10 +1,8 @@
-import { useMemo, useState } from "react";
 import { Link } from "../../../app/router";
 import type { TeamDef } from "../../../shared/api/types";
 import { tNode, t as tr } from "../../../shared/i18n";
-import { useDraft } from "../../../shared/lib/useDraft";
+import { useEntityEditor } from "../../../shared/lib/useEntityEditor";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
-import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   BackLink,
   Button,
@@ -26,7 +24,7 @@ import {
 import { BudgetSection } from "../../agents/components/BudgetSection";
 import { OutputSection } from "../../agents/components/OutputSection";
 import { useAgentOptions, useDeleteTeam, useSaveTeam, useTeams } from "../api";
-import { blankTeam, duplicateTeam, hasErrors, idForNew, NEW_TEAM, normalizeTeam, validateTeam } from "../model/teams";
+import { blankTeam, duplicateTeam, idForNew, NEW_TEAM, normalizeTeam, validateTeam } from "../model/teams";
 import { MembersSection } from "./MembersSection";
 /** The detail of `#/teams/:teamId`: a form in sections (identity, members, response, budget). */
 export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) {
@@ -35,65 +33,46 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
   const save = useSaveTeam();
   const del = useDeleteTeam();
   const isPhone = useMediaQuery("(max-width: 700px)");
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const isNew = teamId === NEW_TEAM;
-  const list = useMemo(() => teams.data ?? [], [teams.data]);
 
-  // What the form starts from: the saved team, a copy of another one, or a blank team.
-  const saved = useMemo<TeamDef | undefined>(() => {
-    if (!teams.data) return undefined;
-    if (!isNew) return list.find((t) => t.id === teamId);
-    const source = from ? list.find((t) => t.id === from) : undefined;
-    return source ? duplicateTeam(source, list) : blankTeam();
-  }, [teams.data, list, teamId, isNew, from]);
-
-  const { draft, setDraft, dirty, reset } = useDraft<TeamDef, TeamDef>({
+  const {
+    isNew,
+    scope,
     saved,
-    fromSaved: (t) => structuredClone(t),
-    toSaved: (t) => t,
+    draft,
+    setDraft,
+    dirty,
+    schemaKey,
+    setSchemaError,
+    discard,
+    guard,
+    shown,
+    canSave,
+    confirmDelete,
+    setConfirmDelete,
+    cancelDelete,
+    submit,
+    remove,
+  } = useEntityEditor({
+    data: teams.data,
+    id: teamId,
+    newId: NEW_TEAM,
+    from,
+    blank: blankTeam,
+    duplicate: duplicateTeam,
     normalize: normalizeTeam,
-    scope: `${teamId}|${from ?? ""}`,
+    validate: (d) =>
+      validateTeam(d, {
+        agentIds: options.filter((o) => !o.remote).map((o) => o.id),
+        agentsLoaded: loaded,
+        otherNames: (teams.data ?? []).filter((t) => t.id !== d.id).map((t) => t.name),
+      }),
+    onSave: (d) =>
+      save.mutateAsync(normalizeTeam(teamId === NEW_TEAM ? { ...d, id: idForNew(d.name, teams.data ?? []) } : d)),
+    onDelete: (id, onSuccess) => del.mutate(id, { onSuccess }),
+    onDeleteReset: del.reset,
+    itemPath: (id) => `/teams/${encodeURIComponent(id)}`,
+    listPath: "/teams",
   });
-  // Same as the agent form: invalid schema text blocks saving, and a discard remounts the field.
-  const [schemaError, setSchemaError] = useState<string | null>(null);
-  const [schemaKey, setSchemaKey] = useState(0);
-  const discard = () => {
-    reset();
-    setSchemaError(null);
-    setSchemaKey((k) => k + 1);
-  };
-  const guard = useUnsavedGuard(dirty, { onDiscard: discard });
-  const issues = useMemo(
-    () =>
-      draft
-        ? validateTeam(draft, {
-            agentIds: options.filter((o) => !o.remote).map((o) => o.id),
-            agentsLoaded: loaded,
-            otherNames: list.filter((t) => t.id !== draft.id).map((t) => t.name),
-          })
-        : [],
-    [draft, options, loaded, list],
-  );
-  // A blank new form does not complain about what the user has not had the time to fill in.
-  const shown = isNew && !dirty ? [] : issues;
-
-  const submit = async (): Promise<boolean> => {
-    if (!draft || hasErrors(issues) || schemaError) return false;
-    try {
-      const out = await save.mutateAsync(normalizeTeam(isNew ? { ...draft, id: idForNew(draft.name, list) } : draft));
-      if (isNew) guard.go(`/teams/${encodeURIComponent(out.id)}`);
-      return true;
-    } catch {
-      return false; // the central error toast already told why
-    }
-  };
-  const remove = () =>
-    del.mutate(teamId, {
-      onSuccess: () => {
-        setConfirmDelete(false);
-        guard.go("/teams", { replace: true });
-      },
-    });
 
   if (teams.isPending)
     return (
@@ -187,12 +166,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
             <MembersSection team={draft} options={options} issues={shown} onChange={change} />
           </FormSection>
           <FormSection id="output" title={tr("teams.risposta")} hint={tr("teams.il_formato_della_risposta_finale")}>
-            <OutputSection
-              key={`${teamId}|${from ?? ""}|${schemaKey}`}
-              agent={draft}
-              onChange={change}
-              onError={setSchemaError}
-            />
+            <OutputSection key={`${scope}|${schemaKey}`} agent={draft} onChange={change} onError={setSchemaError} />
           </FormSection>
           <FormSection id="budget" title={tr("teams.budget")} hint={tr("teams.quanto_puo_consumare_un_run")}>
             <BudgetSection agent={draft} issues={shown} onChange={change} />
@@ -204,7 +178,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
         dirty={dirty}
         isNew={isNew}
         saving={save.isPending}
-        canSave={!hasErrors(issues) && !schemaError}
+        canSave={canSave}
         blocker={tr("teams.correggi_i_campi_evidenziati")}
         saveLabel={isNew ? tr("teams.crea_team") : tr("teams.salva")}
         onSave={() => void submit()}
@@ -216,7 +190,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
         subject={tr("teams.il_team", { name: draft.name.trim() || tr("teams.senza_nome_inline") })}
         onSave={submit}
         saving={save.isPending}
-        canSave={!hasErrors(issues) && !schemaError}
+        canSave={canSave}
       />
       {confirmDelete && (
         <DecisionDialog
@@ -225,10 +199,7 @@ export function TeamEditor({ teamId, from }: { teamId: string; from?: string }) 
           icon="trash"
           pending={del.isPending}
           error={del.error}
-          onCancel={() => {
-            setConfirmDelete(false);
-            del.reset();
-          }}
+          onCancel={cancelDelete}
           onConfirm={remove}
         >
           <p>{tNode("teams.vuoi_eliminare", { name: <b>{saved.name}</b> })}</p>

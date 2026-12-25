@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Link, navigate } from "../../../app/router";
 import { useUiMode } from "../../../app/useUiMode";
-import type { CatalogModel, DownloadProgress } from "../../../shared/api/types";
+import type { CatalogModel, DownloadProgress, LocalModel } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatContext, formatNumber, formatParams, formatPercent, formatSpeed } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
@@ -10,17 +11,23 @@ import { catalogSize, catalogState, catalogTags, platformNote, systemNote, syste
 import { etaSeconds, formatEta, progressRatio } from "../model/downloads";
 import { ChipRow, FitPill, RuntimeChips, Stat, Stats } from "./common";
 import { InlineError } from "./HubError";
+import { SystemPreview } from "./InstalledCard";
 /** Curated entry: what it is, how it fits this device, who can run it, and the one-click download (or why there is none). */
 export function CatalogCard({
   model: c,
   job,
+  local,
+  onUse,
   onSetToken,
 }: {
   model: CatalogModel;
   job?: DownloadProgress;
+  local?: LocalModel;
+  onUse?: (m: LocalModel) => void;
   onSetToken: () => void;
 }) {
   const [mode, setMode] = useUiMode();
+  const [preview, setPreview] = useState(false);
   const pull = usePullModel({ handled: true });
   const cancel = useCancelDownload();
   const state = catalogState(c, job);
@@ -80,6 +87,18 @@ export function CatalogCard({
       )}
 
       <footer className="mh-card-foot">
+        {state === "system" && local && (
+          <>
+            <Button variant="primary" size="sm" onClick={() => setPreview(true)}>
+              {tr("models.prova")}
+            </Button>
+            {onUse && (
+              <Button size="sm" icon="link" onClick={() => onUse(local)}>
+                {tr("models.usa_nel_profilo")}
+              </Button>
+            )}
+          </>
+        )}
         {state === "system" &&
           runtime &&
           (mode === "developer" ? (
@@ -97,6 +116,11 @@ export function CatalogCard({
               {tr("models.gestisci_in_sviluppatore")}
             </Button>
           ))}
+        {state === "installed" && local && onUse && (
+          <Button variant="primary" size="sm" icon="link" onClick={() => onUse(local)}>
+            {tr("models.usa_nel_profilo")}
+          </Button>
+        )}
         {state === "installed" && (
           <Pill tone="ok">
             <Icon name="check" size={13} /> {tr("models.installato")}
@@ -146,6 +170,7 @@ export function CatalogCard({
           </span>
         )}
       </footer>
+      {preview && local && <SystemPreview model={local} onClose={() => setPreview(false)} />}
       {pull.isError && <InlineError error={pull.error} onSetToken={onSetToken} />}
     </article>
   );

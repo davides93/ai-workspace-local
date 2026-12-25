@@ -221,7 +221,14 @@ function CuratedList({
       ) : (
         <div className="mh-grid">
           {shown.map((c) => (
-            <CatalogCard key={c.id} model={c} job={findCatalogJob(jobs, c)} onSetToken={() => auth.open("hf")} />
+            <CatalogCard
+              key={c.id}
+              model={c}
+              job={findCatalogJob(jobs, c)}
+              local={findInstalled(c, installed) ?? findSystem(c, installed)}
+              onUse={setUse}
+              onSetToken={() => auth.open("hf")}
+            />
           ))}
         </div>
       )}

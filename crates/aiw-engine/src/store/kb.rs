@@ -421,16 +421,6 @@ impl Store {
         self.documents_where("d.collection_id = ?", &[collection_id])
     }
 
-    /// The document of a collection with this content, if any.
-    pub fn kb_document_by_hash(&self, collection_id: &str, sha256: &str) -> Result<Option<KbDocument>> {
-        self.document_where_one("d.collection_id = ? AND d.sha256 = ?", &[collection_id, sha256])
-    }
-
-    /// The document of a collection that came from this path, if any.
-    pub fn kb_document_by_source(&self, collection_id: &str, source: &str) -> Result<Option<KbDocument>> {
-        self.document_where_one("d.collection_id = ? AND d.source = ?", &[collection_id, source])
-    }
-
     /// Commits a batch of prepared documents in a single SQLite transaction.
     ///
     /// Deduplication by `(collection_id, sha256)` and replacement by `(collection_id, source)`
@@ -667,6 +657,9 @@ impl Store {
 
     /// Stores embedding vectors for multiple passages in a single transaction.
     pub fn kb_set_embeddings(&self, model: &str, items: &[(String, Vec<f32>)]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(db)?;
         {
@@ -689,6 +682,21 @@ impl Store {
             )
             .map_err(db)?;
         let rows = st.query_map(params![model, limit as i64], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Keyset-paginated `(rid, id, text)` of passages of ready documents after `after_rid` that
+    /// still need a vector for `model`, ordered by primary key `c.rid`.
+    pub fn kb_missing_embeddings_after(&self, model: &str, after_rid: i64, limit: usize) -> Result<Vec<(i64, String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT c.rid, c.id, c.text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+                 WHERE d.status = 'ready' AND (c.vector IS NULL OR c.embedding_model IS NOT ?1) AND c.rid > ?2
+                 ORDER BY c.rid LIMIT ?3",
+            )
+            .map_err(db)?;
+        let rows = st.query_map(params![model, after_rid, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
@@ -1079,5 +1087,49 @@ mod tests {
         assert!(s.kb_fts("\"primo\"*", &KbFilter::default(), 5).unwrap().unwrap().is_empty());
         assert_eq!(s.kb_fts("\"secondo\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["k4"]);
         assert_eq!(s.kb_fts("\"recuperato\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["k5"]);
+    }
+
+    #[test]
+    fn kb_missing_embeddings_after_advances_monotonically_and_skips_non_ready_docs() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Uno")).unwrap();
+        s.kb_document_insert(&doc("d_ready", "c1", "ready.txt")).unwrap();
+        s.kb_document_insert(&doc("d_indexing", "c1", "indexing.txt")).unwrap();
+        s.kb_document_insert(&doc("d_failed", "c1", "failed.txt")).unwrap();
+        s.kb_document_ready("d_ready", &[ch("p1", "uno"), ch("p2", "due"), ch("p3", "tre"), ch("p4", "quattro")]).unwrap();
+        // Insert chunks for non-ready documents directly to verify the status = 'ready' filter.
+        {
+            let conn = s.conn.lock().unwrap();
+            conn.execute("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('idx1', 'd_indexing', 1, 'in corso')", []).unwrap();
+            conn.execute("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('fail1', 'd_failed', 1, 'fallito')", []).unwrap();
+        }
+        s.kb_document_failed("d_failed", "errore").unwrap();
+
+        // p2 already embedded for m1; p3 embedded for another model m0.
+        s.kb_set_embedding("p2", "m1", &[1.0, 0.0]).unwrap();
+        s.kb_set_embedding("p3", "m0", &[0.0, 1.0]).unwrap();
+
+        let page1 = s.kb_missing_embeddings_after("m1", 0, 2).unwrap();
+        assert_eq!(page1.iter().map(|(_, id, _)| id.as_str()).collect::<Vec<_>>(), ["p1", "p3"]);
+        assert!(page1[0].0 < page1[1].0);
+
+        let page2 = s.kb_missing_embeddings_after("m1", page1.last().unwrap().0, 2).unwrap();
+        assert_eq!(page2.iter().map(|(_, id, _)| id.as_str()).collect::<Vec<_>>(), ["p4"]);
+        assert!(page2[0].0 > page1[1].0);
+
+        let page3 = s.kb_missing_embeddings_after("m1", page2.last().unwrap().0, 2).unwrap();
+        assert!(page3.is_empty());
+
+        // Verify EXPLAIN QUERY PLAN does not use a temp B-tree sort.
+        let conn = s.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT c.rid, c.id, c.text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+                 WHERE d.status = 'ready' AND (c.vector IS NULL OR c.embedding_model IS NOT 'm1') AND c.rid > 0
+                 ORDER BY c.rid LIMIT 16",
+            )
+            .unwrap();
+        let plan: Vec<String> = st.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect();
+        assert!(!plan.iter().any(|l| l.contains("TEMP B-TREE")), "unexpected TEMP B-TREE sort: {plan:?}");
     }
 }
