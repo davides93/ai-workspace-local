@@ -54,11 +54,6 @@ impl AguiThread {
         self.runs.iter().rev().find(|r| r.user_message_id == client_message_id)
     }
 
-    /// The run the client asked for with this `runId`, if it did.
-    pub fn run_of_client_run(&self, client_run_id: &str) -> Option<&AguiRun> {
-        self.runs.iter().rev().find(|r| r.client_run_id == client_run_id)
-    }
-
     /// Is this id the id a client gave to one of the user messages of the thread?
     pub fn is_client_message(&self, client_message_id: &str) -> bool {
         self.user_ids.values().any(|v| v == client_message_id)
@@ -124,7 +119,7 @@ mod tests {
             });
         }
         assert_eq!(t.runs.len(), MAX_RUNS);
-        assert!(t.run_of_client_run("r0").is_none() && t.run_of_client_run("r69").is_some());
+        assert!(!t.runs.iter().any(|r| r.client_run_id == "r0") && t.runs.iter().any(|r| r.client_run_id == "r69"));
         assert_eq!(t.run_of_message("m69").map(|r| r.run_id.as_str()), Some("run_69"));
         assert!(t.is_client_message("m3") && !t.is_client_message("zzz"));
     }
