@@ -1,5 +1,5 @@
 import { getLocale, t } from "../i18n";
-import { type ErrorParams, translateApiError } from "./errors";
+import { type ErrorParams, parseApiErrorBody } from "./errors";
 import { safeStorage, serverOrigin, storeToken } from "./tokens";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "./transport";
 import type {
@@ -160,14 +160,6 @@ export class ApiError extends Error {
   }
 }
 
-interface ErrorBody {
-  error?: unknown;
-  error_code?: unknown;
-  error_params?: unknown;
-  code?: unknown;
-  params?: unknown;
-}
-
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const LONG_TIMEOUT_MS = 60_000;
 
@@ -217,30 +209,13 @@ async function fetchTextWithTimeout(
 }
 
 function parseApiError(status: number, text: string, statusText: string): ApiError {
-  let msg = text;
-  let code: string | undefined;
-  let params: ErrorParams | undefined;
   try {
-    const parsed = JSON.parse(text) as ErrorBody | null;
-    if (parsed && typeof parsed === "object") {
-      const rawMsg = typeof parsed.error === "string" ? parsed.error : text;
-      code =
-        typeof parsed.error_code === "string"
-          ? parsed.error_code
-          : typeof parsed.code === "string"
-            ? parsed.code
-            : undefined;
-      const rawParams = parsed.error_params ?? parsed.params;
-      params =
-        rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
-          ? (rawParams as ErrorParams)
-          : undefined;
-      msg = translateApiError(code, params, rawMsg);
-    }
+    const { message, code, params } = parseApiErrorBody(JSON.parse(text), text);
+    return new ApiError(status, message || statusText, code, params);
   } catch {
     /* plain text error */
+    return new ApiError(status, text || statusText);
   }
-  return new ApiError(status, msg || statusText, code, params);
 }
 
 const enc = encodeURIComponent;

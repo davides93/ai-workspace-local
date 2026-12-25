@@ -155,25 +155,31 @@ export const ChatHeader = memo(function ChatHeader({
             {t("chat.chat_temporanea_badge")}
           </Pill>
         )}
-        {temporary?.canSave && (
-          <Button
-            size="sm"
-            variant="primary"
-            icon="download"
-            className="ws-temp-save-btn"
-            disabled={temporary.saving || running}
-            onClick={temporary.onSave}
-          >
-            {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
-          </Button>
-        )}
         {temporary && (
-          <IconButton
-            icon="close"
-            aria-label={t("chat.chiudi_chat_temporanea")}
-            title={t("chat.chiudi_chat_temporanea")}
-            onClick={temporary.onClose}
-          />
+          <div className="ws-temp-actions">
+            {temporary.canSave && (
+              <>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="download"
+                  className="ws-temp-save-btn"
+                  disabled={temporary.saving || running}
+                  onClick={temporary.onSave}
+                >
+                  {temporary.saving ? t("chat.salvataggio_in_corso") : t("chat.salva_nella_cronologia")}
+                </Button>
+                <span className="ws-temp-divider" aria-hidden="true" />
+              </>
+            )}
+            <IconButton
+              icon="close"
+              className="ws-temp-close-btn"
+              aria-label={t("chat.chiudi_chat_temporanea")}
+              title={t("chat.chiudi_chat_temporanea")}
+              onClick={temporary.onClose}
+            />
+          </div>
         )}
         {running && (
           <Pill tone="run">

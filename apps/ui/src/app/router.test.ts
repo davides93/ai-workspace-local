@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildPath, legacyRedirect, matchPath, normalizePath, parseHash, resolveRoute } from "./router";
-import { ROUTES, routeHref, TAB_ROUTES } from "./routes";
+import { legacyRedirect, matchPath, normalizePath, parseHash, resolveRoute } from "./router";
+import { ROUTES, routeHref } from "./routes";
 
 describe("parseHash", () => {
   it("splits path and query", () => {
@@ -61,24 +61,9 @@ describe("route table", () => {
   it("returns null for unknown paths", () => {
     expect(resolveRoute(ROUTES, "#/nope")).toBeNull();
   });
-  it("has the five phone tabs with Panoramica first", () => {
-    expect(TAB_ROUTES.map((r) => r.id)).toEqual(["home", "chat", "models", "runtimes"]);
-  });
   it("links the rail to routes without optional segments", () => {
     expect(routeHref(ROUTES.find((r) => r.id === "models")!)).toBe("/models");
     expect(routeHref(ROUTES.find((r) => r.id === "home")!)).toBe("/");
-  });
-});
-
-describe("buildPath", () => {
-  it("fills params and encodes them", () => {
-    expect(buildPath("/chat/:sessionId?", { sessionId: "a b" })).toBe("/chat/a%20b");
-  });
-  it("skips missing optional params and adds the query", () => {
-    expect(buildPath("/models/:tab?", {}, { q: "qwen", provider: "" })).toBe("/models?q=qwen");
-  });
-  it("throws for a missing required param", () => {
-    expect(() => buildPath("/agents/:id")).toThrow();
   });
 });
 

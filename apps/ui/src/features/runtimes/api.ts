@@ -107,12 +107,12 @@ export function useInstallJob(id: string) {
 }
 
 /** Installs a runtime by itself, no further confirmation: one click. */
-export function useInstallRuntime() {
+export function useInstallRuntime(handled = false) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (runtime: Pick<RuntimeInfo, "id" | "name">) => api.installRuntime(runtime.id, runtime.id === "localai"),
-    meta: { handled: true },
+    meta: { handled },
     onSuccess: (job, runtime) => {
       qc.setQueryData(qk.runtimes.install(runtime.id), job);
       toast(t("runtimes.installazione_di_avviata", { name: runtime.name }));

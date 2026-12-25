@@ -10,7 +10,6 @@ use crate::textproto;
 use crate::types::*;
 use aiw_core::{Error, Result};
 use async_trait::async_trait;
-use futures::StreamExt;
 use libloading::Library;
 use serde_json::json;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -331,26 +330,6 @@ impl Drop for Inner {
     }
 }
 
-/// Emits the longest valid UTF-8 prefix of `pending`, keeping an incomplete tail.
-fn take_utf8(pending: &mut Vec<u8>) -> String {
-    match std::str::from_utf8(pending) {
-        Ok(s) => {
-            let out = s.to_string();
-            pending.clear();
-            out
-        }
-        Err(e) => {
-            let valid = e.valid_up_to();
-            let out = String::from_utf8_lossy(&pending[..valid]).into_owned();
-            pending.drain(..valid);
-            if e.error_len().is_some() {
-                pending.clear();
-            }
-            out
-        }
-    }
-}
-
 fn generate(
     inner: &Inner,
     api: &Api,
@@ -445,7 +424,7 @@ fn generate(
             if !piece.is_null() {
                 pending.extend_from_slice(CStr::from_ptr(piece).to_bytes());
             }
-            let piece = take_utf8(&mut pending);
+            let piece = textproto::take_utf8(&mut pending);
             if !piece.is_empty() {
                 text.push_str(&piece);
                 if req.stop.iter().any(|s| !s.is_empty() && text.ends_with(s.as_str())) {
@@ -456,14 +435,7 @@ fn generate(
                 }
             }
         }
-        let secs = started.elapsed().as_secs_f64().max(1e-6);
-        let _ = tx.send(Ok(ChatDelta::Usage(TokenUsage {
-            prompt_tokens: n_prompt as u64,
-            completion_tokens: produced as u64,
-            tokens_per_s: Some(produced as f64 / secs),
-            ttft_ms: None,
-        })));
-        let _ = tx.send(Ok(ChatDelta::Done { finish_reason: Some(finish.into()) }));
+        textproto::emit_usage_and_done(&tx, started, n_prompt as u64, produced as u64, finish);
     }
     Ok(())
 }
@@ -476,23 +448,13 @@ impl ChatBackend for OrtGenAi {
 
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
         let inner = self.inner.clone();
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let tx2 = tx.clone();
-        std::thread::Builder::new()
-            .name("aiw-ort-genai".into())
-            .spawn(move || {
-                let result = inner.api().and_then(|api| generate(&inner, &api, req, tx2.clone(), cancel));
-                if inner.loaded.lock().unwrap().is_some() {
-                    *inner.last_used.lock().unwrap() = Some(Instant::now());
-                }
-                if let Err(e) = result {
-                    let _ = tx2.send(Err(e));
-                }
-            })
-            .map_err(|e| Error::Runtime(e.to_string()))?;
-        drop(tx);
-        let mut rx = rx;
-        Ok(futures::stream::poll_fn(move |cx| rx.poll_recv(cx)).boxed())
+        textproto::spawn_delta_stream("aiw-ort-genai", move |tx| {
+            let result = inner.api().and_then(|api| generate(&inner, &api, req, tx, cancel));
+            if inner.loaded.lock().unwrap().is_some() {
+                *inner.last_used.lock().unwrap() = Some(Instant::now());
+            }
+            result
+        })
     }
 
     fn availability(&self) -> std::result::Result<(), String> {
@@ -515,6 +477,7 @@ impl ChatBackend for OrtGenAi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::StreamExt;
 
     #[test]
     fn unload_and_idle_duration_are_safe_when_no_model_is_loaded() {

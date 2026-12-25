@@ -6,6 +6,7 @@ const status = (over: Partial<TtsStatus> = {}): TtsStatus => ({
   setting: "auto",
   engine: "piper",
   neural: true,
+  remote: false,
   backend: "Piper · it_it-paola-medium",
   detail: null,
   voices: [
