@@ -1,6 +1,5 @@
 import type { Session } from "../../../shared/api/types";
 import { t as tr } from "../../../shared/i18n";
-import { matchesQuery } from "../../../shared/lib/text";
 /** Longest title the backend accepts (`MAX_TITLE_CHARS`). */
 export const MAX_TITLE = 200;
 
@@ -90,7 +89,12 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
   const nestedIds = new Set<string>();
   for (const s of active) {
     if (s.parent_id && activeIds.has(s.parent_id) && !s.pinned_at && !cycles(s.id, s.parent_id)) {
-      childrenByParent.set(s.parent_id, [...(childrenByParent.get(s.parent_id) ?? []), s]);
+      let children = childrenByParent.get(s.parent_id);
+      if (!children) {
+        children = [];
+        childrenByParent.set(s.parent_id, children);
+      }
+      children.push(s);
       nestedIds.add(s.id);
     }
   }
@@ -121,7 +125,12 @@ export function groupSessions(sessions: Session[], now: Date = new Date()): Sess
   for (const s of active) {
     if (s.pinned_at || nestedIds.has(s.id)) continue;
     const g = dayGroup(s.updated_at, now);
-    groups.set(g, [...(groups.get(g) ?? []), s]);
+    let bucket = groups.get(g);
+    if (!bucket) {
+      bucket = [];
+      groups.set(g, bucket);
+    }
+    bucket.push(s);
   }
   for (const id of ["today", "yesterday", "week", "older"] as const) {
     const roots = groups.get(id);
@@ -154,18 +163,6 @@ export function resolveOpenSession(
     visible?.find((s) => s.id === urlId) ??
     cached?.find((s) => s.id === urlId) ??
     (remembered?.id === urlId ? remembered : null)
-  );
-}
-
-/** Sessions whose title, topic, or agent name contains every word of the query. */
-export function filterSessions(
-  sessions: Session[],
-  query: string,
-  agentName: (agentId: string) => string | undefined,
-): Session[] {
-  if (!query.trim()) return sessions;
-  return sessions.filter((s) =>
-    matchesQuery(`${s.title} ${s.topic ?? ""} ${agentName(s.agent_id) ?? s.agent_id}`, query),
   );
 }
 

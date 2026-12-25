@@ -128,6 +128,7 @@ export const trainingEn: Record<keyof typeof trainingIt, string> = {
   "training.log_dell_addestramento": "Training log",
   "training.carico_il_log": "Loading the log…",
   "training.il_log_e_ancora_vuoto": "The log is still empty.",
+  "training.impossibile_caricare_il_log": "Could not load the training log: {error}",
   "training.avanzamento": "Progress",
   "training.confronto_con_il_modello_base": "Comparing with the base model…",
   "training.nascondi_il_log": "Hide the log",

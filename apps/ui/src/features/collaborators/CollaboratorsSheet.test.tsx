@@ -16,7 +16,7 @@ describe("CollaboratorsSheet", () => {
     expect(intros).toHaveLength(1);
 
     // Shared automation status and scheduled routines are shown inside the sheet.
-    const bar = await screen.findByRole("status", { name: "Sicurezza in background" });
+    const bar = await screen.findByRole("region", { name: "Sicurezza in background" });
     expect(within(bar).getByText("Attiva")).toBeInTheDocument();
 
     const routines = await screen.findByRole("region", { name: "Routine programmate" });

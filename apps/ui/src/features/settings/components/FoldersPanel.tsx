@@ -20,7 +20,11 @@ export function FoldersPanel({ workspace }: { workspace: string }) {
   const [removing, setRemoving] = useState<(typeof list)[number] | null>(null);
 
   return (
-    <Section title={t("settings.cartelle_consentite_titolo")} hint={t("settings.cartelle_consentite_hint")}>
+    <Section
+      title={t("settings.cartelle_consentite_titolo")}
+      hint={t("settings.cartelle_consentite_hint")}
+      actions={<Pill tone="info">{t("settings.scope_local_data")}</Pill>}
+    >
       <div className="panel set-folders" data-testid="folders-panel">
         <p className="set-hint">{t("settings.cartelle_spiegazione", { workspace })}</p>
         {folders.isError ? (

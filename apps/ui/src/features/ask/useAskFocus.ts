@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useLayoutEffect, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Is the focus parked where the person is not working on something else: nowhere, in an empty message box, or in the conversation? */
 export function focusIsParked(active: Element | null): boolean {
@@ -23,6 +23,28 @@ export function useFocusOnOpen(root: RefObject<HTMLElement | null>): void {
       el.querySelector<HTMLElement>("[data-ask-first]")?.focus({ preventScroll: true });
     el.scrollIntoView?.({ block: "nearest" });
   }, [root]);
+}
+
+/**
+ * Moves focus to the resolved card container (`tabIndex={-1}`) when an open card transitions to closed while holding focus.
+ * Does not steal focus when rendering historical closed cards or when focus already moved to another control outside the card.
+ */
+export function useFocusOnClose(
+  closed: boolean,
+  hadFocus: RefObject<boolean>,
+  closedRef: RefObject<HTMLElement | null>,
+): void {
+  const wasOpen = useRef(!closed);
+  useLayoutEffect(() => {
+    if (closed && wasOpen.current && hadFocus.current) {
+      const active = document.activeElement;
+      if (!active || active === document.body || active === document.documentElement) {
+        closedRef.current?.focus({ preventScroll: true });
+      }
+    }
+    wasOpen.current = !closed;
+    if (closed) hadFocus.current = false;
+  }, [closed, hadFocus, closedRef]);
 }
 
 /**

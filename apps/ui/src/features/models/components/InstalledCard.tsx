@@ -8,14 +8,17 @@ import { formatBytes, formatContext, formatParams } from "../../../shared/lib/fo
 import { Button, Chip, CopyField, Dialog, Field, Icon, Input } from "../../../shared/ui";
 import { originInfo } from "../model/origin";
 import { CapabilityChips, ChipRow, FitPill, OriginChip, RuntimeChips, Stat, Stats } from "./common";
+import { hasCustomLoadConfig } from "./ModelLoadDrawer";
 /** One installed model as an instrument module: identity, readouts, fit, runtimes and the three actions. */
 export function InstalledCard({
   model: m,
   onUse,
+  onLoadSettings,
   onDelete,
 }: {
   model: LocalModel;
   onUse: () => void;
+  onLoadSettings?: () => void;
   onDelete: () => void;
 }) {
   const [preview, setPreview] = useState(false);
@@ -39,6 +42,9 @@ export function InstalledCard({
       <ChipRow label={t("models.formato")}>
         <Chip>.{m.format}</Chip>
         {m.quant && <Chip>{m.quant}</Chip>}
+        {m.origin !== "system" && hasCustomLoadConfig(m.load_config) && (
+          <Chip className="mh-custom-load-badge">{t("models.custom_load_badge")}</Chip>
+        )}
       </ChipRow>
       <Stats>
         <Stat label={t("models.dimensione")}>{formatBytes(m.size_bytes)}</Stat>
@@ -65,6 +71,11 @@ export function InstalledCard({
         <Button variant={m.origin === "system" ? undefined : "primary"} size="sm" icon="link" onClick={onUse}>
           {t("models.usa_nel_profilo")}
         </Button>
+        {m.origin !== "system" && onLoadSettings && (
+          <Button size="sm" icon="settings" onClick={onLoadSettings}>
+            {t("models.load_settings")}
+          </Button>
+        )}
         {m.origin !== "system" && (
           <Button
             size="sm"

@@ -15,7 +15,8 @@ export function useDocumentsWorkspace() {
   const selectedId = pickCollection(collections.data, wanted);
   const selected = collections.data?.find((c) => c.id === selectedId);
   const jobs = status.data?.jobs ?? [];
+  const local = status.data?.local ?? true;
   const keywordsOnly = status.data !== undefined && !status.data.embedding_model;
 
-  return { collections, status, jobs, selectedId, selected, setWanted, keywordsOnly };
+  return { collections, status, jobs, local, selectedId, selected, setWanted, keywordsOnly };
 }

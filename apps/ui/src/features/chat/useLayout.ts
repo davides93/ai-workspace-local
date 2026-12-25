@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
-import { getDraft, setDraft } from "./model/drafts";
+import { getDraft, setDraft, subscribeDraft } from "./model/drafts";
 
 /** Below this width the sessions column is an off-canvas drawer. */
 export const COMPACT_SESSIONS_QUERY = "(max-width: 1000px)";
@@ -55,14 +55,9 @@ export function useInspectorOpen(mode: InspectorMode) {
 
 /** The unsent message of a session: each session keeps its own text while the user moves around. */
 export function useDraft(sessionId: string | null) {
-  const [input, setInputState] = useState(() => getDraft(sessionId));
-  useEffect(() => setInputState(getDraft(sessionId)), [sessionId]);
-  const setInput = useCallback(
-    (v: string) => {
-      setInputState(v);
-      setDraft(sessionId, v);
-    },
-    [sessionId],
-  );
+  const subscribe = useCallback((listener: () => void) => subscribeDraft(sessionId, listener), [sessionId]);
+  const getSnapshot = useCallback(() => getDraft(sessionId), [sessionId]);
+  const input = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const setInput = useCallback((v: string) => setDraft(sessionId, v), [sessionId]);
   return [input, setInput] as const;
 }

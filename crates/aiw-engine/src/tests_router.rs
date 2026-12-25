@@ -9,7 +9,16 @@ use aiw_runtimes::{ChatDelta, ChatRequest, DeltaStream, RuntimeRegistry, Scripte
 use std::sync::Mutex;
 
 fn accel(kind: &str, mem: Option<u64>) -> Accelerator {
-    Accelerator { kind: kind.into(), name: kind.into(), vendor: None, memory_mb: mem, driver: None, details: None }
+    Accelerator {
+        kind: kind.into(),
+        name: kind.into(),
+        vendor: None,
+        memory_mb: mem,
+        memory_used_mb: None,
+        memory_free_mb: None,
+        driver: None,
+        details: None,
+    }
 }
 
 fn device(os: &str, arch: &str, ram_gb: u64, free_gb: u64, accels: Vec<Accelerator>) -> DeviceProfile {
@@ -542,7 +551,7 @@ fn scripted(behaviours: Vec<(&'static str, Behaviour)>) -> (Arc<RouteEnv>, Scrip
     let notes: Arc<Mutex<Vec<String>>> = Default::default();
     let (s2, n2) = (starts.clone(), notes.clone());
     let env = RouteEnv {
-        starter: Box::new(move |step, ctx, _gpu_layers| {
+        starter: Box::new(move |step, ctx, _gpu_layers, _policy| {
             s2.lock().unwrap().push((step.runtime_id.clone(), ctx));
             let b = behaviours.iter().find(|(id, _)| *id == step.runtime_id).map(|(_, b)| b.clone()).unwrap();
             Box::pin(async move {
@@ -658,7 +667,7 @@ async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
     let mem = Arc::new(FailureMemory::default());
     // Fails with OOM whenever gpu_layers is full (-1) or > 8; succeeds at 8 layers.
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             Box::pin(async move {
                 if matches!(gpu_layers, Some(g) if !(0..=8).contains(&g)) {
@@ -692,7 +701,7 @@ async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
     let a3 = attempts2.clone();
     let mem2 = Arc::new(FailureMemory::default());
     let env2 = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a3.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             Box::pin(async move {
                 if gpu_layers != Some(0) || ctx > 4096 {
@@ -1365,6 +1374,8 @@ impl ChatBackend for ModelEchoBackend {
         use futures::StreamExt;
         Ok(futures::stream::iter(vec![
             Ok(ChatDelta::Text(format!("model:{}", req.model))),
+            // Cloud providers report the tokens they used: that sends one more state snapshot.
+            Ok(ChatDelta::Usage(aiw_runtimes::TokenUsage { prompt_tokens: 7, completion_tokens: 3, ..Default::default() })),
             Ok(ChatDelta::Done { finish_reason: Some("stop".into()) }),
         ])
         .boxed())
@@ -1394,6 +1405,7 @@ fn route_plan_preserves_cloud_fallback_outside_local_cap() {
         gpu_layers: None,
         remote: true,
         fallback_profile: true,
+        supports_vision: true,
     };
     let with_fb = RoutePlan::from_decision_with_fallback(base.decision.clone(), "local-qwen.gguf", vec![], Some(fb.clone())).unwrap();
     assert_eq!(with_fb.steps.len(), 1 + MAX_FALLBACKS + 1);
@@ -1416,6 +1428,7 @@ async fn build_routed_switches_to_fallback_profile_on_context_overflow_and_unsup
         gpu_layers: None,
         remote: true,
         fallback_profile: true,
+        supports_vision: true,
     };
     let p = RoutePlan::from_decision_with_fallback(plan(&["a", "b", "c"]).decision, "local-qwen", vec![], Some(fb_step)).unwrap();
     assert_eq!(p.steps.len(), 4);
@@ -1548,13 +1561,136 @@ async fn auto_profile_retains_cloud_fallback_and_switches_on_context_overflow_en
     assert_eq!(last["runtime"], "remote-openai");
     assert_eq!(last["model"], "gpt-4o-mini");
     assert!(last["fallback"]["note"].as_str().unwrap_or("").contains("ha superato il limite di contesto"), "{last}");
-    let answer = e.messages(&s.id).unwrap().into_iter().rev().find(|m| m.role == "assistant").unwrap().content;
-    assert_eq!(answer, "model:gpt-4o-mini");
+    // Fallback notifier must also emit an updated StateSnapshot with the remote runtime/model.
+    let snaps: Vec<aiw_core::api::RunState> = e
+        .run_events(&run)
+        .iter()
+        .filter_map(|ev| match &ev.event.event {
+            AgEvent::StateSnapshot { snapshot } => Some(snapshot.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        snaps.iter().any(|st| st.runtime.as_deref() == Some("remote-openai") && st.model.as_deref() == Some("gpt-4o-mini")),
+        "expected StateSnapshot with remote fallback runtime/model, got: {snaps:?}"
+    );
+    // The snapshots that follow (token usage) must not put the badge back on the local runtime.
+    assert!(snaps.iter().any(|st| st.usage.is_some()), "the backend reports usage: {snaps:?}");
+    let last_named = snaps.iter().rev().find(|st| st.runtime.is_some()).unwrap();
+    assert_eq!((last_named.runtime.as_deref(), last_named.model.as_deref()), (Some("remote-openai"), Some("gpt-4o-mini")), "{snaps:?}");
+    // Persisted history must contain the cloud escalation audit message before the assistant reply,
+    // and LLM prompt history (to_msgs) must omit it on subsequent turns.
+    let persisted = e.messages(&s.id).unwrap();
+    let notice_idx = persisted
+        .iter()
+        .position(|m| m.role == "system" && m.name.as_deref() == Some(aiw_core::api::CLOUD_NOTICE_MESSAGE))
+        .expect("expected persisted aiw.cloud_notice system message");
+    let assistant_idx = persisted.iter().position(|m| m.role == "assistant").expect("expected assistant message");
+    assert!(notice_idx < assistant_idx, "cloud notice must precede the assistant reply: {persisted:?}");
+    let notice_json: serde_json::Value = serde_json::from_str(&persisted[notice_idx].content).unwrap();
+    assert_eq!(notice_json["runtime"], "remote-openai");
+    assert_eq!(notice_json["model"], "gpt-4o-mini");
+    assert_eq!(persisted[assistant_idx].content, "model:gpt-4o-mini");
+    assert!(
+        aiw_agent::to_msgs(&persisted).iter().all(|m| m.role != "system"),
+        "stored audit system messages must never enter LLM prompt history"
+    );
 
     // When cloud fallback is cleared, zero remote steps appear in the plan.
     e.set_config("global", "routing.cloud_fallback_profile", json!("")).unwrap();
     let (_p, local_only_plan) = e.profile_routed("auto:agent").unwrap();
     assert!(local_only_plan.unwrap().steps.iter().all(|s| !s.remote));
+}
+
+#[tokio::test]
+async fn privacy_and_escalation_audit_messages_are_count_only_and_excluded_from_llm_history() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let s = e.create_session("operator", None).unwrap();
+    let rid = e.insert_test_active_run(&s.id);
+    // Simulate a run that escalated pre-turn and masked secrets/PII before producing an assistant reply.
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: aiw_agent::ESCALATION_EVENT.into(),
+            value: json!({
+                "reason": "long_context",
+                "runtime": "remote-openai",
+                "model": "gpt-4o",
+                "raw_secret_should_not_persist": "sk-live-secret-1234567890",
+            }),
+        },
+    );
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: crate::router::PRIVACY_EVENT.into(),
+            value: json!({
+                "mode": "mask",
+                "image_policy": "ask",
+                "redacted_secrets": 1,
+                "masked_pii": 2,
+                "stripped_images": 0,
+                "sent_images": 1,
+                "runtime": "remote-openai",
+                "model": "gpt-4o",
+                "raw_pii": "alice@example.com",
+            }),
+        },
+    );
+    // Zero-count privacy event must be ignored.
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: crate::router::PRIVACY_EVENT.into(),
+            value: json!({
+                "mode": "mask",
+                "image_policy": "ask",
+                "redacted_secrets": 0,
+                "masked_pii": 0,
+                "stripped_images": 0,
+                "sent_images": 0,
+            }),
+        },
+    );
+    e.emit(&rid, AgEvent::TextMessageStart { message_id: "msg_a1".into(), role: "assistant".into() });
+    e.emit(&rid, AgEvent::RunFinished { thread_id: s.id.clone(), run_id: rid.clone(), result: None });
+
+    let audits = e.run_audit_messages(&rid);
+    assert_eq!(audits.len(), 2, "{audits:?}");
+    assert_eq!(audits[0].0.as_deref(), Some("msg_a1"));
+    assert_eq!(audits[0].1.name.as_deref(), Some(aiw_core::api::CLOUD_NOTICE_MESSAGE));
+    assert!(!audits[0].1.content.contains("sk-live-secret"), "must never persist raw secret fields");
+    assert_eq!(audits[1].0.as_deref(), Some("msg_a1"));
+    assert_eq!(audits[1].1.name.as_deref(), Some(aiw_core::api::PRIVACY_NOTICE_MESSAGE));
+    assert!(!audits[1].1.content.contains("alice@example.com"), "must never persist raw PII fields");
+    let pv: serde_json::Value = serde_json::from_str(&audits[1].1.content).unwrap();
+    assert_eq!(pv["redacted_secrets"], 1);
+    assert_eq!(pv["masked_pii"], 2);
+    assert_eq!(pv["sent_images"], 1);
+
+    let assistant_msg = aiw_core::api::ChatMessage {
+        id: "msg_a1".into(),
+        role: "assistant".into(),
+        content: "Done.".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        error_code: None,
+        error_params: None,
+        created_at: aiw_core::now_rfc3339(),
+    };
+    let spliced = crate::splice_audit_messages(vec![assistant_msg], audits);
+    assert_eq!(spliced.len(), 3);
+    assert_eq!(spliced[0].name.as_deref(), Some(aiw_core::api::CLOUD_NOTICE_MESSAGE));
+    assert_eq!(spliced[1].name.as_deref(), Some(aiw_core::api::PRIVACY_NOTICE_MESSAGE));
+    assert_eq!(spliced[2].id, "msg_a1");
+
+    // Outbound LLM history must contain only the assistant message, never the audit system messages.
+    let llm_msgs = aiw_agent::to_msgs(&spliced);
+    assert_eq!(llm_msgs.len(), 1);
+    assert_eq!(llm_msgs[0].role, "assistant");
 }
 
 #[tokio::test]
@@ -1825,6 +1961,7 @@ async fn remembered_cloud_approval_does_not_bypass_deny_approvals() {
             gpu_layers: None,
             remote: true,
             fallback_profile: false,
+            supports_vision: true,
         }],
         block_count: None,
         escalation_reason: Some("test".into()),
@@ -2530,7 +2667,7 @@ async fn single_candidate_lazy_embedded_steps_down_gpu_and_context_on_request_oo
     let (a2, n2) = (attempts.clone(), notified.clone());
     let mem = Arc::new(FailureMemory::default());
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             Box::pin(async move {
                 Ok(Arc::new(LazyEmbedded { ctx, gpu_layers, fail_above_gpu: 0, fail_above_ctx: 4096 }) as Arc<dyn ChatBackend>)
@@ -2598,7 +2735,7 @@ async fn multi_candidate_lazy_embedded_exhausts_gpu_and_context_before_switching
     let (a2, n2) = (attempts.clone(), notified.clone());
     let mem = Arc::new(FailureMemory::default());
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             let rt = step.runtime_id.clone();
             Box::pin(async move {
@@ -2661,7 +2798,7 @@ async fn request_time_oom_backoff_stops_immediately_when_cancelled() {
     let attempts: AttemptLog = Default::default();
     let a2 = attempts.clone();
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |_step, ctx, gpu_layers| {
+        starter: Box::new(move |_step, ctx, gpu_layers, _policy| {
             let count = {
                 let mut g = a2.lock().unwrap();
                 g.push((ctx, gpu_layers));
@@ -2683,6 +2820,228 @@ async fn request_time_oom_backoff_stops_immediately_when_cancelled() {
     assert!(err.to_string().contains("out of memory"), "{err}");
     // Initial start (-1) + first step-down (4), then stopped immediately on cancellation before trying 2/1/0/context halving.
     assert_eq!(attempts.lock().unwrap().as_slice(), [(8192, Some(-1)), (8192, Some(4))]);
+}
+
+async fn spawn_sidecar_http_server(
+    oom_above_ctx: u32,
+    served_ctx: Arc<std::sync::atomic::AtomicU32>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    use axum::{
+        http::StatusCode,
+        response::IntoResponse,
+        routing::{get, post},
+        Json, Router,
+    };
+    let ctx_for_chat = served_ctx.clone();
+    let app = Router::new()
+        .route("/models", get(|| async { Json(serde_json::json!({"data": [{"id": "m"}]})) }))
+        .route(
+            "/chat/completions",
+            post(move || {
+                let ctx_now = ctx_for_chat.load(std::sync::atomic::Ordering::SeqCst);
+                async move {
+                    if ctx_now > oom_above_ctx {
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(serde_json::json!({"error": {"message": "CUDA error: out of memory allocating KV cache"}})),
+                        )
+                            .into_response();
+                    }
+                    let sse = format!(
+                        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"ok ctx={ctx_now}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+                    );
+                    (StatusCode::OK, [("content-type", "text/event-stream")], sse).into_response()
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), handle)
+}
+
+#[tokio::test]
+async fn running_sidecar_oom_halving_restarts_via_registry_and_records_only_real_ceiling() {
+    use aiw_runtimes::{BackendOptions, RestartPolicy};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let reg = Arc::new(RuntimeRegistry::new("linux", None, vec![], dir.path().to_path_buf()));
+    let fake_bin = dir.path().join("llama-server");
+    std::fs::write(&fake_bin, b"").unwrap();
+    let fake_model = dir.path().join("m.gguf");
+    std::fs::write(&fake_model, b"").unwrap();
+    reg.update_settings("llama-server", serde_json::json!({"binary": fake_bin.display().to_string()}).as_object().unwrap().clone())
+        .unwrap();
+    let model_path = fake_model.clone();
+    reg.set_model_resolver(Arc::new(move |_| Some(model_path.clone())));
+
+    let served_ctx = Arc::new(AtomicU32::new(8192));
+    let (ep, server_handle) = spawn_sidecar_http_server(4096, served_ctx.clone()).await;
+
+    type RestartLog = Arc<Mutex<Vec<(Option<u32>, Option<u32>)>>>;
+    let restarts: RestartLog = Default::default();
+    let restarts_hook = restarts.clone();
+    let served_ctx_hook = served_ctx.clone();
+    let ep_hook = ep.clone();
+    reg.set_start_hook_for_test(Arc::new(move |_id, _model, ctx, gpu| {
+        restarts_hook.lock().unwrap().push((ctx, gpu));
+        if let Some(c) = ctx {
+            served_ctx_hook.store(c, Ordering::SeqCst);
+        }
+        Ok(ep_hook.clone())
+    }));
+
+    // Sidecar is already running at ctx=8192, gpu_layers=0 (idle).
+    reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
+
+    let mut p = plan(&["llama-server"]);
+    p.steps[0].gpu_layers = Some(0);
+    let notified: Arc<Mutex<Vec<(u32, String)>>> = Default::default();
+    let n2 = notified.clone();
+    let mem = Arc::new(FailureMemory::default());
+    let reg_starter = reg.clone();
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers, policy| {
+            let reg = reg_starter.clone();
+            let rt = step.runtime_id.clone();
+            let model = step.model.clone();
+            Box::pin(async move {
+                reg.backend_for_with_privacy(
+                    &rt,
+                    Some(&model),
+                    BackendOptions {
+                        load: aiw_runtimes::LoadOverrides::with_ctx_and_gpu(Some(ctx), gpu_layers),
+                        restart_policy: policy,
+                        ..Default::default()
+                    },
+                )
+                .await
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.context, note.to_string()))),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(b.served_context(), Some(8192));
+    assert_eq!(said(&b).await.unwrap(), "ok ctx=4096");
+    assert_eq!(b.served_context(), Some(4096));
+    assert_eq!(restarts.lock().unwrap().as_slice(), &[(Some(4096), Some(0))]);
+
+    {
+        let notes = notified.lock().unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0].0, 4096);
+        assert!(notes[0].1.contains("uso contesto 4096"), "{:?}", notes[0].1);
+    }
+
+    // FailureMemory records only the real failing ceiling (8192, CPU-only), not 4096.
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1, "{skips:?}");
+    assert_eq!(
+        (skips[0].runtime_id.as_str(), skips[0].kind, skips[0].context, skips[0].gpu_layers),
+        ("llama-server", FailureKind::Memory, Some(8192), Some(0))
+    );
+
+    // Sanity check: a subsequent normal request asking for an even smaller context reuses 4096.
+    let reused = reg
+        .backend_for_with_privacy(
+            "llama-server",
+            Some("m"),
+            BackendOptions {
+                load: aiw_runtimes::LoadOverrides::with_ctx_and_gpu(Some(2048), Some(0)),
+                restart_policy: RestartPolicy::Normal,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(reused.served_context(), Some(4096));
+    assert_eq!(restarts.lock().unwrap().len(), 1);
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+async fn running_sidecar_oom_recovery_busy_skips_in_place_halving_and_falls_back_without_false_memory() {
+    use aiw_runtimes::BackendOptions;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let reg = Arc::new(RuntimeRegistry::new("linux", None, vec![], dir.path().to_path_buf()));
+    let served_ctx = Arc::new(AtomicU32::new(8192));
+    let (ep, server_handle) = spawn_sidecar_http_server(4096, served_ctx).await;
+
+    // Sidecar is running at ctx=8192, gpu_layers=0 with another request in flight (`busy == 1`).
+    reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
+    let inflight = reg.inflight_counter_for_test("llama-server");
+    inflight.fetch_add(1, Ordering::SeqCst);
+
+    let mut p = plan(&["llama-server", "ollama"]);
+    p.steps[0].gpu_layers = Some(0);
+    p.steps[1].gpu_layers = None;
+
+    let attempts: Arc<Mutex<Vec<(String, u32, aiw_runtimes::RestartPolicy)>>> = Default::default();
+    let a2 = attempts.clone();
+    let mem = Arc::new(FailureMemory::default());
+    let reg_starter = reg.clone();
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers, policy| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, policy));
+            let reg = reg_starter.clone();
+            let rt = step.runtime_id.clone();
+            let model = step.model.clone();
+            Box::pin(async move {
+                if rt == "llama-server" {
+                    reg.backend_for_with_privacy(
+                        &rt,
+                        Some(&model),
+                        BackendOptions {
+                            load: aiw_runtimes::LoadOverrides::with_ctx_and_gpu(Some(ctx), gpu_layers),
+                            restart_policy: policy,
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                } else {
+                    Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("da ollama")])) as Arc<dyn ChatBackend>)
+                }
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(|_, _, _| {}),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "da ollama");
+
+    // Tried llama-server@8192 (Normal), attempted one OomRecovery@4096 which was refused due to busy > 0,
+    // immediately stopped halving (never tried 2048), and fell back to ollama.
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        &[
+            ("llama-server".into(), 8192, aiw_runtimes::RestartPolicy::Normal),
+            ("llama-server".into(), 4096, aiw_runtimes::RestartPolicy::OomRecovery),
+            ("ollama".into(), 8192, aiw_runtimes::RestartPolicy::Normal),
+        ]
+    );
+    // FailureMemory recorded only the real 8192 OOM, never false entries for halved contexts.
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1, "{skips:?}");
+    assert_eq!(
+        (skips[0].runtime_id.as_str(), skips[0].kind, skips[0].context, skips[0].gpu_layers),
+        ("llama-server", FailureKind::Memory, Some(8192), Some(0))
+    );
+    // The busy sidecar remained running for the active sibling request.
+    assert_eq!(reg.serving_model("llama-server").await.as_deref(), Some("m"));
+
+    inflight.fetch_sub(1, Ordering::SeqCst);
+    server_handle.abort();
 }
 
 #[tokio::test]
@@ -3081,4 +3440,391 @@ async fn hybrid_config_and_vision_support_intersect_model_and_runtime_capabiliti
     assert_eq!(e.vision_support(&server_profile), Some(true));
     let hc_server = e.hybrid_config(&server_profile, policy).expect("hybrid config enabled");
     assert!(hc_server.local_supports_vision, "llama-server + vision GGUF supports vision");
+}
+
+// ------------------------------------------------------------------ context saved per model
+
+/// A runtime that records the context window it is asked to run with.
+#[derive(Default)]
+struct ContextRecorder(Arc<Mutex<Vec<u32>>>);
+
+#[async_trait::async_trait]
+impl aiw_runtimes::ChatBackend for ContextRecorder {
+    async fn list_models(&self) -> Result<Vec<String>> {
+        Ok(vec![])
+    }
+
+    async fn chat(&self, _req: ChatRequest, _cancel: tokio_util::sync::CancellationToken) -> Result<DeltaStream> {
+        Ok(Box::pin(futures::stream::empty()))
+    }
+
+    fn with_context(&self, ctx: u32) -> Option<Arc<dyn aiw_runtimes::ChatBackend>> {
+        self.0.lock().unwrap().push(ctx);
+        None
+    }
+}
+
+async fn engine_with_saved_contexts(saved: &[(&str, u32)]) -> (Engine, Arc<Mutex<Vec<u32>>>, tempfile::TempDir, tempfile::TempDir) {
+    let (e, data, ws) = engine_on(mac(16)).await;
+    let recorder = ContextRecorder::default();
+    let seen = recorder.0.clone();
+    e.register_native_runtime("llama-embedded", Arc::new(recorder));
+    *e.0.models.write().unwrap() = saved.iter().map(|(id, _)| local(id, 2.5)).collect();
+    for (id, ctx) in saved {
+        let config = aiw_core::api::ModelLoadConfig { ctx_size: Some(*ctx), ..Default::default() };
+        e.set_model_load_config(id, config).unwrap();
+    }
+    (e, seen, data, ws)
+}
+
+#[tokio::test]
+async fn the_auto_runtime_uses_the_context_saved_for_the_model() {
+    let (e, seen, _d, _w) = engine_with_saved_contexts(&[("qwen", 16384)]).await;
+    let mut profile = auto_profile("qwen");
+    profile.params.context = None;
+    e.save_profile(profile).unwrap();
+
+    let (p, plan) = e.profile_routed("auto-test").unwrap();
+    let plan = plan.unwrap();
+    assert_eq!((p.params.context, plan.steps[0].context), (Some(16384), 16384));
+    assert_eq!(e.route("qwen", None, false).wanted_context, 16384);
+    // The runtime is opened with it.
+    let backend = e.routed_backend(&plan, &p.params, "run", None, false, None).await.unwrap();
+    let _ = backend.chat(ChatRequest::default(), Default::default()).await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![16384]);
+
+    // A context written in the profile still wins.
+    e.save_profile(auto_profile("qwen")).unwrap();
+    assert_eq!(e.profile_routed("auto-test").unwrap().0.params.context, Some(8192));
+}
+
+#[tokio::test]
+async fn fallback_profile_steps_use_the_context_saved_for_their_model() {
+    let (e, _seen, _d, _w) = engine_with_saved_contexts(&[("qwen", 16384), ("gemma", 4096)]).await;
+    let profile = |id: &str, model: &str, fallback: Option<&str>| InferenceProfile {
+        id: id.into(),
+        name: id.into(),
+        description: None,
+        runtime_id: "llama-embedded".into(),
+        model: model.into(),
+        params: InferenceParams { fallback_profile_id: fallback.map(String::from), ..Default::default() },
+    };
+    e.save_profile(profile("spare", "gemma", None)).unwrap();
+    e.save_profile(profile("main", "qwen", Some("spare"))).unwrap();
+
+    let (_p, plan) = e.profile_routed("main").unwrap();
+    let plan = plan.unwrap();
+    let steps: Vec<(&str, u32)> = plan.steps.iter().map(|s| (s.model.as_str(), s.context)).collect();
+    assert_eq!(steps, [("qwen", 16384), ("gemma", 4096)]);
+    assert_eq!(plan.decision.wanted_context, 16384);
+}
+
+#[tokio::test]
+async fn automatic_task_profiles_use_the_context_saved_for_the_model() {
+    let (e, _seen, _d, _w) = engine_with_saved_contexts(&[("qwen", 4096)]).await;
+    let (routed, plan) = e.profile_routed("auto:chat").unwrap();
+    assert_eq!((routed.model.as_str(), routed.params.context), ("qwen", Some(4096)));
+    assert_eq!(plan.unwrap().steps[0].context, 4096);
+    let resolved = e.resolve_auto_profile(aiw_core::api::AdviserTask::Chat).unwrap();
+    // The answer still leaves room for the conversation in the saved window.
+    assert_eq!((resolved.params.context, resolved.params.max_tokens), (Some(4096), Some(2048)));
+}
+
+#[tokio::test]
+async fn the_local_fallback_of_a_system_model_uses_its_saved_context() {
+    let (e, _seen, _d, _w) = engine_with_saved_contexts(&[]).await;
+    e.register_native_runtime("apple-fm", Arc::new(ContextRecorder::default()));
+    // The fallback is picked among the models really on disk.
+    std::fs::create_dir_all(&e.0.models_dir).unwrap();
+    std::fs::write(e.0.models_dir.join("qwen.gguf"), b"GGUF").unwrap();
+    let local = e.local_fallback_model().unwrap();
+    let config = aiw_core::api::ModelLoadConfig { ctx_size: Some(16384), ..Default::default() };
+    e.set_model_load_config(&local, config).unwrap();
+
+    let (routed, plan) = e.profile_routed("auto:chat").unwrap();
+    assert_eq!(routed.model, "apple-fm-system");
+    let step = plan.unwrap().steps.into_iter().find(|s| s.model == local).expect("local fallback step");
+    assert_eq!(step.context, 16384);
+
+    // A context written in a stored profile still wins.
+    let mut stored = auto_profile("apple-fm-system");
+    stored.params.context = Some(2048);
+    e.save_profile(stored).unwrap();
+    let plan = e.profile_routed("auto-test").unwrap().1.unwrap();
+    assert_eq!(plan.steps.iter().find(|s| s.model == local).expect("local fallback step").context, 2048);
+}
+
+#[tokio::test]
+async fn build_routed_falls_back_from_embedded_to_sibling_local_vision_runtime() {
+    let make_plan = |with_remote: bool| {
+        let mut steps = vec![
+            RouteStep {
+                runtime_id: "llama-embedded".into(),
+                runtime_name: "llama.cpp (embedded)".into(),
+                model: "gemma3-vl-4b".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: false,
+            },
+            RouteStep {
+                runtime_id: "ort-genai".into(),
+                runtime_name: "ONNX Runtime".into(),
+                model: "gemma3-vl-4b".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: false,
+            },
+            RouteStep {
+                runtime_id: "llama-server".into(),
+                runtime_name: "llama.cpp server".into(),
+                model: "gemma3-vl-4b".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: true,
+            },
+        ];
+        if with_remote {
+            steps.push(RouteStep {
+                runtime_id: "remote-openai".into(),
+                runtime_name: "Cloud".into(),
+                model: "gpt-4o".into(),
+                context: 128_000,
+                gpu_layers: None,
+                remote: true,
+                fallback_profile: true,
+                supports_vision: true,
+            });
+        }
+        RoutePlan {
+            decision: aiw_core::api::RouteDecision {
+                model: "gemma3-vl-4b".into(),
+                wanted_context: 8192,
+                candidates: vec![],
+                excluded: vec![],
+                notes: vec![],
+            },
+            steps,
+            block_count: None,
+            escalation_reason: None,
+        }
+    };
+
+    // With a cloud fallback_profile present: EMBEDDED_VISION_UNSUPPORTED skips text-only sibling
+    // `ort-genai` and falls back to local vision-capable `llama-server` before `remote-openai`.
+    let (env, starts, notes) = scripted(vec![
+        ("llama-embedded", Behaviour::FailsOnFirstRequest(aiw_runtimes::textproto::EMBEDDED_VISION_UNSUPPORTED)),
+        ("ort-genai", Behaviour::Serves("should be skipped")),
+        ("llama-server", Behaviour::Serves("dal server locale")),
+        ("remote-openai", Behaviour::Serves("should not escalate")),
+    ]);
+    let b = build_routed(&make_plan(true), env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "dal server locale");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["llama-embedded", "llama-server"]);
+    assert!(notes.lock().unwrap()[0].contains("uso llama.cpp server"), "{:?}", notes.lock().unwrap());
+
+    // In local_only (no remote steps): still recovers locally on sibling `llama-server`.
+    let (env, starts, _notes) = scripted(vec![
+        ("llama-embedded", Behaviour::FailsOnFirstRequest(aiw_runtimes::textproto::EMBEDDED_VISION_UNSUPPORTED)),
+        ("ort-genai", Behaviour::Serves("should be skipped")),
+        ("llama-server", Behaviour::Serves("locale senza cloud")),
+    ]);
+    let b = build_routed(&make_plan(false), env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "locale senza cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["llama-embedded", "llama-server"]);
+}
+
+#[tokio::test]
+async fn build_routed_model_level_unsupported_capability_skips_sibling_local_runtimes() {
+    let p = RoutePlan {
+        decision: aiw_core::api::RouteDecision {
+            model: "qwen-text-only".into(),
+            wanted_context: 8192,
+            candidates: vec![],
+            excluded: vec![],
+            notes: vec![],
+        },
+        steps: vec![
+            RouteStep {
+                runtime_id: "llama-server".into(),
+                runtime_name: "llama.cpp server".into(),
+                model: "qwen-text-only".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: true,
+            },
+            RouteStep {
+                runtime_id: "ollama".into(),
+                runtime_name: "Ollama".into(),
+                model: "qwen-text-only".into(),
+                context: 8192,
+                gpu_layers: None,
+                remote: false,
+                fallback_profile: false,
+                supports_vision: true,
+            },
+            RouteStep {
+                runtime_id: "remote-openai".into(),
+                runtime_name: "Cloud".into(),
+                model: "gpt-4o".into(),
+                context: 128_000,
+                gpu_layers: None,
+                remote: true,
+                fallback_profile: true,
+                supports_vision: true,
+            },
+        ],
+        block_count: None,
+        escalation_reason: None,
+    };
+
+    // A vision-capable runtime failing with a model-level vision error skips sibling local
+    // runtimes of the same model and jumps directly to `fallback_profile`.
+    let (env, starts, _notes) = scripted(vec![
+        ("llama-server", Behaviour::FailsOnFirstRequest("this model does not support vision")),
+        ("ollama", Behaviour::Serves("should be skipped")),
+        ("remote-openai", Behaviour::Serves("visione dal cloud")),
+    ]);
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "visione dal cloud");
+    assert_eq!(starts.lock().unwrap().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["llama-server", "remote-openai"]);
+}
+
+fn tiny_png_upload(name: &str) -> aiw_core::api::AttachmentUpload {
+    use base64::Engine as _;
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+    aiw_core::api::AttachmentUpload {
+        name: name.into(),
+        mime: "image/png".into(),
+        data: base64::engine::general_purpose::STANDARD.encode(PNG),
+    }
+}
+
+fn vision_gguf_model(id: &str) -> LocalModel {
+    LocalModel {
+        id: id.into(),
+        name: id.into(),
+        format: "gguf".into(),
+        size_bytes: 2 << 30,
+        quant: Some("Q4_K_M".into()),
+        path: Some(format!("/tmp/{id}.gguf")),
+        mmproj_path: Some("/tmp/mmproj-F16.gguf".into()),
+        capabilities: vec!["chat".into(), "vision".into()],
+        runtimes: vec!["llama-embedded".into(), "llama-server".into()],
+        ..Default::default()
+    }
+}
+
+fn has_image_part(msgs: &[aiw_runtimes::Msg]) -> bool {
+    msgs.iter().any(|m| {
+        matches!(
+            &m.content,
+            Some(aiw_runtimes::MsgContent::Parts(parts))
+                if parts.iter().any(|p| matches!(p, aiw_runtimes::ContentPart::ImageUrl { .. }))
+        )
+    })
+}
+
+#[tokio::test]
+async fn local_only_multiturn_vision_followup_stays_on_llama_server_and_returns_to_embedded_after_compaction() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+    let embedded = ScriptedBackend::new(vec![ScriptedBackend::text_turn("embedded-post-compaction")]);
+    let server = ScriptedBackend::new(vec![ScriptedBackend::text_turn("server-turn-1"), ScriptedBackend::text_turn("server-turn-2")]);
+    e.register_native_runtime("llama-embedded", Arc::new(embedded.clone()));
+    e.register_native_runtime("llama-server", Arc::new(server.clone()));
+    // Mark `llama-server` as available (not yet running) so `llama-embedded` wins text-only turns
+    // via `ready`, while `llama-server` wins vision turns via `vision_ok`.
+    e.0.runtimes.set_status_for_test("llama-server", "available");
+    *e.0.models.write().unwrap() = vec![vision_gguf_model("gemma3-vl-4b")];
+    e.save_profile(auto_profile("gemma3-vl-4b")).unwrap();
+    let mut agent = e.agent("operator").unwrap();
+    agent.inference_profile = "auto-test".into();
+    e.save_agent(agent).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+
+    // Turn 1: image upload routes to llama-server.
+    let run1 = e.start_run_attach(&s.id, "Descrivi questa foto".into(), None, None, vec![tiny_png_upload("foto.png")]).await.unwrap();
+    crate::tests::wait_finished(&e, &run1).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 1, "Turn 1 must use llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 0);
+    assert!(has_image_part(&server.requests.lock().unwrap()[0].messages));
+
+    // Turn 2: text-only follow-up detects Turn 1 image in post-compaction history, stays on
+    // llama-server, and replays the Turn 1 image part.
+    let run2 = e.start_run(&s.id, "Che colore ha in alto a sinistra?".into()).await.unwrap();
+    crate::tests::wait_finished(&e, &run2).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 2, "Turn 2 follow-up must stay on llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 0, "Turn 2 must not misroute to llama-embedded");
+    assert!(has_image_part(&server.requests.lock().unwrap()[1].messages), "Turn 2 request to llama-server must include Turn 1 image part");
+
+    // Compact past Turn 1 + Turn 2 so no post-compaction image remains.
+    let max_seq = e.0.store.max_message_seq(&s.id).unwrap();
+    e.0.store.upsert_compaction_checkpoint(&s.id, max_seq, "Riassunto della foto discussa").unwrap();
+
+    // Turn 3: text-only follow-up after compaction no longer forces vision and returns to llama-embedded.
+    let run3 = e.start_run(&s.id, "Grazie, cambiamo argomento.".into()).await.unwrap();
+    crate::tests::wait_finished(&e, &run3).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 2, "post-compaction text turn should not force llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 1, "post-compaction text turn should return to llama-embedded");
+}
+
+#[tokio::test]
+async fn hybrid_multiturn_vision_followup_stays_local_without_cloud_escalation() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+    e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+    e.set_config("global", "routing.cloud_roles", json!(["vision"])).unwrap();
+
+    let embedded = ScriptedBackend::new(vec![]);
+    let server =
+        ScriptedBackend::new(vec![ScriptedBackend::text_turn("server-hybrid-turn-1"), ScriptedBackend::text_turn("server-hybrid-turn-2")]);
+    let cloud = ScriptedBackend::new(vec![ScriptedBackend::text_turn("cloud-should-not-be-used")]);
+    e.register_native_runtime("llama-embedded", Arc::new(embedded.clone()));
+    e.register_native_runtime("llama-server", Arc::new(server.clone()));
+    e.register_native_runtime("remote-openai", Arc::new(cloud.clone()));
+    e.0.runtimes.set_status_for_test("llama-server", "available");
+    e.update_runtime_settings(
+        "remote-openai",
+        serde_json::from_value(json!({"default_model": "gpt-4o-mini", "vision_model": "gpt-4o"})).unwrap(),
+    )
+    .unwrap();
+
+    *e.0.models.write().unwrap() = vec![vision_gguf_model("gemma3-vl-4b")];
+    e.save_profile(auto_profile("gemma3-vl-4b")).unwrap();
+    let mut agent = e.agent("operator").unwrap();
+    agent.inference_profile = "auto-test".into();
+    e.save_agent(agent).unwrap();
+
+    let s = e.create_session("operator", None).unwrap();
+
+    // Turn 1: image upload runs locally on llama-server.
+    let run1 = e.start_run_attach(&s.id, "Cosa vedi?".into(), None, None, vec![tiny_png_upload("foto.png")]).await.unwrap();
+    crate::tests::wait_finished(&e, &run1).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 1);
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0);
+
+    // Verify hybrid_config for the resolved Turn 2 profile sets local_supports_vision = true.
+    let (resolved_turn2, _) = e.profile_routed_for_session_with_vision("auto-test", Some(&s.id), true).unwrap();
+    assert_eq!(resolved_turn2.runtime_id, "llama-server");
+    let policy = e.session_routing_policy(Some(&s.id));
+    let hc = e.hybrid_config(&resolved_turn2, policy).expect("hybrid config enabled");
+    assert!(hc.local_supports_vision, "Turn 2 resolved profile must report local_supports_vision = true");
+    assert!(hc.vision_profile.is_some(), "cloud vision_profile is configured");
+
+    // Turn 2: text-only follow-up stays on local llama-server and never escalates to cloud.
+    let run2 = e.start_run(&s.id, "Quante persone ci sono?".into()).await.unwrap();
+    crate::tests::wait_finished(&e, &run2).await;
+    assert_eq!(server.requests.lock().unwrap().len(), 2, "Turn 2 must run locally on llama-server");
+    assert_eq!(embedded.requests.lock().unwrap().len(), 0, "Turn 2 must not pick llama-embedded");
+    assert_eq!(cloud.requests.lock().unwrap().len(), 0, "Turn 2 must not escalate to cloud vision_profile");
+    assert!(has_image_part(&server.requests.lock().unwrap()[1].messages));
 }

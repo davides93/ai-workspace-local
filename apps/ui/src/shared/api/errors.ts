@@ -96,14 +96,17 @@ export interface ErrorBody {
   params?: unknown;
 }
 
+export interface ParsedApiError {
+  message: string;
+  code?: string;
+  params?: ErrorParams;
+}
+
 /**
  * Extracts structured `code`, non-array `params`, and localized `message` from an unknown
  * API error payload, falling back to `fallback` when no string error message is present.
  */
-export function parseApiErrorBody(
-  body: unknown,
-  fallback: string,
-): { message: string; code?: string; params?: ErrorParams } {
+export function parseApiErrorBody(body: unknown, fallback: string): ParsedApiError {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { message: fallback };
   }

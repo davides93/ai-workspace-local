@@ -810,6 +810,27 @@ fn candidate(r: &RuntimeInfo, p: &Placement, ready: bool, resident: bool, want: 
     }
 }
 
+/// Whether a capability error specifically indicates missing image/vision support.
+fn is_vision_capability_error(error: &str) -> bool {
+    let e = error.to_lowercase();
+    [
+        "does not support vision",
+        "does not support image",
+        "does not support images",
+        "image input is not supported",
+        "image input not supported",
+        "images are not supported",
+        "vision is not supported",
+        "multimodal is not supported",
+        "mmproj",
+        "non supporta le immagini",
+        "non supporta la visione",
+        "vision / multimodal",
+    ]
+    .iter()
+    .any(|n| e.contains(n))
+}
+
 /// Whether a request error indicates the local model lacks a required capability (vision) or
 /// exceeded its context window — a reason to fall back to a remote/cloud step if one is in the plan.
 pub fn is_capability_or_context_error(error: &str) -> bool {
@@ -1045,6 +1066,8 @@ pub struct RouteStep {
     /// True when this step was appended from an explicit fallback profile (`fallback_profile_id`
     /// or `routing.cloud_fallback_profile`), preserved outside the `MAX_FALLBACKS` local cap.
     pub fallback_profile: bool,
+    /// True when this step's runtime declares the `"vision"` capability.
+    pub supports_vision: bool,
 }
 
 impl RoutePlan {
@@ -1074,6 +1097,7 @@ impl RoutePlan {
                     gpu_layers: c.gpu_layers,
                     remote: c.remote,
                     fallback_profile: false,
+                    supports_vision: false,
                 })
             })
             .collect();
@@ -1255,8 +1279,11 @@ impl crate::Engine {
         task: Option<AdviserTask>,
         require_vision: bool,
     ) -> RouteDecision {
-        let want =
-            context.filter(|c| *c > 0).unwrap_or(8192).min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
+        let want = context
+            .filter(|c| *c > 0)
+            .or_else(|| self.saved_context(&spec.id))
+            .unwrap_or(8192)
+            .min(spec.native_context.map(|c| c.min(u32::MAX as u64) as u32).unwrap_or(u32::MAX));
         let peers: Vec<RemotePeer> = self.peers().iter().map(RemotePeer::from_device).collect();
         let skips = self.0.route_failures.skips(&spec.id);
         let compiled = aiw_runtimes::embedded_accelerators();
@@ -1278,14 +1305,17 @@ impl crate::Engine {
     fn route_step_for_profile(&self, p: &InferenceProfile, fallback_profile: bool) -> RouteStep {
         let runtime_name = self.0.runtimes.manifest(&p.runtime_id).map(|m| m.name).unwrap_or_else(|_| p.runtime_id.clone());
         let remote = self.is_remote_runtime(&p.runtime_id);
+        let supports_vision = self.runtime_supports_vision(&p.runtime_id).unwrap_or(false);
         RouteStep {
             runtime_id: p.runtime_id.clone(),
             runtime_name,
             model: p.model.clone(),
-            context: p.params.context.filter(|c| *c > 0).unwrap_or(8192),
+            // The saved load settings belong to the models of this device.
+            context: p.params.context.filter(|c| *c > 0).or_else(|| self.saved_context(&p.model).filter(|_| !remote)).unwrap_or(8192),
             gpu_layers: None,
             remote,
             fallback_profile,
+            supports_vision,
         }
     }
 
@@ -1387,7 +1417,9 @@ impl crate::Engine {
         // A system model that fails continues on the smallest local model.
         if spec.system_runtime.is_some() {
             if let Some(local) = self.local_fallback_model() {
-                let alt = self.route(&local, p.params.context, false);
+                // An automatic profile computed its context for the system model, not for this one.
+                let ctx = task.and_then(|_| self.saved_context(&local)).or(p.params.context);
+                let alt = self.route(&local, ctx, false);
                 extra.extend(alt.candidates.iter().take(1).map(|c| RouteStep {
                     runtime_id: c.runtime_id.clone(),
                     runtime_name: c.runtime_name.clone(),
@@ -1396,6 +1428,7 @@ impl crate::Engine {
                     gpu_layers: c.gpu_layers,
                     remote: false,
                     fallback_profile: false,
+                    supports_vision: self.runtime_supports_vision(&c.runtime_id).unwrap_or(false),
                 }));
             }
         }
@@ -1415,6 +1448,9 @@ impl crate::Engine {
                 if why.is_empty() { ".".to_string() } else { format!(": {why}.") }
             )));
         };
+        for step in &mut plan.steps {
+            step.supports_vision = self.runtime_supports_vision(&step.runtime_id).unwrap_or(false);
+        }
         if plan.steps[0].remote && plan.escalation_reason.is_none() {
             plan.escalation_reason = Some(match task {
                 Some(AdviserTask::Vision) => "nessun modello locale installato supporta le immagini; escalation al modello remoto".into(),
@@ -1479,7 +1515,11 @@ pub fn runtime_event(plan: &RoutePlan, switch: Option<(&RouteStep, &str, &str)>)
     })
 }
 
-type Starter = Box<dyn Fn(&RouteStep, u32, Option<i32>) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> + Send + Sync>;
+type Starter = Box<
+    dyn Fn(&RouteStep, u32, Option<i32>, aiw_runtimes::RestartPolicy) -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>>
+        + Send
+        + Sync,
+>;
 type Notifier = Box<dyn Fn(&RouteStep, &str, &str) + Send + Sync>;
 type RemoteConfirmer = Box<dyn Fn(&RouteStep, &str) -> futures::future::BoxFuture<'static, Result<()>> + Send + Sync>;
 
@@ -1538,7 +1578,9 @@ pub(crate) async fn start_chain(
         let mut ctx_retry = false;
         let mut gpu_retry = false;
         loop {
-            match (env.starter)(step, ctx, gpu_layers).await {
+            let policy =
+                if gpu_retry || ctx_retry { aiw_runtimes::RestartPolicy::OomRecovery } else { aiw_runtimes::RestartPolicy::Normal };
+            match (env.starter)(step, ctx, gpu_layers, policy).await {
                 Ok(b) => {
                     let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
                     if let Some((name, kind)) = failed.take() {
@@ -1635,7 +1677,7 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                         } else {
                             break;
                         }
-                        match (env.starter)(&step, ctx, gpu_layers).await {
+                        match (env.starter)(&step, ctx, gpu_layers, aiw_runtimes::RestartPolicy::OomRecovery).await {
                             Ok(backend) => {
                                 let effective = RouteStep { context: ctx, gpu_layers, ..step.clone() };
                                 {
@@ -1681,15 +1723,21 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
                     }
                 }
 
-                // A missing capability (vision, tools) is a property of the model, so another
-                // local runtime of the same model is skipped. A context overflow is not: the next
-                // local candidate may have a larger window and must be tried before any cloud step.
+                // A missing capability (vision, tools) is usually a property of the model, so
+                // another local runtime of the same model is skipped. However, if the current local
+                // runtime itself does not declare `"vision"` (e.g. `llama-embedded` rejecting image
+                // parts), try a subsequent sibling local runtime that declares `"vision"` before
+                // jumping to `fallback_profile` or a `remote` step. A context overflow is never a
+                // model-only limit: the next local candidate may have a larger window and must be
+                // tried before any cloud step.
                 let next_from = if !step.remote && matches!(kind, FailureKind::UnsupportedCapability) {
-                    plan.steps
-                        .iter()
-                        .enumerate()
-                        .skip(current + 1)
-                        .find(|(_, s)| s.fallback_profile)
+                    let runtime_vision_fallback = if !step.supports_vision && is_vision_capability_error(&attempt.error) {
+                        plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| !s.remote && !s.fallback_profile && s.supports_vision)
+                    } else {
+                        None
+                    };
+                    runtime_vision_fallback
+                        .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.fallback_profile))
                         .or_else(|| plan.steps.iter().enumerate().skip(current + 1).find(|(_, s)| s.remote))
                         .map(|(i, _)| i)?
                 } else if kind.should_fallback() || capability {
@@ -1719,20 +1767,21 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
 }
 
 impl crate::Engine {
-    /// The per-run web search choice actually applied: `on` counts as `off` when the session routes
-    /// «Solo locale» or the workspace privacy is `strict` (web search sends the query off the device).
-    /// `on` never grants the tool by itself either: the agent must already list `web_search`.
+    /// The per-run web search choice actually applied: `on`, `auto`, and `None` all coerce to `off`
+    /// when the session routes «Solo locale», cloud models are blocked, or workspace privacy is `strict`
+    /// (web search sends the query off the device). `on` never grants the tool by itself either: the
+    /// agent must already list `web_search`.
     pub(crate) fn effective_web_search(
         &self,
-        session_id: &str,
+        session_id: Option<&str>,
         requested: Option<aiw_core::api::WebSearchMode>,
     ) -> Option<aiw_core::api::WebSearchMode> {
         use aiw_core::api::WebSearchMode;
-        if requested != Some(WebSearchMode::On) {
-            return requested;
+        if requested == Some(WebSearchMode::Off) {
+            return Some(WebSearchMode::Off);
         }
         let strict = self.privacy_defaults().mode == aiw_runtimes::PrivacyMode::Strict;
-        if strict || self.routing_mode_for_session(Some(session_id)) == RoutingMode::LocalOnly {
+        if strict || !self.allow_cloud_models() || self.routing_mode_for_session(session_id) == RoutingMode::LocalOnly {
             return Some(WebSearchMode::Off);
         }
         requested
@@ -1856,19 +1905,22 @@ impl crate::Engine {
         approval_timeout: Option<Duration>,
     ) -> Result<Arc<dyn ChatBackend>> {
         let adapters = params.adapters.clone();
+        let profile_load = aiw_runtimes::LoadOverrides::from_inference_params(params);
         let engine = self.clone();
         let hooks = self.privacy_hooks(run_id, session_id.clone(), deny_approvals, approval_timeout);
         let starter = {
             let engine = engine.clone();
             let session_for_starter = session_id.clone();
             let hooks = hooks.clone();
+            let profile_load = profile_load.clone();
             Box::new(
                 move |step: &RouteStep,
                       ctx: u32,
-                      gpu_layers: Option<i32>|
+                      gpu_layers: Option<i32>,
+                      policy: aiw_runtimes::RestartPolicy|
                       -> futures::future::BoxFuture<'static, Result<Arc<dyn ChatBackend>>> {
-                    let (engine, step, adapters, session_for_starter, hooks) =
-                        (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone());
+                    let (engine, step, adapters, session_for_starter, hooks, profile_load) =
+                        (engine.clone(), step.clone(), adapters.clone(), session_for_starter.clone(), hooks.clone(), profile_load.clone());
                     Box::pin(async move {
                         if step.remote || engine.is_remote_runtime(&step.runtime_id) {
                             let mode = engine.routing_mode_for_session(session_for_starter.as_deref());
@@ -1876,7 +1928,33 @@ impl crate::Engine {
                         }
                         let model = (!step.model.is_empty()).then_some(step.model.as_str());
                         let step_adapters = if step.remote || step.fallback_profile { &[][..] } else { &adapters[..] };
-                        engine.open_backend_with_privacy(&step.runtime_id, model, Some(ctx), step_adapters, gpu_layers, hooks).await
+                        let mut load =
+                            if step.remote || step.fallback_profile { aiw_runtimes::LoadOverrides::default() } else { profile_load };
+                        load.ctx_size = Some(ctx);
+                        if let Some(routed_gpu) = gpu_layers {
+                            // Preserve OOM backoff step-down while honoring any lower explicit profile/model cap.
+                            let explicit = load
+                                .gpu_layers
+                                .or_else(|| model.and_then(|m| engine.model_load_config(m).ok().flatten()).and_then(|c| c.gpu_layers));
+                            load.gpu_layers = Some(match explicit {
+                                Some(cap) if cap >= 0 => {
+                                    if routed_gpu < 0 {
+                                        cap
+                                    } else {
+                                        routed_gpu.min(cap)
+                                    }
+                                }
+                                _ => routed_gpu,
+                            });
+                            load.cap_gpu_layers = explicit.is_none();
+                        }
+                        engine
+                            .open_backend_with_privacy(
+                                &step.runtime_id,
+                                model,
+                                aiw_runtimes::BackendOptions { load, adapters: step_adapters, hooks, restart_policy: policy },
+                            )
+                            .await
                     })
                 },
             )
@@ -1888,6 +1966,18 @@ impl crate::Engine {
                 engine.emit(
                     &rid,
                     aiw_core::events::AgEvent::Custom { name: RUNTIME_EVENT.into(), value: runtime_event(&plan2, Some((to, note, from))) },
+                );
+                engine.emit(
+                    &rid,
+                    aiw_core::events::AgEvent::StateSnapshot {
+                        snapshot: aiw_core::api::RunState {
+                            runtime: Some(to.runtime_id.clone()),
+                            model: (!to.model.is_empty()).then(|| to.model.clone()),
+                            todos: None,
+                            usage: None,
+                            shared: None,
+                        },
+                    },
                 );
             })
         };

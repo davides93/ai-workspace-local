@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import type { ModelProviderInfo } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../../shared/lib/liveStatus";
 import { toast } from "../../../shared/lib/toast";
 import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
@@ -12,6 +13,8 @@ import {
   Field,
   Icon,
   Input,
+  LiveAlert,
+  LiveStatus,
   Pill,
   SkeletonLines,
   UnsavedChangesDialog,
@@ -64,6 +67,11 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
   const guard = useUnsavedGuard(dirty);
   const requestClose = () => guard.guardAction(onClose);
   const host = hostOf(reset || !endpoint.trim() ? info.endpoint : endpoint);
+  const errorAnnouncement = useLiveAnnouncement(set.isError ? errorMessage(set.error) : "", { delay: 0 });
+  const pendingAnnouncement = useLiveAnnouncement(
+    set.isPending && payload.token ? t("models.verifico_il_token_con_il") : "",
+    { delay: 0 },
+  );
 
   const save = async (opts?: { closeAfter?: boolean }): Promise<boolean> => {
     if (!dirty || endpointError) return false;
@@ -194,16 +202,10 @@ function AuthDialog({ info, onClose }: { info: ModelProviderInfo; onClose: () =>
         )}
 
         {!usesToken && !usesEndpoint && <p className="muted">{t("models.questo_provider_non_ha_impostazioni")}</p>}
-        {!confirmRemove && set.isError && (
-          <p className="field-error" role="alert">
-            {errorMessage(set.error)}
-          </p>
-        )}
-        {set.isPending && payload.token && (
-          <p className="faint text-sm" role="status">
-            {t("models.verifico_il_token_con_il")}
-          </p>
-        )}
+        <LiveAlert message={errorAnnouncement.message} />
+        <LiveStatus message={pendingAnnouncement.message} />
+        {!confirmRemove && set.isError && <p className="field-error">{errorMessage(set.error)}</p>}
+        {set.isPending && payload.token && <p className="faint text-sm">{t("models.verifico_il_token_con_il")}</p>}
       </form>
       <UnsavedChangesDialog
         guard={guard}
