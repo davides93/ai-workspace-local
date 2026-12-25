@@ -24,7 +24,6 @@
 - **Prestazioni.** Le esecuzioni concluse non restano più in memoria, gli allegati grandi non bloccano le altre richieste e l'esportazione delle tracce legge meno dati.
 - **Sviluppo.** Biome per lint e formato dell'interfaccia, con hook pre-commit facoltativo e controllo in CI; rimosse API Rust inutilizzate. Build store 5020.
 - Provato con test automatici e interfaccia dimostrativa; **non provato su un dispositivo reale né con un modello locale attivo**.
->>>>>>> origin/main
 
 ## 0.5.0-beta.17 - pre-release
 

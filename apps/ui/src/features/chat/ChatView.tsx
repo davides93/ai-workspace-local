@@ -1092,8 +1092,8 @@ export function ChatView() {
   ) : null;
 
   return (
-    <ChatActionsContext.Provider value={actions}>
-      <BrowserUiContext.Provider value={browserUi}>
+    <ChatActionsContext value={actions}>
+      <BrowserUiContext value={browserUi}>
         <div className="ws">
           <h1 className="sr-only">{tr("chat.workspace")}</h1>
           {!compactSessions && (
@@ -1509,7 +1509,7 @@ export function ChatView() {
             </Dialog>
           )}
         </div>
-      </BrowserUiContext.Provider>
-    </ChatActionsContext.Provider>
+      </BrowserUiContext>
+    </ChatActionsContext>
   );
 }
