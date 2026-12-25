@@ -13,12 +13,15 @@ import {
 } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
+import { useSystem } from "../../../shared/query/system";
 import { Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import type { ApprovalItem } from "../model/items";
 import { MODE_INFO, modeInfo } from "../model/labels";
+import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasSessionOverrides } from "../model/sessionOverrides";
 import { CheckpointPanel } from "./CheckpointPanel";
+import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
 import { SessionOverridesFields } from "./SessionOverridesFields";
 import { WorktreePanel } from "./WorktreePanel";
 
@@ -95,14 +98,21 @@ export const InspectorBody = memo(function InspectorBody({
     }
   }, [focusModelTick]);
 
+  const [savingAssistant, setSavingAssistant] = useState(false);
+  const { data: system } = useSystem();
   const u = runState.usage;
-  const ctxMax = u?.context_max ?? session?.inference_overrides?.context ?? profile?.params.context;
+  const ctxMax =
+    u?.context_max ??
+    session?.inference_overrides?.context ??
+    agent?.inference_overrides?.context ??
+    profile?.params.context;
   const ctxPct = u?.context_used && ctxMax ? u.context_used / ctxMax : 0;
   const todos = useMemo(() => runState.todos ?? [], [runState.todos]);
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
   const doneCount = todos.filter((todo) => todo.status === "completed").length;
 
   const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
+  const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
   const customized = hasSessionOverrides(session);
   const agentDefaultProfile = agent ? profiles.find((p) => p.id === agent.inference_profile) : undefined;
   const chosenProfile = session?.profile ?? "";
@@ -151,12 +161,25 @@ export const InspectorBody = memo(function InspectorBody({
                 </span>
               )}
             </div>
-            {customized && (
+          </div>
+          {customized && (
+            <div className="ws-ctrl-actions">
+              {showSaveAssistant && (
+                <button
+                  type="button"
+                  className="ws-save-assistant-btn"
+                  disabled={running}
+                  onClick={() => setSavingAssistant(true)}
+                >
+                  <Icon name="bookmarkPlus" size={14} />
+                  {t("chat.salva_come_assistente")}
+                </button>
+              )}
               <button type="button" className="ws-reset-btn" disabled={running} onClick={handleReset}>
                 {t("chat.ripristina_predefiniti")}
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="ws-ctrl-field">
             <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>
@@ -342,6 +365,9 @@ export const InspectorBody = memo(function InspectorBody({
 
       {session?.worktree && <WorktreePanel key={session.id} session={session} running={running} />}
       {session && <CheckpointPanel key={`ck-${session.id}`} sessionId={session.id} running={running} />}
+      {savingAssistant && session && agent && (
+        <SaveAsAssistantDialog agent={agent} session={session} onClose={() => setSavingAssistant(false)} />
+      )}
     </div>
   );
 });

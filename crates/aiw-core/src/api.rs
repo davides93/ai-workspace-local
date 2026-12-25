@@ -861,8 +861,8 @@ impl ResponseFormat {
     }
 }
 
-/// Per-session or per-run overrides for sampling parameters, context window size, and structured output.
-/// Absent fields inherit from the lower-priority layer (`RunBody` > `Session` > `InferenceProfile`).
+/// Per-agent, per-session, or per-run overrides for sampling parameters, context window size, and structured output.
+/// Absent fields inherit from the lower-priority layer (`RunBody` > `Session` > `AgentProfile` > `InferenceProfile`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct InferenceOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1076,6 +1076,10 @@ pub struct AgentProfile {
     /// On save an absent value keeps the stored one (like `isolation`); `set_agent_harness` stores `none` as absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<AgentHarnessBinding>,
+    /// Optional sampling & context overrides stored on the agent itself.
+    /// Applied over `InferenceProfile.params` with precedence `RunBody` > `Session` > `AgentProfile` > `InferenceProfile`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_overrides: Option<InferenceOverrides>,
 }
 
 /// Where an agent takes its prompt from: `none` (its own `system_prompt`), `own` (the harness of the agent) or `inherit`

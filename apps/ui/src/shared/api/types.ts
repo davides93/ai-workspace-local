@@ -756,6 +756,8 @@ export interface AgentProfile {
   delegate_tools?: string[];
   /** How the agent takes its working method from a harness (`own` or `inherit`); absent when unbound. */
   harness?: AgentHarnessBinding;
+  /** Optional sampling & context overrides applied over `InferenceProfile.params` (precedence: RunBody > Session > AgentProfile > InferenceProfile). */
+  inference_overrides?: InferenceOverrides;
 }
 
 /** The four jobs a model can have inside one run (plan, act, check, summarize). */

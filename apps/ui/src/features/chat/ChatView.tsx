@@ -19,6 +19,7 @@ import { profileRoleLabel } from "../../shared/lib/modelRole";
 import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
 import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
 import { forgetSessionRuns } from "../../shared/lib/runIndex";
+import { resolveSelectedAgent, useSelectedAgent } from "../../shared/lib/selectedAgent";
 import { canReason } from "../../shared/lib/thinking";
 import { toast } from "../../shared/lib/toast";
 import { useMediaQuery } from "../../shared/lib/useMediaQuery";
@@ -231,11 +232,31 @@ export function ChatView() {
   const noSessions =
     !temporaryDraft && !debouncedQuery && !searchQuery.trim() && !!list && list.length === 0 && !openId;
   const defaultAgent = newSessionAgentId(agents.data ?? [], config.data?.effective["agent.default"], uiMode);
-  // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
   // In Simple mode we do not fetch developer-only teams unless an existing team session is opened.
-  const effectiveAgentId = active?.agent_id ?? (temporaryDraft ? temporaryAgentId || defaultAgent : undefined);
+  const teams = useTeams(developer || !!teamIdOf(active?.agent_id ?? (temporaryDraft ? (temporaryAgentId ?? "") : "")));
+  const [storedAgent, setStoredAgent] = useSelectedAgent();
+  const selectedAgent = resolveSelectedAgent(
+    storedAgent,
+    agents.data ?? EMPTY_AGENTS,
+    developer ? (teams.data ?? EMPTY_TEAMS) : EMPTY_TEAMS,
+    config.data?.effective["agent.default"],
+    uiMode,
+  );
+  const selectedAgentObj = useMemo(
+    () => (agents.data ?? EMPTY_AGENTS).find((a) => a.id === selectedAgent) ?? null,
+    [agents.data, selectedAgent],
+  );
+  const selectAgent = useCallback(
+    (id: string) => {
+      setStoredAgent(id);
+      // An unsent temporary draft follows the assistant picked in the list.
+      if (temporaryDraft) setTemporaryAgentId(id);
+    },
+    [setStoredAgent, temporaryDraft],
+  );
+  // A team session (`team:<id>`) shows the profile the engine runs it with, under the team's name.
+  const effectiveAgentId = active?.agent_id ?? (temporaryDraft ? temporaryAgentId || selectedAgent : undefined);
   const sessionTeamId = effectiveAgentId ? teamIdOf(effectiveAgentId) : null;
-  const teams = useTeams(developer || !!sessionTeamId);
   const sessionTeam = sessionTeamId ? teams.data?.find((t) => t.id === sessionTeamId) : undefined;
   const agent = useMemo(
     () =>
@@ -256,7 +277,6 @@ export function ChatView() {
       (profileId ? autoProfileFromAdvice(profileId, recommend.data) : null),
     [profiles.data, profileId, recommend.data],
   );
-
   // No session in the URL (or a stale one): open the last used one, else the most recent.
   // Never auto-redirect away from a temporary chat draft or an open ephemeral session.
   useEffect(() => {
@@ -625,7 +645,7 @@ export function ChatView() {
     [urlId, hasActiveTempMessages, guardNavAction, goNav],
   );
 
-  useEffect(() => onOpenTemporaryChat(enterTemporaryDraft), [enterTemporaryDraft]);
+  useEffect(() => onOpenTemporaryChat(() => enterTemporaryDraft()), [enterTemporaryDraft]);
 
   const saveTemporary = useCallback(() => {
     if (!openId || !active?.ephemeral || saveSession.isPending) return;
@@ -693,7 +713,7 @@ export function ChatView() {
     input,
     attachments,
     openId,
-    defaultAgent,
+    selectedAgent,
     lazySending,
     running: conv.running,
     hasOpenPrompt: conv.hasOpenPrompt,
@@ -716,7 +736,7 @@ export function ChatView() {
     input,
     attachments,
     openId,
-    defaultAgent,
+    selectedAgent,
     lazySending,
     running: conv.running,
     hasOpenPrompt: conv.hasOpenPrompt,
@@ -741,7 +761,7 @@ export function ChatView() {
       input: curInput,
       attachments: curAttachments,
       openId: curOpenId,
-      defaultAgent: curDefaultAgent,
+      selectedAgent: curSelectedAgent,
       lazySending: curLazySending,
       running: curRunning,
       hasOpenPrompt: curHasOpenPrompt,
@@ -771,7 +791,7 @@ export function ChatView() {
     }
     const pickedIds = curSelectedCollections.map((c) => c.id);
     if (!curOpenId) {
-      const targetAgentId = curTemporaryDraft ? curTemporaryAgentId || curDefaultAgent : curDefaultAgent;
+      const targetAgentId = curTemporaryDraft ? curTemporaryAgentId || curSelectedAgent : curSelectedAgent;
       if (!targetAgentId || curLazySending) return;
       const createAsTemp = curTemporaryDraft;
       const draftThinking = curReasons ? curThinking : undefined;
@@ -1051,6 +1071,8 @@ export function ChatView() {
       agents={agents.data ?? EMPTY_AGENTS}
       teams={teams.data ?? EMPTY_TEAMS}
       defaultAgent={defaultAgent}
+      selectedAgent={selectedAgent}
+      onSelectAgent={selectAgent}
       simple={simple}
       activeId={openId}
       creating={createSession.isPending}
@@ -1285,8 +1307,8 @@ export function ChatView() {
                         <Button
                           variant="primary"
                           icon="plus"
-                          disabled={!defaultAgent || createSession.isPending}
-                          onClick={() => create({ agent_id: defaultAgent, isolation: "none" })}
+                          disabled={!selectedAgent || createSession.isPending}
+                          onClick={() => create({ agent_id: selectedAgent, isolation: "none" })}
                         >
                           {tr("chat.nuova_sessione")}
                         </Button>
@@ -1296,6 +1318,8 @@ export function ChatView() {
                   return simple ? (
                     <SimpleEmpty
                       noSession
+                      agent={selectedAgentObj}
+                      selectedAgentId={selectedAgent}
                       onPick={pick}
                       pinnedPrompts={pinnedPrompts}
                       onPickPrompt={(p) => pickSavedPrompt(p)}
@@ -1365,6 +1389,8 @@ export function ChatView() {
                   ) : simple ? (
                     <SimpleEmpty
                       noSession={false}
+                      agent={agent ?? selectedAgentObj}
+                      selectedAgentId={selectedAgent}
                       onPick={pick}
                       pinnedPrompts={pinnedPrompts}
                       onPickPrompt={(p) => pickSavedPrompt(p)}
@@ -1373,7 +1399,12 @@ export function ChatView() {
                       onPickDocuments={pickDocuments}
                     />
                   ) : (
-                    <ChatEmpty onPick={pick} pinnedPrompts={pinnedPrompts} onPickPrompt={(p) => pickSavedPrompt(p)} />
+                    <ChatEmpty
+                      agent={agent ?? selectedAgentObj}
+                      onPick={pick}
+                      pinnedPrompts={pinnedPrompts}
+                      onPickPrompt={(p) => pickSavedPrompt(p)}
+                    />
                   )
                 }
               />
@@ -1468,7 +1499,7 @@ export function ChatView() {
               disabled={
                 openId
                   ? logState.status !== "ready" || lazySending || startHeld
-                  : !defaultAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending
+                  : !selectedAgent || listFailed || (!temporaryDraft && sessions.isPending) || lazySending
               }
               onOpenPrompts={togglePrompts}
               promptsOpen={promptsOpen}

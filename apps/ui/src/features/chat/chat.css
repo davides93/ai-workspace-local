@@ -118,6 +118,19 @@
 .ws-new-row > .btn:only-child {
   flex: 1;
 }
+.ws-new-agent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ws-new-agent-icon {
+  flex: none;
+  color: var(--fg-faint);
+}
+.ws-new-agent select {
+  flex: 1;
+  min-width: 0;
+}
 .ws-check {
   display: flex;
   align-items: center;
@@ -2085,6 +2098,43 @@ button.ws-note-link {
   opacity: 0.5;
   cursor: not-allowed;
 }
+.ws-save-assistant-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+.ws-save-assistant-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.ws-save-assistant-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ws-ctrl-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.ws-ctrl-actions .ws-reset-btn,
+.ws-advanced-actions .ws-reset-btn {
+  margin-left: auto;
+}
 .ws-ctrl-fields {
   display: flex;
   flex-direction: column;
@@ -2245,7 +2295,10 @@ button.ws-note-link {
 }
 .ws-advanced-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
 }
 .ws-stats {
   display: grid;

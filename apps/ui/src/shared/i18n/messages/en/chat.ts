@@ -590,4 +590,17 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.importazione_con_errori": "Imported {imported} chats, {failed} failed ({format})",
   "chat.importazione_nessuna_chat": "No chats imported ({failed} failed)",
   "chat.importazione_solo_json": "Drop a .json file exported from AI Workspace, ChatGPT, or Open WebUI",
+  "chat.assistente_della_nuova_sessione": "Assistant for the new chat",
+  "chat.salva_come_assistente": "Save as assistant",
+  "chat.salva_come_assistente_titolo": "Save as assistant",
+  "chat.salva_come_assistente_desc":
+    "Create a reusable assistant based on “{base}” with this chat's active parameters.",
+  "chat.salva_come_assistente_nome": "Assistant name",
+  "chat.salva_come_assistente_placeholder": "e.g. Code Reviewer",
+  "chat.salva_come_assistente_nome_obbligatorio": "Enter a name for the assistant.",
+  "chat.salva_come_assistente_conferma": "Save assistant",
+  "chat.salva_come_assistente_modo": "Saved approval mode: {mode}.",
+  "chat.salva_come_assistente_modo_ristretto":
+    "This chat uses {chat}, which is looser: it does not become the default. You can change it later in Agents.",
+  "chat.salva_come_assistente_solo_proprietario": "Only the owner of this device can save new assistants.",
 } as const;

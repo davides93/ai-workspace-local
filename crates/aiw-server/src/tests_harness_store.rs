@@ -170,3 +170,28 @@ async fn a_paired_device_cannot_reach_the_agent_binding() {
         assert_eq!(st, StatusCode::FORBIDDEN, "{m}");
     }
 }
+
+/// «Save as assistant» creates a new id: an `own` binding copied from the base agent is refused,
+/// the body the UI sends (prompt of the active version, no binding) is saved.
+#[tokio::test]
+async fn a_copy_of_an_agent_cannot_keep_its_own_harness() {
+    let (app, e, ..) = app().await;
+    let (_, s) = dispatch(app.clone(), "POST", "/api/harness/import", Some(json!({"agent_id": "operator"}))).await;
+    let id = s["id"].as_str().unwrap().to_string();
+    let bind = json!({"mode": "own", "harness_id": id});
+    assert_eq!(dispatch(app.clone(), "PUT", "/api/agents/operator/harness", Some(bind.clone())).await.0, 200);
+    let mut copy = serde_json::to_value(e.agent("operator").unwrap()).unwrap();
+    assert_eq!(copy["harness"], bind);
+    copy["id"] = json!("copy");
+    let (st, v) = dispatch(app.clone(), "PUT", "/api/agents/copy", Some(copy.clone())).await;
+    assert_eq!(st, 422, "{v}");
+    assert!(e.agent("copy").is_err());
+
+    let (_, version) = dispatch(app.clone(), "GET", &format!("/api/harness/{id}/versions/0"), None).await;
+    copy.as_object_mut().unwrap().remove("harness");
+    copy["system_prompt"] = version["files"]["prompt.md"].clone();
+    let (st, v) = dispatch(app, "PUT", "/api/agents/copy", Some(copy)).await;
+    assert_eq!(st, 200, "{v}");
+    assert!(e.agent("copy").unwrap().harness.is_none());
+    assert!(e.agent("operator").unwrap().harness.is_some());
+}

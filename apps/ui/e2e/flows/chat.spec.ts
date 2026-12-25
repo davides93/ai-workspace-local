@@ -6,8 +6,8 @@ test.describe("chat", () => {
     const box = page.getByRole("textbox", { name: "Messaggio" });
     const log = page.getByRole("log", { name: "Conversazione" });
 
-    // A fresh session, so the log starts empty. The simple interface has nothing to choose: no agent, no worktree; the session is the Assistente's.
-    await expect(page.getByLabel("Agente della nuova sessione")).toHaveCount(0);
+    // A fresh session, so the log starts empty. The simple interface offers the assistant selector (defaulting to Assistente) without worktree isolation.
+    await expect(page.getByLabel("Assistente della nuova chat")).toBeVisible();
     await expect(page.getByText("Isola in un worktree git")).toHaveCount(0);
     await page.getByRole("button", { name: "Nuova", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Cosa vuoi fare?" })).toBeVisible();

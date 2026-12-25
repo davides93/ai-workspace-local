@@ -69,6 +69,7 @@ const paths = {
   subbranch: "M5 3v9h10M12 9l3 3-3 3",
   braces:
     "M7 5C5.5 5 5 5.8 5 7v1.5c0 .8-.5 1.5-1.2 1.5.7 0 1.2.7 1.2 1.5V13c0 1.2.5 2 2 2M13 5c1.5 0 2 .8 2 2v1.5c0 .8.5 1.5 1.2 1.5-.7 0-1.2.7-1.2 1.5V13c0 1.2-.5 2-2 2",
+  bookmarkPlus: "M5 4a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 15 4v13l-5-2.6L5 17V4zM10 6.5v4M8 8.5h4",
 } as const;
 
 export type IconName = keyof typeof paths;
