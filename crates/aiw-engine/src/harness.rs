@@ -70,7 +70,12 @@ fn valid_id(id: &str) -> bool {
 
 fn issues_error(issues: &[Issue]) -> Error {
     let list: Vec<String> = issues.iter().map(|i| format!("{}: {}", i.code.as_str(), i.path)).collect();
-    Error::Invalid(format!("harness non valido: {}", list.join(", ")))
+    // The same problems as data, so a client can say them in its own language without reading the sentence.
+    let issues: Vec<_> = issues.iter().map(|i| serde_json::json!({"code": i.code.as_str(), "path": i.path})).collect();
+    let mut params = serde_json::Map::new();
+    params.insert("issues".into(), issues.into());
+    params.insert("limit".into(), ALWAYS_ON_MAX_CHARS.into());
+    Error::Invalid(format!("harness non valido: {}", list.join(", "))).with_code("harness_invalid", params)
 }
 
 fn read_tree(dir: &Path) -> Result<HarnessTree> {
