@@ -59,16 +59,12 @@ func unavailableMessage(_ reason: String) -> String {
 
 func availability() {
     #if canImport(FoundationModels)
-    if #available(macOS 26.0, *) {
-        switch SystemLanguageModel.default.availability {
-        case .available:
-            emit(["available": true, "contextTokens": afmDefaultWindow()])
-        case .unavailable(let reason):
-            emit(["available": false, "detail": unavailableMessage("\(reason)")])
-        }
-        return
+    switch SystemLanguageModel.default.availability {
+    case .available:
+        emit(["available": true, "contextTokens": afmDefaultWindow()])
+    case .unavailable(let reason):
+        emit(["available": false, "detail": unavailableMessage("\(reason)")])
     }
-    emit(["available": false, "detail": "Richiede macOS 26 o successivo"])
     #else
     emit(["available": false, "detail": "Helper compilato senza l'SDK FoundationModels"])
     #endif
@@ -86,15 +82,14 @@ func runGenerate() {
     }
 
     #if canImport(FoundationModels)
-    if #available(macOS 26.0, *) {
-        Task {
-            await afmGenerate(request, emit: emit)
-            exit(0)
-        }
-        dispatchMain()
+    Task {
+        await afmGenerate(request, emit: emit)
+        exit(0)
     }
-    #endif
+    dispatchMain()
+    #else
     fail("Apple Foundation Models non è disponibile su questo Mac")
+    #endif
 }
 
 switch CommandLine.arguments.dropFirst().first {
