@@ -313,7 +313,20 @@ impl RuntimeRegistry {
     /// Registers a synthetic running sidecar for tests without spawning an external process.
     #[cfg(any(test, feature = "testing"))]
     pub async fn register_running_sidecar_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
-        self.supervisor.insert_running_for_test(id, endpoint, model).await;
+        self.register_running_sidecar_with_params_for_test(id, endpoint, model, None, None).await;
+    }
+
+    /// Registers a synthetic running sidecar with explicit context and GPU layer settings for tests.
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn register_running_sidecar_with_params_for_test(
+        &self,
+        id: &str,
+        endpoint: &str,
+        model: Option<&str>,
+        ctx: Option<u32>,
+        gpu_layers: Option<u32>,
+    ) {
+        self.supervisor.insert_running_with_params_for_test(id, endpoint, model, ctx, gpu_layers).await;
         self.status.write().unwrap().insert(
             id.to_string(),
             Status {
@@ -324,6 +337,18 @@ impl RuntimeRegistry {
                 ..Default::default()
             },
         );
+    }
+
+    /// Exposes the per-runtime in-flight counter for tests.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn inflight_counter_for_test(&self, id: &str) -> Arc<AtomicUsize> {
+        self.inflight_counter(id)
+    }
+
+    /// Installs a synthetic sidecar start hook on the supervisor for tests.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_start_hook_for_test(&self, hook: crate::supervisor::StartHook) {
+        self.supervisor.set_start_hook_for_test(hook);
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -672,6 +697,7 @@ impl RuntimeRegistry {
                         served_ctx,
                         None,
                         served_gpu_layers,
+                        RestartPolicy::Normal,
                     )
                 {
                     return self.refresh_one(id).await;
@@ -1128,20 +1154,20 @@ impl RuntimeRegistry {
         adapters: &[AdapterRef],
         gpu_layers: Option<i32>,
     ) -> Result<Arc<dyn ChatBackend>> {
-        self.backend_for_with_privacy(id, model, ctx, adapters, gpu_layers, PrivacyHooks::default()).await
+        self.backend_for_with_privacy(
+            id,
+            model,
+            BackendOptions { ctx, adapters, gpu_layers, hooks: PrivacyHooks::default(), restart_policy: RestartPolicy::Normal },
+        )
+        .await
     }
 
     /// Like [`backend_for`](Self::backend_for), attaching per-run privacy telemetry and image
-    /// consent callbacks to any non-loopback backend wrapped in [`PrivacyMaskingBackend`].
-    pub async fn backend_for_with_privacy(
-        &self,
-        id: &str,
-        model: Option<&str>,
-        ctx: Option<u32>,
-        adapters: &[AdapterRef],
-        gpu_layers: Option<i32>,
-        hooks: PrivacyHooks,
-    ) -> Result<Arc<dyn ChatBackend>> {
+    /// consent callbacks to any non-loopback backend wrapped in [`PrivacyMaskingBackend`], and
+    /// applying `opts.restart_policy` when deciding whether a running sidecar must restart or fail
+    /// instead of being reused unchanged.
+    pub async fn backend_for_with_privacy(&self, id: &str, model: Option<&str>, opts: BackendOptions<'_>) -> Result<Arc<dyn ChatBackend>> {
+        let BackendOptions { ctx, adapters, gpu_layers, hooks, restart_policy: policy } = opts;
         // A routed offload never exceeds the runtime's own `gpu_layers` setting: someone who limits
         // the GPU by hand (to save memory) keeps that limit when the router picks the runtime.
         let gpu_layers = gpu_layers.map(|g| self.cap_gpu_layers(id, g));
@@ -1202,10 +1228,20 @@ impl RuntimeRegistry {
                 served_ctx,
                 want_gpu_layers,
                 served_gpu_layers,
+                policy,
             );
             // A different set of adapters is a different model: restart whatever is in flight.
             let adapters_changed = m.adapters.is_some() && self.supervisor.served_adapters(id).await != adapters;
             restart |= adapters_changed;
+            // OOM recovery asks for less memory: a sidecar that already runs with what was asked,
+            // or less (a GPU limit set by hand, or a concurrent recovery), is the answer.
+            let other_model = single_model && matches!((model, served.as_deref()), (Some(w), Some(h)) if w != h);
+            let already_lowered = policy == RestartPolicy::OomRecovery
+                && !other_model
+                && !adapters_changed
+                && ctx.is_none_or(|w| served_ctx.is_some_and(|h| h <= w))
+                && (gpu_layers.is_none() || matches!((want_gpu_layers, served_gpu_layers), (Some(w), Some(h)) if h <= w));
+            restart &= !already_lowered;
             if restart
                 && !adapters_changed
                 && !needs_restart(
@@ -1218,12 +1254,24 @@ impl RuntimeRegistry {
                     served_ctx,
                     None,
                     served_gpu_layers,
+                    RestartPolicy::Normal,
                 )
             {
-                // Only the context grew or gpu_layers changed. Restarting would cut the streams of
-                // the requests that are running right now: serve with the current settings and say so.
+                // Only context or gpu_layers changed. Restarting would cut the streams of
+                // the requests that are running right now: refuse in OOM recovery mode, or
+                // serve with the current settings for normal requests.
                 let busy = self.inflight_counter(id).load(Ordering::SeqCst);
                 if busy > 0 {
+                    if policy == RestartPolicy::OomRecovery {
+                        tracing::warn!(
+                            runtime = %id, busy, ?served_ctx, wanted_ctx = ?ctx, ?served_gpu_layers, wanted_gpu_layers = ?want_gpu_layers,
+                            "refusing OOM recovery restart for busy sidecar ({busy} request(s) in flight)"
+                        );
+                        return Err(Error::Conflict(format!(
+                            "{} ha {busy} richieste in corso: riavvio con nuovi parametri rimandato",
+                            m.name
+                        )));
+                    }
                     tracing::warn!(
                         runtime = %id, busy, ?served_ctx, wanted_ctx = ?ctx, ?served_gpu_layers, wanted_gpu_layers = ?want_gpu_layers,
                         "context or gpu_layers changed for the running sidecar, but {busy} request(s) are in flight: not restarting"
@@ -1232,14 +1280,20 @@ impl RuntimeRegistry {
                 }
             }
             if !restart {
+                if policy == RestartPolicy::OomRecovery && !already_lowered {
+                    return Err(Error::Unsupported(format!("{} non può ridurre il contesto o i layer GPU in esecuzione", m.name)));
+                }
                 return Ok(self.sidecar_backend(id, &m, ep, api_key, timeout).await);
             }
-            // Different model, larger context, or different gpu_layers: stop it and take the start path below.
+            // Different model, changed context, or different gpu_layers: stop it and take the start path below.
             model_to_start = model_to_start.or(served);
             self.supervisor.stop(id).await?;
         }
         match m.kind.as_str() {
             "remote" => {
+                if policy == RestartPolicy::OomRecovery {
+                    return Err(Error::Unsupported(format!("{} è remoto: impossibile riavviarlo con parametri ridotti", m.name)));
+                }
                 let ep =
                     self.external_endpoint(&m, &settings).ok_or_else(|| Error::Invalid(format!("configura l'endpoint di {}", m.name)))?;
                 let inner = make_backend(&m, ep.clone(), api_key, timeout, None);
@@ -1251,6 +1305,12 @@ impl RuntimeRegistry {
                         if !adapters.is_empty() {
                             return Err(Error::Unsupported(format!(
                                 "{} è già attivo fuori da AIW ({ep}): gli adapter si caricano all'avvio, ferma quel server e lascia che lo avvii AIW",
+                                m.name
+                            )));
+                        }
+                        if policy == RestartPolicy::OomRecovery {
+                            return Err(Error::Unsupported(format!(
+                                "{} è gestito fuori da AIW ({ep}): impossibile riavviarlo con parametri ridotti",
                                 m.name
                             )));
                         }
@@ -1452,12 +1512,39 @@ fn launch_uses_model(l: &Launch) -> bool {
     l.args.iter().any(|a| a.contains("{model_path}") || a.contains("{model}") || a.contains("{model_id}"))
 }
 
+/// Per-call overrides for [`RuntimeRegistry::backend_for_with_privacy`].
+#[derive(Clone, Default)]
+pub struct BackendOptions<'a> {
+    pub ctx: Option<u32>,
+    pub adapters: &'a [AdapterRef],
+    pub gpu_layers: Option<i32>,
+    pub hooks: PrivacyHooks,
+    pub restart_policy: RestartPolicy,
+}
+
+/// Controls whether a running sidecar should restart when the requested context shrinks, and
+/// whether a blocked recovery restart should return an explicit error instead of reusing the
+/// unchanged sidecar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RestartPolicy {
+    /// Normal request: reuse the running sidecar when `want_ctx <= served_ctx` and skip
+    /// context/gpu_layers restarts when other requests are in flight.
+    #[default]
+    Normal,
+    /// OOM recovery: also restart when `want_ctx < served_ctx` (for runtimes that define a
+    /// `ctx_setting`), and return an explicit error instead of reusing an unchanged sidecar
+    /// when the restart is blocked (`busy > 0`, no `ctx_setting`, or unmanaged external server).
+    OomRecovery,
+}
+
 /// Whether a sidecar that AIW started earlier must be restarted for a new request.
 /// - a single-model server serving another model;
 /// - a context window larger than the one the process was launched with (`served_ctx`, `None`
-///   = the server's own default). A smaller request does not restart anything: a server with
-///   more context serves it correctly, since the profile context only drives compaction, and
-///   alternating profiles would otherwise bounce the process (and cut other runs' streams);
+///   = the server's own default). Under [`RestartPolicy::Normal`], a smaller request does not
+///   restart anything: a server with more context serves it correctly, since the profile context
+///   only drives compaction, and alternating profiles would otherwise bounce the process (and cut
+///   other runs' streams). Under [`RestartPolicy::OomRecovery`], a smaller context also triggers a
+///   restart so an idle sidecar can recover from a request-time OOM with a halved KV cache;
 /// - a routed `gpu_layers` count different from the one the process was launched with
 ///   (`served_gpu_layers`), when the runtime supports `gpu_layers`.
 #[allow(clippy::too_many_arguments)]
@@ -1471,11 +1558,16 @@ pub fn needs_restart(
     served_ctx: Option<u32>,
     want_gpu_layers: Option<u32>,
     served_gpu_layers: Option<u32>,
+    policy: RestartPolicy,
 ) -> bool {
     let model_changed = single_model && matches!((want_model, served_model), (Some(w), Some(h)) if w != h);
-    let ctx_grew = supports_ctx && want_ctx.is_some_and(|w| served_ctx.is_none_or(|h| w > h));
+    let ctx_changed = supports_ctx
+        && want_ctx.is_some_and(|w| match policy {
+            RestartPolicy::Normal => served_ctx.is_none_or(|h| w > h),
+            RestartPolicy::OomRecovery => served_ctx.is_none_or(|h| w != h),
+        });
     let gpu_changed = supports_gpu_layers && want_gpu_layers.is_some_and(|w| served_gpu_layers != Some(w));
-    model_changed || ctx_grew || gpu_changed
+    model_changed || ctx_changed || gpu_changed
 }
 
 fn redact(m: &RuntimeManifest, mut s: Map<String, Value>) -> Map<String, Value> {
@@ -1734,28 +1826,77 @@ mod tests {
 
     #[test]
     fn restart_rules_for_running_sidecars() {
-        // (single_model, supports_ctx, supports_gpu_layers, want_model, served_model, want_ctx, served_ctx, want_gpu, served_gpu)
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(999), Some(999)));
+        // (single_model, supports_ctx, supports_gpu_layers, want_model, served_model, want_ctx, served_ctx, want_gpu, served_gpu, policy)
+        assert!(!needs_restart(
+            true,
+            true,
+            true,
+            Some("a"),
+            Some("a"),
+            Some(8192),
+            Some(8192),
+            Some(999),
+            Some(999),
+            RestartPolicy::Normal
+        ));
         // Another model on a single-model server.
-        assert!(needs_restart(true, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999)));
-        assert!(!needs_restart(false, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999)));
-        // A larger context restarts; an equal or smaller one does not.
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(16384), Some(8192), None, Some(999)));
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(4096), Some(8192), None, Some(999)));
+        assert!(needs_restart(true, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999), RestartPolicy::Normal));
+        assert!(!needs_restart(false, true, true, Some("b"), Some("a"), Some(8192), Some(8192), None, Some(999), RestartPolicy::Normal));
+        // Normal mode: a larger context restarts; an equal or smaller one does not.
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(16384), Some(8192), None, Some(999), RestartPolicy::Normal));
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(4096), Some(8192), None, Some(999), RestartPolicy::Normal));
+        // OOM recovery mode: a smaller context also restarts when the runtime supports ctx_setting.
+        assert!(needs_restart(
+            true,
+            true,
+            true,
+            Some("a"),
+            Some("a"),
+            Some(4096),
+            Some(8192),
+            Some(0),
+            Some(0),
+            RestartPolicy::OomRecovery
+        ));
+        assert!(!needs_restart(
+            true,
+            true,
+            true,
+            Some("a"),
+            Some("a"),
+            Some(8192),
+            Some(8192),
+            Some(0),
+            Some(0),
+            RestartPolicy::OomRecovery
+        ));
+        assert!(!needs_restart(
+            true,
+            false,
+            true,
+            Some("a"),
+            Some("a"),
+            Some(4096),
+            Some(8192),
+            Some(0),
+            Some(0),
+            RestartPolicy::OomRecovery
+        ));
         // No context or gpu_layers requested: nothing to restart for.
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), None, Some(8192), None, Some(999)));
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), None, Some(8192), None, Some(999), RestartPolicy::Normal));
         // A server launched with its own default context (Ollama) cannot be assumed large enough.
-        assert!(needs_restart(false, true, false, None, None, Some(16384), None, None, None));
+        assert!(needs_restart(false, true, false, None, None, Some(16384), None, None, None, RestartPolicy::Normal));
+        assert!(needs_restart(false, true, false, None, None, Some(4096), None, None, None, RestartPolicy::OomRecovery));
         // Runtimes without a context setting are never restarted for it.
-        assert!(!needs_restart(true, false, false, Some("a"), Some("a"), Some(65536), None, None, None));
+        assert!(!needs_restart(true, false, false, Some("a"), Some("a"), Some(65536), None, None, None, RestartPolicy::Normal));
         // A different routed gpu_layers count restarts when supported; matching or None does not.
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(999)));
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(0), Some(16)));
-        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None));
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(16)));
-        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), None, Some(16)));
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(999), RestartPolicy::Normal));
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(0), Some(16), RestartPolicy::Normal));
+        assert!(needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None, RestartPolicy::Normal));
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), Some(16), RestartPolicy::Normal));
+        assert!(!needs_restart(true, true, true, Some("a"), Some("a"), Some(8192), Some(8192), None, Some(16), RestartPolicy::Normal));
         // Runtimes without a gpu_layers setting are never restarted for it.
-        assert!(!needs_restart(true, true, false, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None));
+        assert!(!needs_restart(true, true, false, Some("a"), Some("a"), Some(8192), Some(8192), Some(16), None, RestartPolicy::Normal));
     }
 
     #[test]
@@ -2050,12 +2191,226 @@ mod tests {
         let cancelled = CancellationToken::new();
 
         reg.update_settings("ollama", json!({"base_url": "http://192.0.2.50:11434"}).as_object().unwrap().clone()).unwrap();
-        let ext_bridge = reg.backend_for_with_privacy("ollama", Some("m"), None, &[], None, PrivacyHooks::default()).await.unwrap();
+        let ext_bridge = reg.backend_for_with_privacy("ollama", Some("m"), BackendOptions::default()).await.unwrap();
         assert!(matches!(ext_bridge.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
 
         reg.update_settings("ollama", json!({"base_url": "http://127.0.0.1:11434"}).as_object().unwrap().clone()).unwrap();
-        let local_bridge = reg.backend_for_with_privacy("ollama", Some("m"), None, &[], None, PrivacyHooks::default()).await.unwrap();
+        let local_bridge = reg.backend_for_with_privacy("ollama", Some("m"), BackendOptions::default()).await.unwrap();
         assert!(local_bridge.chat(img_req, cancelled).await.is_ok());
+    }
+
+    async fn spawn_dummy_openai_server() -> (String, tokio::task::JoinHandle<()>) {
+        use axum::{routing::get, Json, Router};
+        let app = Router::new().route("/models", get(|| async { Json(json!({"data": [{"id": "m"}]})) }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    #[tokio::test]
+    async fn oom_recovery_restarts_idle_sidecar_on_ctx_shrink_while_normal_reuses_it() {
+        let (reg, dir) = registry("linux");
+        let fake_bin = dir.path().join("llama-server");
+        std::fs::write(&fake_bin, b"").unwrap();
+        let fake_model = dir.path().join("m.gguf");
+        std::fs::write(&fake_model, b"").unwrap();
+        reg.update_settings("llama-server", json!({"binary": fake_bin.display().to_string()}).as_object().unwrap().clone()).unwrap();
+        let model_path = fake_model.clone();
+        reg.set_model_resolver(Arc::new(move |_| Some(model_path.clone())));
+
+        let (ep_initial, h1) = spawn_dummy_openai_server().await;
+        let (ep_restarted, h2) = spawn_dummy_openai_server().await;
+        let restarts = Arc::new(std::sync::Mutex::new(Vec::<(Option<u32>, Option<u32>)>::new()));
+        let restarts_hook = restarts.clone();
+        let ep_hook = ep_restarted.clone();
+        reg.set_start_hook_for_test(Arc::new(move |_id, _model, ctx, gpu| {
+            restarts_hook.lock().unwrap().push((ctx, gpu));
+            Ok(ep_hook.clone())
+        }));
+
+        reg.register_running_sidecar_with_params_for_test("llama-server", &ep_initial, Some("m"), Some(8192), Some(0)).await;
+
+        // Normal request asking for a smaller context reuses the running sidecar without restarting.
+        let reused = reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), ..Default::default() },
+            )
+            .await
+            .unwrap();
+        assert_eq!(reused.served_context(), Some(8192));
+        assert!(restarts.lock().unwrap().is_empty());
+
+        // OOM recovery request asking for a smaller context stops and restarts the idle sidecar.
+        let recovered = reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+            )
+            .await
+            .unwrap();
+        assert_eq!(recovered.served_context(), Some(4096));
+        assert_eq!(restarts.lock().unwrap().as_slice(), &[(Some(4096), Some(0))]);
+
+        h1.abort();
+        h2.abort();
+    }
+
+    #[tokio::test]
+    async fn oom_recovery_refuses_restart_when_busy_and_preserves_running_sidecar() {
+        let (reg, _dir) = registry("linux");
+        let (ep, handle) = spawn_dummy_openai_server().await;
+        reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
+        let inflight = reg.inflight_counter_for_test("llama-server");
+        inflight.fetch_add(1, Ordering::SeqCst);
+
+        // Normal request with larger context skips restart when busy and returns Ok with the unchanged sidecar.
+        let reused = reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(16384), gpu_layers: Some(0), ..Default::default() },
+            )
+            .await
+            .unwrap();
+        assert_eq!(reused.served_context(), Some(8192));
+
+        // OOM recovery request with halved context refuses restart when busy instead of returning Ok.
+        let err = match reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+            )
+            .await
+        {
+            Ok(_) => panic!("expected busy OOM recovery to fail"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, Error::Conflict(_)), "{err:?}");
+        // The running sidecar must remain alive for the in-flight sibling request.
+        assert_eq!(reg.serving_model("llama-server").await.as_deref(), Some("m"));
+
+        inflight.fetch_sub(1, Ordering::SeqCst);
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn oom_recovery_refuses_sidecar_without_ctx_setting_and_unmanaged_external_server() {
+        let (reg, _dir) = registry("linux");
+        let (ep, handle) = spawn_dummy_openai_server().await;
+
+        // 1. Running sidecar without `ctx_setting` (`lmstudio`) cannot shrink context in OOM recovery.
+        reg.register_running_sidecar_with_params_for_test("lmstudio", &ep, Some("m"), None, None).await;
+        let err = match reg
+            .backend_for_with_privacy(
+                "lmstudio",
+                Some("m"),
+                BackendOptions { ctx: Some(4096), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+            )
+            .await
+        {
+            Ok(_) => panic!("expected OOM recovery on runtime without ctx_setting to fail"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+
+        // 2. Unmanaged external sidecar (probed via `base_url`, not supervised by AIW) is reused in
+        //    normal mode but rejected in OOM recovery mode.
+        reg.update_settings("llama-server", json!({"base_url": ep}).as_object().unwrap().clone()).unwrap();
+        assert!(reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), ..Default::default() },
+            )
+            .await
+            .is_ok());
+        let err = match reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+            )
+            .await
+        {
+            Ok(_) => panic!("expected OOM recovery on unmanaged external sidecar to fail"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, Error::Unsupported(_)), "{err:?}");
+
+        handle.abort();
+    }
+
+    /// The GPU limit set by hand is already below the next recovery step: the sidecar serves what
+    /// was asked (or less), so it is the answer and the recovery goes on from there.
+    #[tokio::test]
+    async fn oom_recovery_reuses_sidecar_held_below_the_step_by_the_manual_gpu_limit() {
+        let (reg, _dir) = registry("linux");
+        let (ep, handle) = spawn_dummy_openai_server().await;
+        reg.update_settings("llama-server", json!({"gpu_layers": 20}).as_object().unwrap().clone()).unwrap();
+        reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(20)).await;
+
+        let served = reg
+            .backend_for_with_privacy(
+                "llama-server",
+                Some("m"),
+                BackendOptions { ctx: Some(8192), gpu_layers: Some(32), restart_policy: RestartPolicy::OomRecovery, ..Default::default() },
+            )
+            .await
+            .unwrap();
+        assert_eq!(served.served_context(), Some(8192));
+        assert_eq!(reg.serving_model("llama-server").await.as_deref(), Some("m"));
+
+        handle.abort();
+    }
+
+    /// Two requests hit the same memory error: the second finds the sidecar that the first one
+    /// restarted and reuses it, also while the first one is already using it.
+    #[tokio::test]
+    async fn oom_recovery_second_request_reuses_the_sidecar_the_first_restarted() {
+        let (reg, dir) = registry("linux");
+        let fake_bin = dir.path().join("llama-server");
+        std::fs::write(&fake_bin, b"").unwrap();
+        let fake_model = dir.path().join("m.gguf");
+        std::fs::write(&fake_model, b"").unwrap();
+        reg.update_settings("llama-server", json!({"binary": fake_bin.display().to_string()}).as_object().unwrap().clone()).unwrap();
+        reg.set_model_resolver(Arc::new(move |_| Some(fake_model.clone())));
+        let (ep, h1) = spawn_dummy_openai_server().await;
+        let (ep_restarted, h2) = spawn_dummy_openai_server().await;
+        let restarts = Arc::new(AtomicUsize::new(0));
+        let count = restarts.clone();
+        reg.set_start_hook_for_test(Arc::new(move |_id, _model, _ctx, _gpu| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(ep_restarted.clone())
+        }));
+        reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
+        let recovery =
+            || BackendOptions { ctx: Some(4096), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() };
+
+        reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
+        let second = reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
+        assert_eq!(second.served_context(), Some(4096));
+
+        let inflight = reg.inflight_counter_for_test("llama-server");
+        inflight.fetch_add(1, Ordering::SeqCst);
+        let third = reg.backend_for_with_privacy("llama-server", Some("m"), recovery()).await.unwrap();
+        assert_eq!(third.served_context(), Some(4096));
+        // A sidecar already lowered further than this step is not restarted to raise it again.
+        let larger =
+            BackendOptions { ctx: Some(6144), gpu_layers: Some(0), restart_policy: RestartPolicy::OomRecovery, ..Default::default() };
+        let lower = reg.backend_for_with_privacy("llama-server", Some("m"), larger).await.unwrap();
+        assert_eq!(lower.served_context(), Some(4096));
+        inflight.fetch_sub(1, Ordering::SeqCst);
+        assert_eq!(restarts.load(Ordering::SeqCst), 1);
+
+        h1.abort();
+        h2.abort();
     }
 
     #[tokio::test]

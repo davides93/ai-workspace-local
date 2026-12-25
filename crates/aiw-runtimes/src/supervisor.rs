@@ -84,10 +84,15 @@ pub(crate) fn kill_group(pid: u32, force: bool) {
     }
 }
 
+#[cfg(any(test, feature = "testing"))]
+pub type StartHook = Arc<dyn Fn(&str, Option<&str>, Option<u32>, Option<u32>) -> Result<String> + Send + Sync>;
+
 #[derive(Default)]
 pub struct Supervisor {
     last_logs: Mutex<HashMap<String, Arc<Mutex<VecDeque<String>>>>>,
     running: tokio::sync::Mutex<HashMap<String, SidecarHandle>>,
+    #[cfg(any(test, feature = "testing"))]
+    start_hook: Mutex<Option<StartHook>>,
 }
 
 pub struct LaunchSpec<'a> {
@@ -314,14 +319,26 @@ impl Supervisor {
 
     #[cfg(any(test, feature = "testing"))]
     pub async fn insert_running_for_test(&self, id: &str, endpoint: &str, model: Option<&str>) {
+        self.insert_running_with_params_for_test(id, endpoint, model, None, None).await;
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn insert_running_with_params_for_test(
+        &self,
+        id: &str,
+        endpoint: &str,
+        model: Option<&str>,
+        ctx: Option<u32>,
+        gpu_layers: Option<u32>,
+    ) {
         let now = Instant::now();
         let handle = SidecarHandle {
             runtime_id: id.to_string(),
             endpoint: endpoint.to_string(),
             port: 0,
             model: model.map(str::to_string),
-            ctx: None,
-            gpu_layers: None,
+            ctx,
+            gpu_layers,
             adapters: vec![],
             started_at: now,
             last_used: Arc::new(Mutex::new(now)),
@@ -331,6 +348,11 @@ impl Supervisor {
             child: None,
         };
         self.running.lock().await.insert(id.to_string(), handle);
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_start_hook_for_test(&self, hook: StartHook) {
+        *self.start_hook.lock().unwrap() = Some(hook);
     }
 
     pub async fn running_ids(&self) -> Vec<String> {
@@ -372,6 +394,30 @@ impl Supervisor {
             None
         };
         let plan = plan_launch(&spec, launch, port);
+        #[cfg(any(test, feature = "testing"))]
+        {
+            let hook = self.start_hook.lock().unwrap().clone();
+            if let Some(hook) = hook {
+                let endpoint = hook(&id, spec.model.as_deref(), plan.ctx, plan.gpu_layers)?;
+                let handle = SidecarHandle {
+                    runtime_id: id.clone(),
+                    endpoint: endpoint.clone(),
+                    port,
+                    model: spec.model,
+                    ctx: plan.ctx,
+                    gpu_layers: plan.gpu_layers,
+                    adapters: spec.adapters.to_vec(),
+                    started_at: Instant::now(),
+                    last_used: Arc::new(Mutex::new(Instant::now())),
+                    logs: Arc::new(Mutex::new(VecDeque::new())),
+                    model_path: spec.model_path,
+                    pid: None,
+                    child: None,
+                };
+                self.running.lock().await.insert(id, handle);
+                return Ok(endpoint);
+            }
+        }
         let args = plan.args;
         let mut cmd = tokio::process::Command::new(&spec.binary);
         if let Some(workdir) = workdir {

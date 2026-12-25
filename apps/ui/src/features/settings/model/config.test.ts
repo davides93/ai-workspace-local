@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfigView, SettingsSchema } from "../../../shared/api/types";
 import {
+  activeUserLayer,
   configTheme,
   configUiMode,
   definingLayers,
@@ -9,6 +10,7 @@ import {
   hasOwn,
   hintOf,
   isSimpleSetting,
+  isWorkspaceKeyIgnored,
   optionLabel,
   overriddenBy,
   parseNumber,
@@ -87,6 +89,31 @@ describe("layers", () => {
       layers: view.layers.map((l) => (l.name === "device" ? { ...l, values: { "network.allow_domains": [] } } : l)),
     };
     expect(winningLayer(v, "network.allow_domains")).toBe("device");
+  });
+  it("ignores workspace keys listed in ignored_workspace_keys for winningLayer and overriddenBy", () => {
+    const v: ConfigView = {
+      ...view,
+      ignored_workspace_keys: ["policy.mode"],
+    };
+    expect(isWorkspaceKeyIgnored(v, "policy.mode")).toBe(true);
+    expect(isWorkspaceKeyIgnored(v, "ui.theme")).toBe(false);
+    expect(definingLayers(v, "policy.mode")).toEqual(["global", "device"]);
+    expect(winningLayer(v, "policy.mode")).toBe("device");
+    expect(overriddenBy(v, "device", "policy.mode")).toBeNull();
+    expect(overriddenBy(v, "global", "policy.mode")).toBe("device");
+  });
+  it("activeUserLayer resolves device when device defines the key, otherwise global, and never targets workspace", () => {
+    expect(activeUserLayer(undefined, "routing.mode")).toBe("global");
+    expect(activeUserLayer(view, "ui.theme")).toBe("global");
+    expect(activeUserLayer(view, "server.port")).toBe("global");
+    // Even when workspace defines policy.mode, device defines it so activeUserLayer targets device.
+    expect(activeUserLayer(view, "policy.mode")).toBe("device");
+    // When only workspace defines a key, activeUserLayer still targets global (never workspace).
+    const workspaceOnly: ConfigView = {
+      ...view,
+      layers: view.layers.map((l) => (l.name === "workspace" ? { ...l, values: { "routing.mode": "local_only" } } : l)),
+    };
+    expect(activeUserLayer(workspaceOnly, "routing.mode")).toBe("global");
   });
 });
 

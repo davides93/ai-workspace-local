@@ -319,6 +319,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
     let st = AppState { engine, agui: Default::default() };
     let api = Router::new()
         .route("/api/system", get(system))
+        .route("/api/system/telemetry", get(system_telemetry))
         .route("/api/events", get(workspace_events_sse))
         .route("/api/containers", get(containers))
         .route("/api/containers/computers/{agent}", get(agent_computer))
@@ -624,6 +625,9 @@ async fn method_not_allowed() -> Response {
 async fn system(State(s): State<AppState>, req: Request) -> ApiResult<SystemInfo> {
     // The pairing code is only shown to the device itself.
     ok(s.engine.system(is_local(&req)))
+}
+async fn system_telemetry(State(s): State<AppState>) -> ApiResult<aiw_core::api::SystemTelemetry> {
+    ok(s.engine.telemetry().await)
 }
 /// Docker/Podman of this computer, read-only. A paired phone reads it too: it only says whether the computer can host the
 /// agents' containers.
@@ -1249,6 +1253,10 @@ struct EditMessageBody {
     content: String,
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
 }
 async fn edit_message(
     State(s): State<AppState>,
@@ -1257,12 +1265,18 @@ async fn edit_message(
     Json(b): Json<EditMessageBody>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    ok(json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, Some(origin)).await?}))
+    ok(
+        json!({"run_id": s.engine.edit_message(&id, &mid, b.content, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}),
+    )
 }
 #[derive(Deserialize, Default)]
 struct ThinkingBody {
     #[serde(default)]
     thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
 }
 async fn regenerate_message(
     State(s): State<AppState>,
@@ -1271,8 +1285,8 @@ async fn regenerate_message(
     body: Option<Json<ThinkingBody>>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    let thinking = body.and_then(|b| b.0.thinking);
-    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, thinking, Some(origin)).await?}))
+    let b = body.map(|b| b.0).unwrap_or_default();
+    ok(json!({"run_id": s.engine.regenerate_message(&id, &mid, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}))
 }
 async fn retry_run(
     State(s): State<AppState>,
@@ -1281,8 +1295,8 @@ async fn retry_run(
     body: Option<Json<ThinkingBody>>,
 ) -> ApiResult<Value> {
     let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
-    let thinking = body.and_then(|b| b.0.thinking);
-    ok(json!({"run_id": s.engine.retry_run(&id, thinking, Some(origin)).await?}))
+    let b = body.map(|b| b.0).unwrap_or_default();
+    ok(json!({"run_id": s.engine.retry_run(&id, b.thinking, b.web_search, b.knowledge_collections, Some(origin)).await?}))
 }
 async fn message_versions(
     State(s): State<AppState>,
@@ -1652,22 +1666,22 @@ async fn run_events_sse(
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let after = q.after.or_else(|| headers.get("last-event-id").and_then(|h| h.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok()));
     let rx = s.engine.subscribe();
-    let full = s.engine.run_events(&id);
-    let last_seq = full.last().map(|e| e.seq as i64).unwrap_or(-1);
-    // An unknown run has nothing to wait for: close the stream instead of keeping it open forever.
-    let finished = full.iter().any(|e| e.event.event.is_terminal()) || (full.is_empty() && s.engine.run_done(&id));
+    let from_seq = after.map_or(0, |a| a.saturating_add(1));
+    let (replay, done) = s.engine.run_events_from(&id, from_seq);
+    let next_seq = replay.last().map_or(from_seq, |e| e.seq.saturating_add(1));
+    // An unknown or already-finished run has nothing to wait for: close the stream instead of keeping it open forever.
+    let finished = done || replay.iter().any(|e| e.event.event.is_terminal());
     let to_event = |ev: &aiw_core::events::TimedEvent, seq: u64| {
         Event::default().id(seq.to_string()).data(serde_json::to_string(ev).unwrap_or_default())
     };
-    let replay_stream =
-        stream::iter(full.iter().filter(|e| after.is_none_or(|a| e.seq > a)).map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
+    let replay_stream = stream::iter(replay.iter().map(|e| Ok(to_event(&e.event, e.seq))).collect::<Vec<_>>());
     let run_id = id.clone();
     let live = tokio_stream::wrappers::BroadcastStream::new(rx)
         .filter_map(move |m| {
             let run_id = run_id.clone();
             async move {
                 match m {
-                    Ok(m) if m.run_id == run_id && (m.seq as i64) > last_seq => Some(m),
+                    Ok(m) if m.run_id == run_id && m.seq >= next_seq => Some(m),
                     _ => None,
                 }
             }

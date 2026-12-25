@@ -294,7 +294,8 @@ run_self_test_suite() {
 self_test() {
   local tmpdir
   tmpdir="$(mktemp -d)"
-  trap "rm -rf -- '$tmpdir'" EXIT
+  self_test_tmpdir="$tmpdir"
+  trap '[ -n "${self_test_tmpdir:-}" ] && rm -rf -- "$self_test_tmpdir"' EXIT
 
   cat >"$tmpdir/good.yml" <<'YAML'
 name: Good
