@@ -2,6 +2,7 @@
 
 ## Non rilasciato
 
+- **Accessibilità del selettore documenti nel composer.** Quando il selettore delle raccolte si apre esternamente (per esempio dalla chat vuota), il focus entra automaticamente nell'elenco o nel pulsante «Gestisci documenti» senza che il campo di testo lo riprenda; `Shift+Tab` chiude il popover quando il focus esce dal dialogo e il pulsante di rimozione dei chip rispetta la dimensione minima di 24×24 px (40×40 px su schermi touch).
 - **Chat semplice: nessun avviso di pausa quando l'automazione è spenta.** `ProactiveStrip` non mostra più i banner di batteria, orari di silenzio o budget giornaliero quando `proactive.level` è `off` e non ci sono lavori in background aperti, routine in pausa o workflow pianificati attivi; gli avvisi reali (`workflow_skipped_reason`, kill switch, riepiloghi, proposte, lavori o routine in pausa) e `AutomationSafetyBar` restano invariati.
 
 ## 0.5.0-beta.18 - pre-release
