@@ -54,7 +54,7 @@ use aiw_core::config::LayeredConfig;
 use aiw_core::paths::DataDirs;
 use aiw_core::sealed::{is_sealed, SecretCodec, SecretRead};
 use envelope::Key;
-pub use keystore::{os_keystore, KeyRead, KeyStore, MemoryKeyStore, NoKeyStore, OS_KEYSTORE_BUILT};
+pub use keystore::{os_keystore, KeyRead, KeyStore, MemoryKeyStore, NoKeyStore};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, RwLock};
 
