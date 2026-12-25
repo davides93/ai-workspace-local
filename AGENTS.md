@@ -47,6 +47,13 @@ Live guardrail scans against the repository:
 bash scripts/ci/check-workflow-pins.sh
 bash scripts/ci/check-dockerfile-pins.sh
 bash scripts/ci/check-workflow-timeouts.sh
+### Workflow and release tool pins (`workflow-pins` job)
+
+```sh
+bash scripts/ci/check-workflow-pins.sh
+bash scripts/ci/check-dockerfile-pins.sh
+bash scripts/ci/check-release-tool-pins.sh --self-test
+bash scripts/ci/check-release-tool-pins.sh
 ```
 
 ### Rust (`core` job)

@@ -27,12 +27,13 @@ function Get-PEMachine([string]$path) {
   } finally { $fs.Dispose() }
 }
 
+$fetchScript = Join-Path $PSScriptRoot 'fetch-verified-binary.ps1'
+
 if ($Step -eq 'rust') {
   if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
-    Write-Host 'rustup not found: installing the arm64 rustup-init'
+    Write-Host 'rustup not found: installing pinned arm64 rustup-init'
     $exe = Join-Path $env:RUNNER_TEMP 'rustup-init.exe'
-    & curl.exe --fail --silent --show-error --location --retry 3 --connect-timeout 30 -o $exe 'https://win.rustup.rs/aarch64'
-    if ($LASTEXITCODE -ne 0) { throw 'could not download rustup-init for aarch64' }
+    & $fetchScript -Tool 'rustup-init-windows-arm64' -Destination $exe
     & $exe -y --default-toolchain none --profile minimal
     if ($LASTEXITCODE -ne 0) { throw "rustup-init exited with $LASTEXITCODE" }
     Add-ToPath (Join-Path $env:USERPROFILE '.cargo\bin')
@@ -43,15 +44,10 @@ if ($Step -eq 'rust') {
   $candidates += 'C:\Program Files\LLVM\bin\libclang.dll', 'C:\LLVM-woa64\bin\libclang.dll'
   $native = $candidates | Where-Object { (Test-Path $_) -and ((Get-PEMachine $_) -eq 0xAA64) } | Select-Object -First 1
   if (-not $native) {
-    # Official arm64-native LLVM installer (the "woa64" build), pinned.
-    $version = '19.1.7'
-    $installer = Join-Path $env:RUNNER_TEMP "LLVM-$version-woa64.exe"
-    $url = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/LLVM-$version-woa64.exe"
-    Write-Host "No arm64 libclang.dll found: installing LLVM $version (woa64) from $url"
-    & curl.exe --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 900 -o $installer $url
-    if ($LASTEXITCODE -ne 0) { throw 'could not download the LLVM woa64 installer' }
-    $bytes = [IO.File]::ReadAllBytes($installer)
-    if (-not ($bytes.Length -gt 10MB -and $bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A)) { throw 'the LLVM download is not a Windows executable' }
+    # Official arm64-native LLVM installer (the "woa64" build), pinned and SHA-256 verified via scripts/ci/release-tools.json.
+    $installer = Join-Path $env:RUNNER_TEMP 'LLVM-woa64.exe'
+    Write-Host 'No arm64 libclang.dll found: installing pinned LLVM (woa64)'
+    & $fetchScript -Tool 'llvm-windows-arm64' -Destination $installer
     # NSIS installer: /D must be the last argument and unquoted.
     $p = Start-Process -FilePath $installer -ArgumentList @('/S', '/D=C:\LLVM-woa64') -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "the LLVM installer exited with $($p.ExitCode)" }
@@ -67,9 +63,10 @@ if ($Step -eq 'rust') {
 if ($Step -eq 'tools') {
   $missing = @('cmake', 'ninja') | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
   if ($missing) {
-    Write-Host "Missing from the image: $($missing -join ', '): installing the pip wheels"
-    & python -m pip install --user --disable-pip-version-check $missing
-    if ($LASTEXITCODE -ne 0) { throw "pip could not install: $($missing -join ', ')" }
+    $requirements = Join-Path $PSScriptRoot 'requirements-windows-arm64.txt'
+    Write-Host "Missing from the image: $($missing -join ', '): installing hash-pinned pip wheels from $requirements"
+    & python -m pip install --user --disable-pip-version-check --require-hashes -r $requirements
+    if ($LASTEXITCODE -ne 0) { throw "pip could not install pinned tools from $requirements" }
     $scripts = (& python -c "import sysconfig; print(sysconfig.get_path('scripts', 'nt_user'))").Trim()
     Add-ToPath $scripts
   }
