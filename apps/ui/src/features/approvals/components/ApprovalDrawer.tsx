@@ -39,7 +39,7 @@ export function ApprovalDrawer({ items, onClose }: { items: ApprovalRequest[]; o
 
   const { listRef, fallbackRef, markRemoved, clearRemoved } = useListRemovalFocus<HTMLDivElement, HTMLDivElement>(
     items.length,
-    "[data-approval-card]",
+    { selector: "[data-approval-card]" },
   );
   const live = useLiveAnnouncement();
   const pendingArrowFocusRef = useRef<number | null>(null);

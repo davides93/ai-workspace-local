@@ -8,6 +8,7 @@ import { useConfig } from "../../features/settings/api";
 import type { AgentProfile } from "../../shared/api/types";
 import { t, t as tr } from "../../shared/i18n";
 import { simpleAgentId } from "../../shared/lib/agents";
+import { useSelectedAgent } from "../../shared/lib/selectedAgent";
 import { setTheme } from "../../shared/lib/theme";
 import type { UiMode } from "../../shared/lib/uiMode";
 import { groupLabel, routeLabel, visibleRoutes } from "../navigation";
@@ -20,6 +21,8 @@ import { type Command, splitKeywords } from "./commands";
 export interface CommandDeps {
   mode: UiMode;
   agents: AgentProfile[] | undefined;
+  /** Active assistant chosen in the chat sidebar (honored before mode defaults). */
+  selectedAgent?: string | null;
   /** `agent.default` of the configuration. */
   configuredAgent: unknown;
   /** Creates a session with the agent and opens it. */
@@ -63,10 +66,12 @@ export function buildCommands(d: CommandDeps): Command[] {
       keywords: splitKeywords(t("shell.cmd_new_session_kw")),
       run: () => {
         const list = d.agents ?? [];
+        const chosen = d.selectedAgent && list.some((a) => a.id === d.selectedAgent) ? d.selectedAgent : undefined;
         const agentId =
-          mode === "simple"
+          chosen ??
+          (mode === "simple"
             ? simpleAgentId(list, d.configuredAgent)
-            : (list.find((a) => a.id === "operator") ?? list[0])?.id;
+            : (list.find((a) => a.id === "operator") ?? list[0])?.id);
         if (!agentId) return d.go(mode === "simple" ? "/chat" : "/agents");
         d.newSession(agentId);
       },
@@ -167,12 +172,14 @@ export function useCommands(onKill: () => void): Command[] {
   const createSession = useCreateSession();
   const refresh = useRefreshRuntimes();
   const [mode, setMode] = useUiMode();
+  const [selectedAgent] = useSelectedAgent();
   const configuredAgent = config.data?.effective["agent.default"];
   return useMemo(
     () =>
       buildCommands({
         mode,
         agents: agents.data,
+        selectedAgent,
         configuredAgent,
         setMode,
         go: (to) => navigate(to),
@@ -190,6 +197,6 @@ export function useCommands(onKill: () => void): Command[] {
           if (!/^#\/chat(\/|\?|$)/.test(location.hash)) navigate("/chat");
         },
       }),
-    [agents.data, configuredAgent, createSession, refresh, onKill, mode, setMode],
+    [agents.data, selectedAgent, configuredAgent, createSession, refresh, onKill, mode, setMode],
   );
 }

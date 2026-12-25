@@ -39,13 +39,20 @@ export function useRuntimeAction(handled = false) {
   const qc = useQueryClient();
   return useMutation({
     meta: { handled },
-    mutationFn: (v: { runtime: RuntimeInfo; action: "start" | "stop"; model?: string }) =>
+    mutationFn: (v: { runtime: RuntimeInfo; action: "start" | "stop" | "unload"; model?: string }) =>
       api.runtimeAction(v.runtime.id, v.action, v.model ? { model: v.model } : undefined),
     onSuccess: (_r, v) => {
       toast(
         v.model
           ? t("runtimes.avviato_con", { name: v.runtime.name, model: v.model })
-          : t(v.action === "start" ? "runtimes.started_name" : "runtimes.stopped_name", { name: v.runtime.name }),
+          : t(
+              v.action === "start"
+                ? "runtimes.started_name"
+                : v.action === "unload"
+                  ? "common.runtime_unloaded"
+                  : "runtimes.stopped_name",
+              { name: v.runtime.name },
+            ),
       );
       void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
     },
