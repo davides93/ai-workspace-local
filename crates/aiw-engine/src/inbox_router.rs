@@ -47,16 +47,6 @@ fn keyword_similarity_tokens(q_unique: &HashSet<&str>, candidate_text: &str) -> 
     (0.65 * recall + 0.35 * dice).clamp(0.0, 1.0)
 }
 
-/// Fast, deterministic keyword similarity in `[0.0, 1.0]` between an incoming prompt and a candidate thread's text.
-pub fn keyword_similarity(prompt: &str, candidate_text: &str) -> f32 {
-    let q_words = memory::tokenize(prompt);
-    if q_words.is_empty() {
-        return 0.0;
-    }
-    let q_unique: HashSet<&str> = q_words.iter().map(String::as_str).collect();
-    keyword_similarity_tokens(&q_unique, candidate_text)
-}
-
 /// Builds a concise, single-line rolling summary from the latest exchange in a thread.
 pub fn compact_summary(messages: &[ChatMessage]) -> Option<String> {
     let source = messages
@@ -323,8 +313,13 @@ mod tests {
         assert_eq!(infer_topic("Fix test parser GGUF"), ("code-tests".into(), "Code & Tests".into()));
         assert_eq!(infer_topic("Prenota la sala riunioni per giovedì"), ("email-calendar".into(), "Email & Calendar".into()));
 
-        let high = keyword_similarity("Ordina i PDF in Downloads per anno", "Riordino PDF in Downloads 7 PDF trovati");
-        let low = keyword_similarity("Confronta i preventivi dei fornitori", "Riordino PDF in Downloads 7 PDF trovati");
+        let high_words = memory::tokenize("Ordina i PDF in Downloads per anno");
+        let high_tokens: HashSet<&str> = high_words.iter().map(String::as_str).collect();
+        let high = keyword_similarity_tokens(&high_tokens, "Riordino PDF in Downloads 7 PDF trovati");
+
+        let low_words = memory::tokenize("Confronta i preventivi dei fornitori");
+        let low_tokens: HashSet<&str> = low_words.iter().map(String::as_str).collect();
+        let low = keyword_similarity_tokens(&low_tokens, "Riordino PDF in Downloads 7 PDF trovati");
         assert!(high >= MIN_KEYWORD_SIMILARITY, "expected high similarity, got {high}");
         assert!(low < MIN_KEYWORD_SIMILARITY, "expected low similarity, got {low}");
     }
@@ -652,7 +647,7 @@ mod tests {
         let prompt = "Ordina i PDF in Downloads per data";
         let q_words = memory::tokenize(prompt);
         let q_unique: HashSet<&str> = q_words.iter().map(String::as_str).collect();
-        assert_eq!(keyword_similarity_tokens(&q_unique, &corpus_new), keyword_similarity(prompt, &corpus_old));
+        assert_eq!(keyword_similarity_tokens(&q_unique, &corpus_new), keyword_similarity_tokens(&q_unique, &corpus_old));
 
         // last_user_message_id matches full-history reverse scan even with trailing assistant/tool messages.
         let expected_last_user = full_msgs.iter().rev().find(|m| m.role == "user").map(|m| m.id.clone());

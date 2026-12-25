@@ -182,7 +182,7 @@ export function Field({
   const isRequired = Boolean(required);
 
   return (
-    <FieldContext.Provider
+    <FieldContext
       value={{ controlId, labelId, hintId, errorId, describedBy, invalid: isInvalid, required: isRequired }}
     >
       <div className={cx("field", className)}>
@@ -198,7 +198,7 @@ export function Field({
         )}
         {hasError && <FieldError id={inlineErrorId} message={error} />}
       </div>
-    </FieldContext.Provider>
+    </FieldContext>
   );
 }
 
