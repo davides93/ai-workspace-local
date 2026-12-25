@@ -3,6 +3,8 @@
 ## Non rilasciato
 
 - **Impostazioni di caricamento per modello: quattro correzioni.** Il contesto salvato per un modello vale anche con il runtime automatico, con i profili automatici (`auto:<compito>`) e con il profilo di riserva; un contesto scritto nel profilo resta prioritario. Eliminando un modello si eliminano anche le sue impostazioni. Il contesto massimo è 1.048.576 sia nell’interfaccia sia sul server. Un runtime locale già avviato viene riavviato, quando è libero, se conserva un numero di thread (o un altro parametro di caricamento) chiesto da una richiesta precedente. Provato con test automatici; **non con un modello e un motore veri**.
+- **Accessibilità del selettore documenti nel composer.** Quando il selettore delle raccolte si apre esternamente (per esempio dalla chat vuota), il focus entra automaticamente nell'elenco o nel pulsante «Gestisci documenti» senza che il campo di testo lo riprenda; `Shift+Tab` chiude il popover quando il focus esce dal dialogo e il pulsante di rimozione dei chip rispetta la dimensione minima di 24×24 px (40×40 px su schermi touch).
+- **Chat semplice: nessun avviso di pausa quando l'automazione è spenta.** `ProactiveStrip` non mostra più i banner di batteria, orari di silenzio o budget giornaliero quando `proactive.level` è `off` e non ci sono lavori in background aperti, routine in pausa o workflow pianificati attivi; gli avvisi reali (`workflow_skipped_reason`, kill switch, riepiloghi, proposte, lavori o routine in pausa) e `AutomationSafetyBar` restano invariati.
 
 ## 0.5.0-beta.18 - pre-release
 

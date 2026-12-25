@@ -21,18 +21,24 @@ export function useModels() {
   return useQuery({ queryKey: qk.models.installed(), queryFn: () => api.models() });
 }
 
-export function useCatalog() {
+export function useCatalog(enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: qk.models.catalog(), queryFn: () => api.catalog() });
+  return useQuery({ queryKey: qk.models.catalog(), queryFn: () => api.catalog(), enabled, staleTime: 60_000 });
 }
 
 /**
  * The model adviser. An older server or another transport may not have the endpoint: the query then
  * fails (once, no retries) and callers fall back to what they computed before.
  */
-export function useRecommend() {
+export function useRecommend(enabled = true) {
   const api = useApi();
-  return useQuery({ queryKey: qk.models.recommend(), queryFn: () => api.recommend(), retry: false, staleTime: 60_000 });
+  return useQuery({
+    queryKey: qk.models.recommend(),
+    queryFn: () => api.recommend(),
+    enabled,
+    retry: false,
+    staleTime: 60_000,
+  });
 }
 
 /** The runtimes that can run `model` here, best first (the runtime router). Off while there is no model. */
