@@ -1,7 +1,8 @@
+import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { renderIn } from "../../../test-utils/render";
 import type { Item } from "../model/items";
-import { ConversationLog } from "./ConversationLog";
+import { ConversationLog, type ConversationLogHandle } from "./ConversationLog";
 
 // Which replies are marked cold (chat.css skips their layout) depends on the conversation as it was when it opened, not on how long
 // it is now: a row that turned cold while the reader was at the end would change height above the screen and the view would
@@ -65,5 +66,13 @@ describe("ConversationLog: rows far from the end", () => {
     const log = getByRole("log", { name: "Conversazione" });
     expect(log).toHaveAttribute("tabindex", "0");
     expect(log).toHaveAttribute("aria-live", "off");
+  });
+
+  it("exposes scrollToBottom via the ref prop", () => {
+    const ref = createRef<ConversationLogHandle>();
+    renderIn(<ConversationLog ref={ref} {...props} items={items(5)} sessionKey="s1" />);
+    expect(ref.current).not.toBeNull();
+    expect(typeof ref.current?.scrollToBottom).toBe("function");
+    expect(() => ref.current?.scrollToBottom()).not.toThrow();
   });
 });

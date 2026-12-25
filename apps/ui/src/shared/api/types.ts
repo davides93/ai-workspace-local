@@ -221,6 +221,8 @@ export interface TtsStatus {
   engine: "system" | "piper" | "openai";
   /** A neural engine can speak. */
   neural: boolean;
+  /** True when the resolved active neural TTS backend targets a non-loopback (remote) host. */
+  remote: boolean;
   backend: string | null;
   /** Why a neural engine is not available, or what to do to enable it. */
   detail: string | null;
