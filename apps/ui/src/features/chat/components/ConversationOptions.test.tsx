@@ -585,6 +585,8 @@ describe("ConversationOptions", () => {
           status: undefined,
           supported: true,
           available: true,
+          hasSession: true,
+          canConvo: true,
           dictation: "off",
           convo: "off",
           level: 0,

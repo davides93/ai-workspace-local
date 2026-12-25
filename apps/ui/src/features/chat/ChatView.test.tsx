@@ -398,8 +398,17 @@ describe("chat, Developer interface", () => {
     expect(await within(nav).findByRole("button", { name: /^Riordino PDF in Downloads/ })).toBeInTheDocument();
   });
 
-  it("sends a drafted message in a linked branch while a run is active", async () => {
-    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+  it("sends a drafted message in a linked branch while a run is active in developer mode, and hides branching in simple mode", async () => {
+    const simpleApp = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    await simpleApp.user.type(box(), "Ordina i PDF in Downloads{Enter}");
+    expect(await screen.findByRole("button", { name: "Ferma" }, { timeout: SLOW })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Chiedi in un nuovo branch" })).toBeNull();
+    const simpleHash = location.hash;
+    await simpleApp.user.type(box(), "Nota durante lo streaming{Enter}");
+    expect(location.hash).toBe(simpleHash);
+    simpleApp.unmount();
+
+    const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "developer" });
     await user.type(box(), "Ordina i PDF in Downloads{Enter}");
     expect(await screen.findByRole("button", { name: "Ferma" }, { timeout: SLOW })).toBeInTheDocument();
     expect(box()).toBeEnabled();

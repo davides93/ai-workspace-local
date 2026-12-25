@@ -171,7 +171,10 @@ export const chatIt = {
   "chat.worktree_3": "Worktree:",
   "chat.ragionamento_2": "Ragionamento:",
   "chat.esc": "Esc",
+  "chat.ctrl": "Ctrl",
   "chat.risposta_in_corso_per_fermarla": "Risposta in corso · {kbd} per fermarla",
+  "chat.risposta_in_corso_branch":
+    "Risposta in corso · {kbd} per fermarla · {kbd2}+{kbd3} per chiedere in un nuovo branch",
   "chat.invio": "Invio",
   "chat.maiusc": "Maiusc",
   "chat.per_inviare_per_andare_a": "{kbd} per inviare · {kbd2}+{kbd3} per andare a capo",
@@ -434,6 +437,7 @@ export const chatIt = {
   "chat.scegli_raccolta": "Scegli una raccolta",
   "chat.nessuna_raccolta_trovata": "Nessuna raccolta salvata.",
   "chat.gestisci_documenti": "Gestisci documenti",
+  "chat.fatto": "Fatto",
   "chat.contesto_raccolte_prefisso": "[Documenti: {names}]",
   "chat.segreto_avviso_cloud_masked":
     "Sembra una chiave o un token. Il mascheramento locale lo oscurerà prima dell'invio al cloud, oppure usa il campo protetto.",

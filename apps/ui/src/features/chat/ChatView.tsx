@@ -1760,7 +1760,7 @@ export function ChatView() {
               knowledge={composerKnowledge}
               draftKey={draftKey}
               onSend={send}
-              onBranchSend={openId && !isTemporary ? sendInNewBranch : undefined}
+              onBranchSend={!simple && openId && !isTemporary ? sendInNewBranch : undefined}
               onStop={conv.compareRunning ? conv.stopAllCompares : conv.stop}
               running={anyRunning}
               waitingPrompt={conv.hasOpenPrompt}

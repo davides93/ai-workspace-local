@@ -155,6 +155,7 @@ export const Composer = memo(function Composer({
   const kbBtnRef = useRef<HTMLButtonElement>(null);
   const kbListRef = useRef<HTMLUListElement>(null);
   const kbManageRef = useRef<HTMLButtonElement>(null);
+  const kbDoneRef = useRef<HTMLButtonElement>(null);
   const kbOpenerRef = useRef<"button" | "hash" | "external" | null>(null);
   const wasKbOpen = useRef(false);
   const hintId = useId();
@@ -281,7 +282,7 @@ export const Composer = memo(function Composer({
       }
       if (kbOpenerRef.current !== "hash") {
         if (totalKbOptions > 0) kbListRef.current?.focus({ preventScroll: true });
-        else kbManageRef.current?.focus({ preventScroll: true });
+        else (kbManageRef.current ?? kbDoneRef.current)?.focus({ preventScroll: true });
       }
     }
     wasKbOpen.current = kbOpen;
@@ -308,10 +309,10 @@ export const Composer = memo(function Composer({
       if (!knowledge.selected.some((s) => s.id === col.id)) {
         knowledge.onToggle(col);
       }
+      closeKb("textarea");
     } else {
       knowledge.onToggle(col);
     }
-    closeKb("textarea");
   };
 
   const chooseHashUrl = (url: string) => {
@@ -642,33 +643,43 @@ export const Composer = memo(function Composer({
                   closeKb("opener");
                   return;
                 }
-                if (e.key === "ArrowDown" && totalKbOptions > 0) {
-                  e.preventDefault();
-                  setKbActiveIndex((i) => (i + 1) % totalKbOptions);
-                  return;
-                }
-                if (e.key === "ArrowUp" && totalKbOptions > 0) {
-                  e.preventDefault();
-                  setKbActiveIndex((i) => (i - 1 + totalKbOptions) % totalKbOptions);
-                  return;
-                }
-                if (
-                  (e.key === "Enter" || e.key === "Tab") &&
-                  !e.shiftKey &&
-                  !e.ctrlKey &&
-                  !e.metaKey &&
-                  !e.altKey &&
-                  totalKbOptions > 0
-                ) {
-                  e.preventDefault();
-                  activateKbIndex(clampedActiveIndex);
-                  return;
+                if (isHashCombobox) {
+                  if (e.key === "ArrowDown" && totalKbOptions > 0) {
+                    e.preventDefault();
+                    setKbActiveIndex((i) => (i + 1) % totalKbOptions);
+                    return;
+                  }
+                  if (e.key === "ArrowUp" && totalKbOptions > 0) {
+                    e.preventDefault();
+                    setKbActiveIndex((i) => (i - 1 + totalKbOptions) % totalKbOptions);
+                    return;
+                  }
+                  if (
+                    (e.key === "Enter" || e.key === "Tab") &&
+                    !e.shiftKey &&
+                    !e.ctrlKey &&
+                    !e.metaKey &&
+                    !e.altKey &&
+                    totalKbOptions > 0
+                  ) {
+                    e.preventDefault();
+                    activateKbIndex(clampedActiveIndex);
+                    return;
+                  }
                 }
               }
-              if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+                if (canBranchSend) {
+                  e.preventDefault();
+                  if (kbOpen) setKbOpen(false);
+                  onBranchSend?.(value);
+                }
+              } else if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
-                if (canSend) onSend(value);
-                else if (running && canBranchSend) onBranchSend?.(value);
+                if (canSend) {
+                  if (kbOpen) setKbOpen(false);
+                  onSend(value);
+                }
               } else if (e.key === "Escape" && running && !converse) {
                 e.preventDefault();
                 onStop();
@@ -690,20 +701,32 @@ export const Composer = memo(function Composer({
                   style={voice.dictation === "rec" ? ({ "--mic-level": voice.level } as CSSProperties) : undefined}
                   onClick={voice.toggleDictation}
                 >
-                  {voice.dictation === "rec" ? t("chat.dettatura_ferma") : t("chat.dettatura_detta")}
+                  {voice.dictation === "busy"
+                    ? t("chat.trascrivo")
+                    : voice.dictation === "rec"
+                      ? t("chat.dettatura_ferma")
+                      : t("chat.dettatura_detta")}
                 </Button>
               ) : (
                 <IconButton
                   icon={voice.dictation === "busy" ? "more" : "mic"}
                   className={`ws-mic ${voice.dictation}`}
-                  aria-label={voice.dictation === "rec" ? t("chat.ferma_la_dettatura") : t("chat.detta_il_messaggio")}
+                  aria-label={
+                    voice.dictation === "busy"
+                      ? t("chat.trascrivo")
+                      : voice.dictation === "rec"
+                        ? t("chat.ferma_la_dettatura")
+                        : t("chat.detta_il_messaggio")
+                  }
                   aria-pressed={voice.dictation === "rec"}
                   title={
                     !voice.available
                       ? t("chat.voce_non_disponibile", { p: voice.status?.detail ?? "" })
-                      : voice.dictation === "rec"
-                        ? t("chat.ferma_la_dettatura")
-                        : t("chat.detta", { p: voice.status?.backend ?? "trascrizione locale" })
+                      : voice.dictation === "busy"
+                        ? t("chat.trascrivo")
+                        : voice.dictation === "rec"
+                          ? t("chat.ferma_la_dettatura")
+                          : t("chat.detta", { p: voice.status?.backend ?? "trascrizione locale" })
                   }
                   disabled={disabled || voice.dictation === "busy" || converse}
                   style={voice.dictation === "rec" ? ({ "--mic-level": voice.level } as CSSProperties) : undefined}
@@ -717,9 +740,15 @@ export const Composer = memo(function Composer({
                   aria-label={converse ? t("chat.termina_la_conversazione_a_voce") : t("chat.conversazione_a_voce")}
                   aria-pressed={converse}
                   title={
-                    converse ? t("chat.termina_la_conversazione_a_voce_2") : t("chat.conversazione_a_voce_parli_l")
+                    converse
+                      ? t("chat.termina_la_conversazione_a_voce_2")
+                      : !voice.available
+                        ? t("chat.voce_non_disponibile", { p: voice.status?.detail ?? "" })
+                        : voice.hasSession === false || (!voice.canConvo && !running)
+                          ? t("chat.apri_o_crea_una_sessione")
+                          : t("chat.conversazione_a_voce_parli_l")
                   }
-                  disabled={disabled || voice.dictation !== "off"}
+                  disabled={disabled || voice.dictation !== "off" || (!converse && !voice.canConvo)}
                   onClick={voice.toggleConvo}
                 />
               )}
@@ -732,6 +761,7 @@ export const Composer = memo(function Composer({
               className="ws-branch-send"
               onClick={() => onBranchSend(value)}
               disabled={!canBranchSend}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
               title={t("chat.chiedi_in_nuovo_branch")}
             >
               <span className="ws-branch-send-label">{t("chat.chiedi_in_nuovo_branch")}</span>
@@ -761,7 +791,7 @@ export const Composer = memo(function Composer({
                 closeKb("opener");
                 return;
               }
-              if (e.target === kbManageRef.current || totalKbOptions === 0) return;
+              if (e.target === kbManageRef.current || e.target === kbDoneRef.current || totalKbOptions === 0) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setKbActiveIndex((i) => (i + 1) % totalKbOptions);
@@ -840,20 +870,33 @@ export const Composer = memo(function Composer({
                 })}
               </ul>
             )}
-            {knowledge.onManage && (
+            {(knowledge.onManage || !hashMatch) && (
               <div className="ws-kb-popover-foot">
-                <button
-                  ref={kbManageRef}
-                  type="button"
-                  className="ws-kb-popover-manage"
-                  onClick={() => {
-                    setKbOpen(false);
-                    knowledge.onManage?.();
-                  }}
-                >
-                  <Icon name="folder" size={14} />
-                  <span>{t("chat.gestisci_documenti")}</span>
-                </button>
+                {knowledge.onManage && (
+                  <button
+                    ref={kbManageRef}
+                    type="button"
+                    className="ws-kb-popover-manage"
+                    onClick={() => {
+                      setKbOpen(false);
+                      knowledge.onManage?.();
+                    }}
+                  >
+                    <Icon name="folder" size={14} />
+                    <span>{t("chat.gestisci_documenti")}</span>
+                  </button>
+                )}
+                {!hashMatch && (
+                  <Button
+                    ref={kbDoneRef}
+                    variant="primary"
+                    size="sm"
+                    className="ws-kb-popover-done"
+                    onClick={() => closeKb("opener")}
+                  >
+                    {t("chat.fatto")}
+                  </Button>
+                )}
               </div>
             )}
           </div>
@@ -952,7 +995,17 @@ export const Composer = memo(function Composer({
           ))}
         <span id={hintId} className={simple ? "sr-only" : "ws-composer-hint"}>
           {running ? (
-            <>{trNode("chat.risposta_in_corso_per_fermarla", { kbd: <kbd>{tr("chat.esc")}</kbd> })}</>
+            !waitingPrompt && onBranchSend ? (
+              <>
+                {trNode("chat.risposta_in_corso_branch", {
+                  kbd: <kbd>{tr("chat.esc")}</kbd>,
+                  kbd2: <kbd>{tr("chat.ctrl")}</kbd>,
+                  kbd3: <kbd>{tr("chat.invio")}</kbd>,
+                })}
+              </>
+            ) : (
+              <>{trNode("chat.risposta_in_corso_per_fermarla", { kbd: <kbd>{tr("chat.esc")}</kbd> })}</>
+            )
           ) : (
             <>
               {trNode("chat.per_inviare_per_andare_a", {
