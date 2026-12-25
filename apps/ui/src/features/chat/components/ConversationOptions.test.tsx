@@ -419,4 +419,36 @@ describe("ConversationOptions", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: t("chat.salva_come_assistente") })).toBeNull());
     expect(screen.getByRole("button", { name: t("chat.ripristina_predefiniti") })).toBeInTheDocument();
   });
+
+  it("shows accurate privacy notices for local_only and strict_privacy web search locks", () => {
+    setLanguageSetting("en");
+    const { rerender } = renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "local_only" }}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Local only mode");
+
+    rerender(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        webSearch={{ value: "auto", onChange: vi.fn(), privacyLocked: true, lockReason: "strict_privacy" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toBeDisabled();
+    expect(screen.getByLabelText(t("chat.opz_ricerca_web"))).toHaveValue("off");
+    expect(screen.getByTestId("conv-web-search-privacy-notice")).toHaveTextContent("Strict privacy mode");
+  });
 });

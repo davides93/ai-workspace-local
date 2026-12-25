@@ -2571,7 +2571,7 @@ export class MockTransport implements Transport {
     messageId: string,
     content: string,
     thinking?: ThinkingMode,
-    _webSearch?: WebSearchMode,
+    webSearch?: WebSearchMode,
     _knowledgeCollections?: string[],
   ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
@@ -2586,6 +2586,7 @@ export class MockTransport implements Transport {
     msgs.splice(idx + 1);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, content, "edit");
     return { run_id: runId };
   }
@@ -2594,7 +2595,7 @@ export class MockTransport implements Transport {
     sessionId: string,
     messageId: string,
     thinking?: ThinkingMode,
-    _webSearch?: WebSearchMode,
+    webSearch?: WebSearchMode,
     _knowledgeCollections?: string[],
   ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
@@ -2610,6 +2611,7 @@ export class MockTransport implements Transport {
     msgs.splice(anchorIdx + 1);
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, anchor.content, "regenerate");
     return { run_id: runId };
   }
@@ -2617,7 +2619,7 @@ export class MockTransport implements Transport {
   async retryRun(
     sessionId: string,
     thinking?: ThinkingMode,
-    _webSearch?: WebSearchMode,
+    webSearch?: WebSearchMode,
     _knowledgeCollections?: string[],
   ) {
     const s = sessions.find((x) => x.id === sessionId);
@@ -2637,6 +2639,7 @@ export class MockTransport implements Transport {
     s.last_status = "running";
     const runId = nid("run");
     this.runThinking.push({ runId, thinking });
+    this.runWebSearch.push({ runId, webSearch });
     void this.versionedReply(runId, sessionId, anchor.content, "retry");
     return { run_id: runId };
   }

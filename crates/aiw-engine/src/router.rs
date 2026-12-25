@@ -1731,20 +1731,21 @@ pub(crate) async fn build_routed(plan: &RoutePlan, env: Arc<RouteEnv>) -> Result
 }
 
 impl crate::Engine {
-    /// The per-run web search choice actually applied: `on` counts as `off` when the session routes
-    /// «Solo locale» or the workspace privacy is `strict` (web search sends the query off the device).
-    /// `on` never grants the tool by itself either: the agent must already list `web_search`.
+    /// The per-run web search choice actually applied: `on`, `auto`, and `None` all coerce to `off`
+    /// when the session routes «Solo locale», cloud models are blocked, or workspace privacy is `strict`
+    /// (web search sends the query off the device). `on` never grants the tool by itself either: the
+    /// agent must already list `web_search`.
     pub(crate) fn effective_web_search(
         &self,
-        session_id: &str,
+        session_id: Option<&str>,
         requested: Option<aiw_core::api::WebSearchMode>,
     ) -> Option<aiw_core::api::WebSearchMode> {
         use aiw_core::api::WebSearchMode;
-        if requested != Some(WebSearchMode::On) {
-            return requested;
+        if requested == Some(WebSearchMode::Off) {
+            return Some(WebSearchMode::Off);
         }
         let strict = self.privacy_defaults().mode == aiw_runtimes::PrivacyMode::Strict;
-        if strict || self.routing_mode_for_session(Some(session_id)) == RoutingMode::LocalOnly {
+        if strict || !self.allow_cloud_models() || self.routing_mode_for_session(session_id) == RoutingMode::LocalOnly {
             return Some(WebSearchMode::Off);
         }
         requested

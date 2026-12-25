@@ -606,4 +606,30 @@ describe("Composer web search toggle", () => {
     expect(btn).toHaveAttribute("aria-pressed", "false");
     expect(btn).toHaveAttribute("title", "Ricerca web disattivata in Solo locale");
   });
+
+  it("locks the developer mode web search selector to off with the privacy reason tooltip", () => {
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple={false}
+        webSearch={{
+          value: "auto",
+          onChange: vi.fn(),
+          disabled: true,
+          disabledReason: "Ricerca web disattivata in modalità privacy «Rigorosa».",
+        }}
+      />,
+    );
+    const select = screen.getByRole("combobox", { name: "Ricerca web" });
+    expect(select).toBeDisabled();
+    expect(select).toHaveValue("off");
+    expect(select.closest("label")).toHaveAttribute("title", "Ricerca web disattivata in modalità privacy «Rigorosa».");
+  });
 });

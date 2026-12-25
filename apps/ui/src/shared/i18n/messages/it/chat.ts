@@ -581,8 +581,15 @@ export const chatIt = {
   "chat.ricerca_web_auto": "Attiva la ricerca web per questa chat",
   "chat.ricerca_web_spenta": "Ricerca web spenta per questa chat (clicca per attivarla)",
   "chat.ricerca_web_disabilitata": "Ricerca web disattivata nelle impostazioni globali o in «Solo locale».",
+  "chat.ricerca_web_disabilitata_provider": "Ricerca web disattivata nelle impostazioni globali.",
+  "chat.ricerca_web_disabilitata_local_only": "Ricerca web disattivata in modalità «Solo locale».",
+  "chat.ricerca_web_disabilitata_strict": "Ricerca web disattivata in modalità privacy «Rigorosa».",
   "chat.opz_ricerca_web": "Ricerca web",
   "chat.opz_ricerca_web_bloccata": "La ricerca web è spenta nelle impostazioni globali. Per riattivarla vai in {link}.",
+  "chat.opz_ricerca_web_bloccata_local_only":
+    "La ricerca web è bloccata in modalità «Solo locale». Per cambiarla vai in {link}.",
+  "chat.opz_ricerca_web_bloccata_strict":
+    "La ricerca web è bloccata con la privacy «Rigorosa». Per cambiarla vai in {link}.",
   "chat.opz_ricerca_web_privacy_link": "Impostazioni privacy",
   "chat.stream_reconnecting": "Connessione interrotta. Riconnessione in corso…",
   "chat.stream_disconnected": "Connessione persa. Impossibile ricevere aggiornamenti.",

@@ -110,7 +110,7 @@ import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./
 import { describeRunError, lastRunNotice } from "./model/runNotice";
 import { resolveOpenSession } from "./model/sessions";
 import { forgetThinkingChoice, setThinkingChoice } from "./model/thinkingChoice";
-import { forgetWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
+import { forgetWebSearchChoice, getWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
 import {
   consumePendingTemporaryChat,
   hasTemporaryChatParam,
@@ -343,7 +343,21 @@ export function ChatView() {
   const [thinking, setThinking] = useThinking(openId, profile?.params.thinking);
   const [webSearch, setWebSearch] = useWebSearch(openId);
   const searchProviderOff = config.data?.effective["search.provider"] === "off";
-  const activeWebSearch = searchProviderOff || webSearch === "auto" ? undefined : webSearch;
+  const cloudBlocked = isCloudModelsBlocked(config.data);
+  const strictPrivacy = cloudMaskingMode(config.data?.effective) === "strict";
+  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
+  const routingCeiling = chatRoutingCeiling(config.data);
+  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
+  const routingOverridden = active?.routing_mode !== undefined;
+  const webSearchLockReason: "provider_off" | "strict_privacy" | "local_only" | undefined = searchProviderOff
+    ? "provider_off"
+    : strictPrivacy
+      ? "strict_privacy"
+      : cloudBlocked || effectiveChatRouting === "local_only"
+        ? "local_only"
+        : undefined;
+  const webSearchLocked = webSearchLockReason !== undefined;
+  const activeWebSearch = webSearchLocked || webSearch === "auto" ? undefined : webSearch;
   const conv = useConversation(openId, {
     onGone: gone,
     thinking: reasons ? thinking : undefined,
@@ -1080,10 +1094,12 @@ export function ChatView() {
   latestSessionOpsRef.current = { branchSession, createSession, pinSession, archiveSession, openId, showArchived };
 
   const branchFrom = useCallback((sessionId: string, opts?: BranchSessionInput) => {
+    const sourceWebSearch = getWebSearchChoice(sessionId);
     latestSessionOpsRef.current.branchSession.mutate(
       { id: sessionId, ...opts },
       {
         onSuccess: (child) => {
+          if (sourceWebSearch && sourceWebSearch !== "auto") setWebSearchChoice(child.id, sourceWebSearch);
           setSearchQuery("");
           setDebouncedQuery("");
           navigate(chatPath(child.id));
@@ -1262,12 +1278,7 @@ export function ChatView() {
   const activeRuntimeId = conv.runState.runtime ?? (profile?.runtime_id !== "auto" ? profile?.runtime_id : undefined);
   const activeRuntime = activeRuntimeId ? runtimes.data?.find((r) => r.id === activeRuntimeId) : undefined;
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
-  const cloudBlocked = isCloudModelsBlocked(config.data);
   const privacySummary = config.data?.effective ? cloudPrivacySummary(config.data.effective) : undefined;
-  const workspaceRoutingDefault = effectiveRoutingMode(config.data);
-  const routingCeiling = chatRoutingCeiling(config.data);
-  const effectiveChatRouting = effectiveRoutingMode(config.data, active?.routing_mode);
-  const routingOverridden = active?.routing_mode !== undefined;
   const routing: "local" | "hybrid" | "cloud" | undefined = profile
     ? activeRuntime && isExternalRuntime(activeRuntime)
       ? "cloud"
@@ -1365,15 +1376,22 @@ export function ChatView() {
     () => (reasons ? { value: thinking, onChange: setThinking } : undefined),
     [reasons, thinking, setThinking],
   );
-  const webSearchDisabledReason = tr("chat.ricerca_web_disabilitata");
+  const webSearchDisabledReason =
+    webSearchLockReason === "strict_privacy"
+      ? tr("chat.ricerca_web_disabilitata_strict")
+      : webSearchLockReason === "local_only"
+        ? tr("chat.ricerca_web_disabilitata_local_only")
+        : webSearchLockReason === "provider_off"
+          ? tr("chat.ricerca_web_disabilitata_provider")
+          : tr("chat.ricerca_web_disabilitata");
   const composerWebSearch = useMemo(
     () => ({
       value: webSearch,
       onChange: setWebSearch,
-      disabled: searchProviderOff,
+      disabled: webSearchLocked,
       disabledReason: webSearchDisabledReason,
     }),
-    [webSearch, setWebSearch, searchProviderOff, webSearchDisabledReason],
+    [webSearch, setWebSearch, webSearchLocked, webSearchDisabledReason],
   );
   const anyRunning = conv.running || conv.compareRunning;
   const headerCompare = useMemo(
@@ -1781,7 +1799,12 @@ export function ChatView() {
               compactAt={compactAt}
               memoryFit={memoryFitNotice(profileModel)}
               thinking={reasons ? { value: thinking, onChange: setThinking } : undefined}
-              webSearch={{ value: webSearch, onChange: setWebSearch, privacyLocked: searchProviderOff }}
+              webSearch={{
+                value: webSearch,
+                onChange: setWebSearch,
+                privacyLocked: webSearchLocked,
+                lockReason: webSearchLockReason,
+              }}
               voice={voice}
               models={profiles.data}
               chosenProfile={active?.profile}

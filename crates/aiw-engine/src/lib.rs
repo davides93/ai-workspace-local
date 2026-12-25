@@ -3000,7 +3000,7 @@ impl Engine {
 
     /// Snapshots the target assistant turn, truncates from that turn's assistant output onward,
     /// invalidates any stale compaction checkpoint, and re-runs the preceding user prompt with its
-    /// original attachments and thinking mode.
+    /// original attachments, thinking mode, and web search mode.
     pub async fn regenerate_message(
         &self,
         session_id: &str,
@@ -4370,7 +4370,7 @@ impl Engine {
         run_input.history_seqs = history_seqs;
         run_input.user_msg_seq = user_msg_seq;
         run_input.thinking = mode;
-        run_input.web_search = self.effective_web_search(session_id, web_search);
+        run_input.web_search = self.effective_web_search(Some(session_id), web_search);
         run_input.response_format = effective_response_format;
         let turn_knowledge: Vec<String> = {
             let mut seen = HashSet::new();
