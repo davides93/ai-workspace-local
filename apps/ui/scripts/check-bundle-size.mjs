@@ -135,6 +135,10 @@ for (const [dir, budget] of Object.entries(budgets.builds)) {
         `${dir}: lazy overlay CSS selector(s) leaked into entry index-*.css: ${leakedSelectors.join(", ")}`,
       );
     }
+    const katexChunks = m.relFiles.filter((f) => /^katex-.+\.js$/i.test(path.basename(f)));
+    if (katexChunks.length > 1) {
+      problems.push(`${dir}: duplicate KaTeX chunks emitted in production build: ${katexChunks.join(", ")}`);
+    }
   }
 }
 if (problems.length > 0) {
