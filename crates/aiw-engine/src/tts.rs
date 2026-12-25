@@ -19,6 +19,9 @@
 use crate::Engine;
 use aiw_core::api::{LocalModel, TtsStatus, TtsVoice};
 use aiw_core::{Error, Result};
+use aiw_runtimes::privacy::{PrivacyMasker, REDACTED_SECRET};
+use aiw_runtimes::{is_loopback_endpoint, PrivacyMode};
+use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +69,19 @@ pub struct Server {
     pub model: String,
 }
 
+/// Returns `true` when the configured speech server targets a non-loopback host (fail-closed).
+pub fn is_remote_tts_server(server: &Server) -> bool {
+    !is_loopback_endpoint(&server.base)
+}
+
+/// Replaces raw privacy masker tokens (`[REDACTED:SECRET]`, `«PII:EMAIL_1»`, …) with a concise
+/// spoken-safe label so remote speech servers do not read placeholder symbols aloud.
+pub fn spoken_safe_masked_text(text: &str) -> String {
+    static PII_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"«PII:[A-Z_]+_\d+»").unwrap());
+    let replaced = text.replace(REDACTED_SECRET, "redacted");
+    PII_PLACEHOLDER.replace_all(&replaced, "redacted").into_owned()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum TtsChoice {
     Piper {
@@ -89,6 +105,8 @@ pub struct TtsEnv<'a> {
     /// `voice.tts.voice`: language → voice id.
     pub picks: &'a Map<String, Value>,
     pub server: Option<&'a Server>,
+    /// Whether routing and cloud privacy policy permit sending text to a non-loopback speech server.
+    pub allow_remote: bool,
 }
 
 /// Language code of a voice id (`it_IT-paola-medium`, `en-us-lessac`) or `None`.
@@ -215,11 +233,20 @@ pub fn choose_tts(env: &TtsEnv, lang: Option<&str>, explicit_voice: Option<&str>
             .unwrap_or_else(|| default_server_voice(lang).to_string());
         Ok(TtsChoice::OpenAi { server: s.clone(), voice })
     };
+    let auto_server = || -> std::result::Result<TtsChoice, String> {
+        let choice = server()?;
+        if let TtsChoice::OpenAi { server: ref s, .. } = choice {
+            if is_remote_tts_server(s) && !env.allow_remote {
+                return Err("il server remoto della voce è bloccato dalle impostazioni di privacy".into());
+            }
+        }
+        Ok(choice)
+    };
     match env.setting {
         "system" => Ok(TtsChoice::System),
         "piper" => piper(),
         "openai" => server(),
-        _ => Ok(piper().or_else(|_| server()).unwrap_or(TtsChoice::System)),
+        _ => Ok(piper().or_else(|_| auto_server()).unwrap_or(TtsChoice::System)),
     }
 }
 
@@ -233,6 +260,9 @@ fn why_not_neural(env: &TtsEnv, lang: Option<&str>) -> Option<String> {
             match (env.setting, piper) {
                 ("piper", e) => e,
                 (_, Some(p)) if env.server.is_none() => Some(format!("{p}; in alternativa indica un server della voce")),
+                (_, Some(p)) if env.server.is_some_and(|s| is_remote_tts_server(s) && !env.allow_remote) => {
+                    Some(format!("{p}; il server remoto della voce è bloccato dalle impostazioni di privacy"))
+                }
                 _ => None,
             }
         }
@@ -415,6 +445,7 @@ struct Gathered {
     voices: Vec<PiperVoice>,
     picks: Map<String, Value>,
     server: Option<Server>,
+    allow_remote: bool,
     speed: f64,
     language: Option<String>,
 }
@@ -427,6 +458,7 @@ impl Gathered {
             voices: &self.voices,
             picks: &self.picks,
             server: self.server.as_ref(),
+            allow_remote: self.allow_remote,
         }
     }
 }
@@ -449,17 +481,53 @@ fn piper_voices(models: &[LocalModel]) -> Vec<PiperVoice> {
 }
 
 impl Engine {
+    /// Enforces `routing.mode` and `privacy.allow_cloud_models` for an OpenAI-compatible speech
+    /// server. Loopback hosts remain allowed in `local_only` mode; non-loopback hosts fail closed
+    /// under `local_only`, `privacy.allow_cloud_models = false`, and non-interactive `hybrid_ask`.
+    pub(crate) fn ensure_tts_server_allowed(&self, server: &Server) -> Result<()> {
+        if !is_remote_tts_server(server) {
+            return Ok(());
+        }
+        let mode = self.routing_mode();
+        if !self.allow_cloud_models() || !mode.allows_remote() {
+            return Err(self.cloud_egress_blocked_error("openai"));
+        }
+        if mode.requires_confirmation() {
+            return Err(self.remote_confirmation_unavailable_error("openai"));
+        }
+        Ok(())
+    }
+
+    /// Prepares `text` for speech synthesis: for non-loopback servers when privacy masking is
+    /// enabled (`Mask` or `Strict`), masks known vault secrets, credentials, and structured PII
+    /// via [`PrivacyMasker`] and replaces placeholder tokens with spoken-safe labels.
+    pub(crate) fn prepare_tts_text(&self, text: &str, remote: bool) -> String {
+        if !remote {
+            return text.to_string();
+        }
+        let mode = self.privacy_defaults().mode;
+        if mode == PrivacyMode::Off {
+            return text.to_string();
+        }
+        let mut masker = PrivacyMasker::new(self.known_secrets(), mode == PrivacyMode::Strict);
+        let masked = masker.mask_text(text);
+        spoken_safe_masked_text(&masked)
+    }
+
     fn tts_gather(&self) -> Gathered {
         let cfg = self.config().effective;
         let setting = text_of(&cfg, "voice.tts.engine").unwrap_or("auto").to_string();
         let server = text_of(&cfg, "voice.tts.server_url")
             .map(|u| Server { base: u.to_string(), model: text_of(&cfg, "voice.tts.server_model").unwrap_or("kokoro").to_string() });
+        let mode = self.routing_mode();
+        let allow_remote = self.allow_cloud_models() && mode.allows_remote() && !mode.requires_confirmation();
         Gathered {
             setting,
             piper_bin: self.0.runtimes.binary_for("piper"),
             voices: piper_voices(&self.0.models.read().unwrap()),
             picks: cfg.get("voice.tts.voice").and_then(Value::as_object).cloned().unwrap_or_default(),
             server,
+            allow_remote,
             speed: cfg.get("voice.tts.speed").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.5, 2.0),
             language: cfg.get("voice.language").and_then(Value::as_str).and_then(language_code),
         }
@@ -470,14 +538,20 @@ impl Engine {
         let g = self.tts_gather();
         let env = g.env();
         let lang = g.language.as_deref();
-        let choice = choose_tts(&env, lang, None);
-        let (engine, neural, backend) = match &choice {
-            Ok(TtsChoice::Piper { voice, .. }) => ("piper", true, Some(format!("Piper · {}", voice.id))),
-            Ok(TtsChoice::OpenAi { server, voice }) => ("openai", true, Some(format!("{} · {voice}", server.base))),
-            _ => ("system", false, None),
+        let choice = choose_tts(&env, lang, None).and_then(|c| match &c {
+            TtsChoice::OpenAi { server, .. } => self.ensure_tts_server_allowed(server).map(|()| c).map_err(|e| e.to_string()),
+            _ => Ok(c),
+        });
+        let (engine, neural, remote, backend) = match &choice {
+            Ok(TtsChoice::Piper { voice, .. }) => ("piper", true, false, Some(format!("Piper · {}", voice.id))),
+            Ok(TtsChoice::OpenAi { server, voice }) => {
+                ("openai", true, is_remote_tts_server(server), Some(format!("{} · {voice}", server.base)))
+            }
+            _ => ("system", false, false, None),
         };
         let piper_ready = g.piper_bin.is_some() && g.setting != "system" && g.setting != "openai";
-        let server_ready = g.server.is_some() && g.setting != "system" && g.setting != "piper";
+        let server_blocked = g.server.as_ref().is_some_and(|s| self.ensure_tts_server_allowed(s).is_err());
+        let server_ready = g.server.is_some() && !server_blocked && g.setting != "system" && g.setting != "piper";
         let mut voices: Vec<TtsVoice> = Vec::new();
         let mut languages: Vec<String> = Vec::new();
         let mut picks: BTreeMap<String, String> = BTreeMap::new();
@@ -489,7 +563,7 @@ impl Engine {
                 }
             }
         }
-        if server_ready || g.setting == "openai" {
+        if server_ready || (g.setting == "openai" && !server_blocked) {
             for (id, name, language) in SERVER_VOICES {
                 voices.push(TtsVoice { id: (*id).into(), name: (*name).into(), language: (*language).into(), engine: "openai".into() });
             }
@@ -502,7 +576,7 @@ impl Engine {
             // The voice that would speak `l` now.
             match choose_tts(&env, Some(&l), None) {
                 Ok(TtsChoice::Piper { voice, .. }) => picks.insert(l, voice.id),
-                Ok(TtsChoice::OpenAi { voice, .. }) => picks.insert(l, voice),
+                Ok(TtsChoice::OpenAi { server, voice }) if self.ensure_tts_server_allowed(&server).is_ok() => picks.insert(l, voice),
                 _ => None,
             };
         }
@@ -510,11 +584,12 @@ impl Engine {
             setting: g.setting.clone(),
             engine: engine.into(),
             neural,
+            remote,
             backend,
-            detail: if neural { None } else { why_not_neural(&env, lang) },
+            detail: if neural { None } else { choice.err().or_else(|| why_not_neural(&env, lang)) },
             voices,
             languages,
-            any_language: server_ready || (g.setting == "openai" && g.server.is_some()),
+            any_language: server_ready,
             picks,
             speed: g.speed,
             max_chars: MAX_CHARS,
@@ -541,11 +616,19 @@ impl Engine {
             .or_else(|| g.language.clone());
         let choice = choose_tts(&g.env(), lang.as_deref(), req.voice.as_deref())
             .map_err(|why| Error::Unsupported(format!("la voce neurale non è disponibile: {why}")))?;
+        let remote = match &choice {
+            TtsChoice::OpenAi { server, .. } => {
+                self.ensure_tts_server_allowed(server)?;
+                is_remote_tts_server(server)
+            }
+            _ => false,
+        };
         if choice == TtsChoice::System {
             return Err(Error::Unsupported("la voce neurale non è attiva: nessun motore installato, si usano le voci del sistema".into()));
         }
         let speed = req.speed.unwrap_or(g.speed).clamp(0.5, 2.0);
-        let sentences = split_sentences(text);
+        let prepared = self.prepare_tts_text(text, remote);
+        let sentences = split_sentences(&prepared);
         if sentences.is_empty() {
             return Err(Error::Invalid("nessun testo da leggere".into()));
         }
@@ -576,7 +659,145 @@ impl Engine {
         };
         let wav = join_wavs(&parts)?;
         let elapsed_ms = started.elapsed().as_millis() as u64;
-        tracing::info!(%backend, sentences = sentences.len(), elapsed_ms, "sintesi vocale completata");
+        tracing::info!(%backend, remote, sentences = sentences.len(), elapsed_ms, "sintesi vocale completata");
         Ok(SpeechAudio { wav, backend, elapsed_ms })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn test_engine() -> (Engine, tempfile::TempDir, tempfile::TempDir) {
+        let data = tempfile::tempdir().unwrap();
+        let ws = tempfile::tempdir().unwrap();
+        let e = Engine::new(crate::EngineOptions {
+            data_dir: Some(data.path().into()),
+            workspace_root: Some(ws.path().into()),
+            mode: "daemon".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        // Non-loopback RFC 5737 / reserved TLD endpoint (never contacted during blocked tests).
+        e.set_config("device", "voice.tts.server_url", json!("https://tts.example.invalid/v1")).unwrap();
+        (e, data, ws)
+    }
+
+    #[tokio::test]
+    async fn tts_enforces_routing_and_cloud_egress_policy() {
+        let (e, _data, _ws) = test_engine().await;
+        let cancel = CancellationToken::new();
+        let say = || SpeakRequest { text: "Ciao a tutti.".into(), language: Some("it".into()), ..Default::default() };
+
+        // 1. Default routing.mode = "local_only": auto must skip the remote TTS server and fall back to system.
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("system", false, false, false), "{st:?}");
+        assert!(st.detail.is_some(), "{st:?}");
+        assert!(matches!(e.speak(say(), &cancel).await, Err(Error::Unsupported(_))));
+
+        // Explicit openai under local_only is denied.
+        e.set_config("device", "voice.tts.engine", json!("openai")).unwrap();
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("system", false, false, false), "{st:?}");
+        assert!(st.detail.is_some(), "{st:?}");
+        assert!(e.speak(say(), &cancel).await.unwrap_err().is_denied());
+
+        // 2. routing.mode = "hybrid_auto" with privacy.allow_cloud_models = false still blocks remote TTS.
+        e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+        e.set_config("device", "voice.tts.engine", json!("auto")).unwrap();
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("system", false, false, false), "{st:?}");
+        assert!(matches!(e.speak(say(), &cancel).await, Err(Error::Unsupported(_))));
+
+        e.set_config("device", "voice.tts.engine", json!("openai")).unwrap();
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("system", false, false, false), "{st:?}");
+        assert!(e.speak(say(), &cancel).await.unwrap_err().is_denied());
+
+        // 3. routing.mode = "hybrid_ask" with allow_cloud_models = true fails closed without interactive confirm.
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+        e.set_config("device", "voice.tts.engine", json!("auto")).unwrap();
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("system", false, false, false), "{st:?}");
+        assert!(matches!(e.speak(say(), &cancel).await, Err(Error::Unsupported(_))));
+
+        e.set_config("device", "voice.tts.engine", json!("openai")).unwrap();
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("system", false, false, false), "{st:?}");
+        assert!(e.speak(say(), &cancel).await.unwrap_err().is_denied());
+
+        // 4. routing.mode = "hybrid_auto" with allow_cloud_models = true allows remote TTS and sets remote = true.
+        e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+        e.set_config("device", "voice.tts.engine", json!("auto")).unwrap();
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("openai", true, true, true), "{st:?}");
+
+        e.set_config("device", "voice.tts.engine", json!("openai")).unwrap();
+        let st = e.tts_status();
+        assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("openai", true, true, true), "{st:?}");
+    }
+
+    #[tokio::test]
+    async fn tts_allows_loopback_server_under_local_only() {
+        let (e, _data, _ws) = test_engine().await;
+        // Default routing.mode is local_only; loopback Kokoro must stay allowed and non-remote.
+        for url in ["http://localhost:8880", "http://127.0.0.1:8880", "http://sub.localhost:8880", "http://[::1]:8880"] {
+            e.set_config("device", "voice.tts.server_url", json!(url)).unwrap();
+            e.set_config("device", "voice.tts.engine", json!("auto")).unwrap();
+            let st = e.tts_status();
+            assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("openai", true, false, true), "{url}: {st:?}");
+            e.set_config("device", "voice.tts.engine", json!("openai")).unwrap();
+            let st = e.tts_status();
+            assert_eq!((st.engine.as_str(), st.neural, st.remote, st.any_language), ("openai", true, false, true), "{url}: {st:?}");
+        }
+
+        // Loopback payload bypasses masking overhead even when secrets/PII are present.
+        let mut openai = Map::new();
+        openai.insert("api_key".into(), json!("sk-vault-secret-loopback-9876543210"));
+        e.update_runtime_settings("remote-openai", openai).unwrap();
+        let text = "Contact alice@example.com with sk-vault-secret-loopback-9876543210.";
+        assert_eq!(e.prepare_tts_text(text, false), text);
+    }
+
+    #[tokio::test]
+    async fn tts_masks_secrets_and_pii_for_remote_server() {
+        let (e, _data, _ws) = test_engine().await;
+        let vault_secret = "sk-vault-secret-tts-998877665544";
+        let mut openai = Map::new();
+        openai.insert("api_key".into(), json!(vault_secret));
+        e.update_runtime_settings("remote-openai", openai).unwrap();
+
+        let sample = format!(
+            "Send the report to alice@example.com or call +1 (555) 234-5678, use key {vault_secret} and token ghp_1234567890abcdef1234567890abcdef1234."
+        );
+
+        // Mask mode (default): known vault secrets, credentials, and structured PII are replaced with spoken-safe "redacted".
+        e.set_config("global", "privacy.cloud_masking_mode", json!("mask")).unwrap();
+        let masked = e.prepare_tts_text(&sample, true);
+        assert!(!masked.contains(vault_secret), "vault secret leaked: {masked}");
+        assert!(!masked.contains("alice@example.com"), "email leaked: {masked}");
+        assert!(!masked.contains("234-5678"), "phone leaked: {masked}");
+        assert!(!masked.contains("ghp_1234567890abcdef1234567890abcdef1234"), "credential leaked: {masked}");
+        assert!(!masked.contains("[REDACTED:SECRET]"), "raw redaction token left in spoken text: {masked}");
+        assert!(!masked.contains("«PII:"), "raw PII placeholder left in spoken text: {masked}");
+        assert!(masked.contains("redacted"), "expected spoken-safe label: {masked}");
+
+        // Strict mode: also masks all secrets, credentials, and PII into spoken-safe labels.
+        e.set_config("global", "privacy.cloud_masking_mode", json!("strict")).unwrap();
+        let strict = e.prepare_tts_text(&sample, true);
+        assert!(!strict.contains(vault_secret), "vault secret leaked: {strict}");
+        assert!(!strict.contains("alice@example.com"), "email leaked: {strict}");
+        assert!(!strict.contains("ghp_1234567890abcdef1234567890abcdef1234"), "credential leaked: {strict}");
+        assert!(!strict.contains("[REDACTED:SECRET]"), "raw redaction token left in spoken text: {strict}");
+        assert!(!strict.contains("«PII:"), "raw PII placeholder left in spoken text: {strict}");
+        assert!(strict.contains("redacted"), "expected spoken-safe label: {strict}");
+
+        // Off mode: passes through unchanged.
+        e.set_config("global", "privacy.cloud_masking_mode", json!("off")).unwrap();
+        assert_eq!(e.prepare_tts_text(&sample, true), sample);
     }
 }
