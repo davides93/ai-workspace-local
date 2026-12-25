@@ -22,10 +22,6 @@ on:
         required: true
         type: string
 
-concurrency:
-  group: docker-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 
@@ -37,6 +33,10 @@ jobs:
   build:
     name: ${{ matrix.image }} (${{ matrix.arch }})
     if: ${{ github.event_name == 'pull_request' || inputs.tag == '' }}
+    # Cancel superseded PR builds per image/arch leg; dry-run dispatches use a unique run_id group.
+    concurrency:
+      group: docker-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || github.run_id }}-${{ matrix.image }}-${{ matrix.arch }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -138,6 +138,13 @@ jobs:
       fail-fast: false
       matrix:
         image: [aiw, aiw-agent-computer]
+    # Serialize mutable channel tag updates (:beta / :latest) per image across workflow_dispatch
+    # and workflow_call without cancelling sibling matrix legs. Note: GitHub Actions allows at most
+    # 1 running and 1 pending job per concurrency group; if 3 publishes for the same image and
+    # channel overlap, the middle pending run is dropped.
+    concurrency:
+      group: docker-manifest-${{ matrix.image }}-${{ contains(inputs.tag, '-') && 'beta' || 'latest' }}
+      cancel-in-progress: false
     steps:
       - name: Scarica digest amd64
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
