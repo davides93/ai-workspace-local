@@ -3,6 +3,8 @@
 ## Non rilasciato
 
 - **Sintesi vocale remota regolata da routing e privacy.** Un server `voice.tts.server_url` non loopback viene bloccato in `local_only`, con `privacy.allow_cloud_models = false` o in `hybrid_ask` (ripiego locale in modalità `auto`, `Error::Denied` in modalità `openai`), mentre gli endpoint loopback (es. Kokoro su `localhost`) restano consentiti senza mascheramento. Verso server remoti consentiti (`hybrid_auto`), segreti del vault e PII strutturate vengono mascherati sul dispositivo con etichette pronunciabili prima dell'invio; con `privacy.cloud_masking_mode = off` il testo parte invece in chiaro. `TtsStatus` espone `remote` e il pulsante «Leggi ad alta voce» mostra un indicatore cloud e dice se il testo è mascherato o in chiaro.
+- **Accessibilità del selettore documenti nel composer.** Quando il selettore delle raccolte si apre esternamente (per esempio dalla chat vuota), il focus entra automaticamente nell'elenco o nel pulsante «Gestisci documenti» senza che il campo di testo lo riprenda; `Shift+Tab` chiude il popover quando il focus esce dal dialogo e il pulsante di rimozione dei chip rispetta la dimensione minima di 24×24 px (40×40 px su schermi touch).
+- **Chat semplice: nessun avviso di pausa quando l'automazione è spenta.** `ProactiveStrip` non mostra più i banner di batteria, orari di silenzio o budget giornaliero quando `proactive.level` è `off` e non ci sono lavori in background aperti, routine in pausa o workflow pianificati attivi; gli avvisi reali (`workflow_skipped_reason`, kill switch, riepiloghi, proposte, lavori o routine in pausa) e `AutomationSafetyBar` restano invariati.
 
 ## 0.5.0-beta.18 - pre-release
 
@@ -24,7 +26,6 @@
 - **Prestazioni.** Le esecuzioni concluse non restano più in memoria, gli allegati grandi non bloccano le altre richieste e l'esportazione delle tracce legge meno dati.
 - **Sviluppo.** Biome per lint e formato dell'interfaccia, con hook pre-commit facoltativo e controllo in CI; rimosse API Rust inutilizzate. Build store 5020.
 - Provato con test automatici e interfaccia dimostrativa; **non provato su un dispositivo reale né con un modello locale attivo**.
->>>>>>> origin/main
 
 ## 0.5.0-beta.17 - pre-release
 

@@ -16,9 +16,9 @@ export function FormSections({
   headingLevel?: 2 | 3;
 }) {
   return (
-    <SectionLevel.Provider value={headingLevel}>
+    <SectionLevel value={headingLevel}>
       <div className={cx("form-sections", className)}>{children}</div>
-    </SectionLevel.Provider>
+    </SectionLevel>
   );
 }
 
