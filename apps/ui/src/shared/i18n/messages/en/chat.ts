@@ -519,6 +519,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.prompts_slash_footer": "Enter to insert · Esc to close",
   "chat.prompts_vars_dialog_title": "Fill prompt variables",
   "chat.prompts_vars_required": "Fill in {name} before inserting.",
+  "chat.prompts_field_required": "Fill in {field} before saving.",
   "chat.prompts_vars_insert": "Insert",
   "chat.prompts_mcp_badge": "MCP",
   "chat.prompts_pinned_heading": "Pinned prompts",

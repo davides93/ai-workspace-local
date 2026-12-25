@@ -522,6 +522,7 @@ export const chatIt = {
   "chat.prompts_slash_footer": "Invio per inserire · Esc per chiudere",
   "chat.prompts_vars_dialog_title": "Compila le variabili del prompt",
   "chat.prompts_vars_required": "Compila «{name}» prima di inserire.",
+  "chat.prompts_field_required": "Compila «{field}» prima di salvare.",
   "chat.prompts_vars_insert": "Inserisci",
   "chat.prompts_mcp_badge": "MCP",
   "chat.prompts_pinned_heading": "Prompt fissati",

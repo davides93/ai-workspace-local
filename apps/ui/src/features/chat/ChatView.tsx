@@ -87,7 +87,7 @@ import { type ChatActions, ChatActionsContext } from "./ChatActions";
 import { ChatEmpty } from "./components/ChatEmpty";
 import { BROWSER_BUTTON_ID, ChatHeader } from "./components/ChatHeader";
 import { CitationDrawer } from "./components/CitationDrawer";
-import { Composer } from "./components/Composer";
+import { Composer, PROMPTS_BUTTON_ID } from "./components/Composer";
 import { ConversationLog, type ConversationLogHandle } from "./components/ConversationLog";
 import { ConversationOptions } from "./components/ConversationOptions";
 import { DownloadsStrip } from "./components/DownloadsStrip";
@@ -456,6 +456,18 @@ export function ChatView() {
       panel.show();
     } else panel.toggle();
   }, [browserShown, promptsOpen, mode, panel]);
+  const closePrompts = useCallback(() => {
+    setPromptsOpen(false);
+    // Restore focus to the Prompts toggle button (or composer fallback) when the inline panel unmounts.
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body) {
+        (document.getElementById(PROMPTS_BUTTON_ID) ?? document.getElementById("composer"))?.focus({
+          preventScroll: true,
+        });
+      }
+    });
+  }, []);
   const togglePrompts = useCallback(() => {
     setPromptsOpen((was) => {
       const next = !was;
@@ -1824,7 +1836,7 @@ export function ChatView() {
               prompts={savedPrompts.data ?? []}
               draftKey={draftKey}
               onInsert={(p) => pickSavedPrompt(p)}
-              onClose={() => setPromptsOpen(false)}
+              onClose={closePrompts}
             />
           )}
           {browserShown && (

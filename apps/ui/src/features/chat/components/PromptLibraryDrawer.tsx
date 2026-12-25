@@ -2,10 +2,15 @@ import { memo, useMemo, useState } from "react";
 import type { SavedPrompt } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { toast } from "../../../shared/lib/toast";
-import { Button, Dialog, Drawer, Field, Icon, IconButton, Input, Textarea } from "../../../shared/ui";
+import { Button, Dialog, Drawer, Field, FieldError, Icon, IconButton, Input, Textarea } from "../../../shared/ui";
 import { useCreatePrompt, useDeletePrompt, useUpdatePrompt } from "../api";
 import { extractPromptVariables, slugifyPromptTitle } from "../model/prompts";
 import { type InspectorMode, useDraft } from "../useLayout";
+
+/** Id of the Prompt Library panel/drawer: referenced by `aria-controls` on the composer Prompts button. */
+export const PROMPTS_PANEL_ID = "ws-prompts-panel";
+
+type PromptEditorField = "title" | "slug" | "body";
 
 interface EditorState {
   mode: "create" | "edit";
@@ -21,12 +26,23 @@ interface EditorState {
 
 function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClose: () => void }) {
   const [form, setForm] = useState<EditorState>(initial);
-  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<PromptEditorField, string>>>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const createPrompt = useCreatePrompt();
   const updatePrompt = useUpdatePrompt();
   const busy = createPrompt.isPending || updatePrompt.isPending;
 
   const detectedVars = useMemo(() => extractPromptVariables(form.body), [form.body]);
+
+  const clearFieldError = (...fields: PromptEditorField[]) => {
+    setFieldErrors((prev) => {
+      if (!fields.some((f) => prev[f])) return prev;
+      const next = { ...prev };
+      for (const f of fields) delete next[f];
+      return next;
+    });
+    if (submitError) setSubmitError(null);
+  };
 
   const submit = async () => {
     const slug = form.slug.trim().replace(/^\//, "");
@@ -38,7 +54,20 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
       .map((s) => s.trim())
       .filter(Boolean);
 
-    setError(null);
+    const nextErrors: Partial<Record<PromptEditorField, string>> = {};
+    if (!title) nextErrors.title = t("chat.prompts_field_required", { field: t("chat.prompts_field_title") });
+    if (!slug) nextErrors.slug = t("chat.prompts_field_required", { field: t("chat.prompts_field_slug") });
+    if (!body) nextErrors.body = t("chat.prompts_field_required", { field: t("chat.prompts_field_body") });
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setSubmitError(null);
+      const firstInvalidId = nextErrors.title ? "prompt-title" : nextErrors.slug ? "prompt-slug" : "prompt-body";
+      document.getElementById(firstInvalidId)?.focus();
+      return;
+    }
+
+    setFieldErrors({});
+    setSubmitError(null);
     try {
       if (form.mode === "create") {
         await createPrompt.mutateAsync({ slug, title, description, body, tags, pinned: form.pinned });
@@ -51,7 +80,7 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
       toast(t("chat.prompts_saved"));
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setSubmitError(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -77,32 +106,39 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
         }}
         noValidate
       >
-        <Field label={`${t("chat.prompts_field_title")} *`} htmlFor="prompt-title">
+        <Field label={t("chat.prompts_field_title")} required htmlFor="prompt-title" error={fieldErrors.title}>
           <Input
             id="prompt-title"
             data-autofocus=""
             value={form.title}
             onChange={(e) => {
               const title = e.target.value;
+              const autoSlug = form.mode === "create" && !form.slugTouched ? slugifyPromptTitle(title) : form.slug;
               setForm((prev) => ({
                 ...prev,
                 title,
                 slug: prev.mode === "create" && !prev.slugTouched ? slugifyPromptTitle(title) : prev.slug,
               }));
+              clearFieldError(...(autoSlug ? (["title", "slug"] as const) : (["title"] as const)));
             }}
           />
         </Field>
         <Field
-          label={`${t("chat.prompts_field_slug")} *`}
+          label={t("chat.prompts_field_slug")}
+          required
           htmlFor="prompt-slug"
           hint={t("chat.prompts_field_slug_hint")}
+          error={fieldErrors.slug}
         >
           <Input
             id="prompt-slug"
             className="mono"
             value={form.slug}
             placeholder="summarize"
-            onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value, slugTouched: true }))}
+            onChange={(e) => {
+              setForm((prev) => ({ ...prev, slug: e.target.value, slugTouched: true }));
+              clearFieldError("slug");
+            }}
           />
         </Field>
         <Field label={t("chat.prompts_field_description")} htmlFor="prompt-desc">
@@ -113,15 +149,20 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
           />
         </Field>
         <Field
-          label={`${t("chat.prompts_field_body")} *`}
+          label={t("chat.prompts_field_body")}
+          required
           htmlFor="prompt-body"
           hint={t("chat.prompts_field_body_hint")}
+          error={fieldErrors.body}
         >
           <Textarea
             id="prompt-body"
             rows={5}
             value={form.body}
-            onChange={(e) => setForm((prev) => ({ ...prev, body: e.target.value }))}
+            onChange={(e) => {
+              setForm((prev) => ({ ...prev, body: e.target.value }));
+              clearFieldError("body");
+            }}
           />
         </Field>
         {detectedVars.length > 0 && (
@@ -147,11 +188,7 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
           />
           <span>{t("chat.prompts_field_pinned")}</span>
         </label>
-        {error && (
-          <span className="field-error" role="alert">
-            {error}
-          </span>
-        )}
+        <FieldError message={submitError} />
       </form>
     </Dialog>
   );
@@ -296,6 +333,7 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
         ) : (
           filtered.map((p) => {
             const vars = extractPromptVariables(p.body);
+            const titleId = `prompt-title-${p.id}`;
             return (
               <article key={p.id} className="ws-prompt-card">
                 <div className="ws-prompt-card-top">
@@ -304,7 +342,9 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
                       /{p.slug}
                       {p.pinned && <Icon name="pin" size={12} className="ws-prompt-pin-icon" />}
                     </span>
-                    <span className="ws-prompt-card-title">{p.title}</span>
+                    <span id={titleId} className="ws-prompt-card-title">
+                      {p.title}
+                    </span>
                     {p.description && <span className="ws-prompt-card-desc">{p.description}</span>}
                   </button>
                   <div className="ws-prompt-card-actions">
@@ -313,6 +353,8 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
                       size={14}
                       className={p.pinned ? "is-pinned" : undefined}
                       aria-label={p.pinned ? t("chat.prompts_unpin") : t("chat.prompts_pin")}
+                      aria-describedby={titleId}
+                      aria-pressed={p.pinned}
                       title={p.pinned ? t("chat.prompts_unpin") : t("chat.prompts_pin")}
                       onClick={() => togglePin(p)}
                     />
@@ -320,6 +362,7 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
                       icon="edit"
                       size={14}
                       aria-label={t("chat.prompts_edit")}
+                      aria-describedby={titleId}
                       title={t("chat.prompts_edit")}
                       onClick={() => openEdit(p)}
                     />
@@ -327,6 +370,7 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
                       icon="copy"
                       size={14}
                       aria-label={t("chat.prompts_duplicate")}
+                      aria-describedby={titleId}
                       title={t("chat.prompts_duplicate")}
                       onClick={() => void duplicate(p)}
                     />
@@ -334,6 +378,7 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
                       icon="trash"
                       size={14}
                       aria-label={t("chat.prompts_delete")}
+                      aria-describedby={titleId}
                       title={t("chat.prompts_delete")}
                       onClick={() => remove(p)}
                     />
@@ -362,7 +407,7 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
 
   if (mode === "inline") {
     return (
-      <aside className="ws-prompts-panel" aria-label={t("chat.prompts_drawer_title")}>
+      <aside id={PROMPTS_PANEL_ID} className="ws-prompts-panel" aria-label={t("chat.prompts_drawer_title")}>
         <header className="ws-prompts-head">
           <h2>{t("chat.prompts_drawer_title")}</h2>
           <div className="ws-prompts-head-actions">
@@ -378,7 +423,7 @@ export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
   }
 
   return (
-    <Drawer title={t("chat.prompts_drawer_title")} onClose={onClose}>
+    <Drawer id={PROMPTS_PANEL_ID} title={t("chat.prompts_drawer_title")} onClose={onClose}>
       {content}
     </Drawer>
   );

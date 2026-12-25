@@ -219,8 +219,8 @@ describe("HarnessVersions", () => {
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Active version conflict");
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThan(callsBefore));
 
-    // Confirm again to verify 403 error also renders inline.
-    await user.click(within(dialog).getByRole("button", { name: "Activate v1" }));
+    // Confirm again to verify 403 error also renders inline: after a failure the button offers a retry.
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("Owner scope required");
 
     // Close and verify unbound harness discloses archive-only impact.
