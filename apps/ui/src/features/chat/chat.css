@@ -430,7 +430,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 22px max(18px, env(safe-area-inset-right, 0px)) 22px max(18px, env(safe-area-inset-left, 0px));
+  padding: 22px max(18px, env(safe-area-inset-right, 0px)) var(--space-8) max(18px, env(safe-area-inset-left, 0px));
 }
 .ws-log:focus-visible {
   outline-offset: -3px;
@@ -441,7 +441,7 @@
   margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-7);
 }
 .ws-msg {
   display: flex;
@@ -453,15 +453,6 @@
 .ws-msg.ws-user {
   align-items: flex-end;
   position: relative;
-}
-.ws-msg-tools-user {
-  left: auto;
-  right: 0;
-}
-.ws-user:hover .ws-msg-tools-user,
-.ws-user:focus-within .ws-msg-tools-user {
-  opacity: 1;
-  pointer-events: auto;
 }
 .ws-bubble-user {
   max-width: min(92%, 640px);
@@ -541,7 +532,7 @@
   position: absolute;
   left: -4px;
   top: 100%;
-  margin-top: -4px;
+  margin-top: 0;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -549,6 +540,10 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--dur-fast) var(--ease);
+}
+.ws-msg-tools.ws-msg-tools-user {
+  left: auto;
+  right: 0;
 }
 .ws-msg-tools .icon-btn {
   width: 28px;
@@ -601,10 +596,15 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.ws-user:hover .ws-msg-tools-user,
+.ws-user:focus-within .ws-msg-tools-user,
 .ws-assistant:hover .ws-msg-tools,
 .ws-assistant:focus-within .ws-msg-tools {
   opacity: 1;
   pointer-events: auto;
+}
+.ws-msg:focus-within .ws-msg-tools {
+  z-index: 1;
 }
 @media (pointer: coarse) {
   .ws-msg-tools {
@@ -2303,7 +2303,7 @@ button.ws-note-link {
   }
   .ws-log {
     padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
-    padding-block: var(--space-4) var(--space-6);
+    padding-block: var(--space-4) var(--space-8);
   }
   .ws-composer {
     padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
