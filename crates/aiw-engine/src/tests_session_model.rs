@@ -501,7 +501,7 @@ async fn turn_versions_end_to_end_edit_regenerate_activate_and_current() {
     let user_id = initial_msgs[0].id.clone();
 
     // Edit the user prompt -> archives v1, live tail is unarchived "current" (index 2).
-    let r2 = e.edit_message(&s.id, &user_id, "Domanda 1 modificata".into(), None, None).await.unwrap();
+    let r2 = e.edit_message(&s.id, &user_id, "Domanda 1 modificata".into(), None, None, vec![], None).await.unwrap();
     wait_finished(&e, &r2).await;
 
     let map_after_edit = e.session_versions(&s.id).unwrap();
@@ -518,7 +518,7 @@ async fn turn_versions_end_to_end_edit_regenerate_activate_and_current() {
     let assistant_id = after_edit_msgs[1].id.clone();
     assert_eq!(map_after_edit.get(&assistant_id), Some(info_edit));
 
-    let r3 = e.regenerate_message(&s.id, &assistant_id, None, None).await.unwrap();
+    let r3 = e.regenerate_message(&s.id, &assistant_id, None, None, vec![], None).await.unwrap();
     wait_finished(&e, &r3).await;
 
     let map_after_regen = e.session_versions(&s.id).unwrap();
