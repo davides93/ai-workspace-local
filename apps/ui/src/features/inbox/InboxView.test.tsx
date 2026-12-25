@@ -167,11 +167,14 @@ describe("InboxView automation hub", () => {
     await user.click(btn);
 
     await waitFor(() => expect(btn).toHaveAttribute("aria-busy", "true"));
-    expect(btn).toBeDisabled();
+    expect(btn).not.toBeDisabled();
+    expect(btn).toHaveAttribute("aria-disabled", "true");
+    expect(btn).toHaveFocus();
     expect(btn.querySelector(".btn-spinner")).not.toBeNull();
 
     release();
     await waitFor(() => expect(btn).not.toHaveAttribute("aria-busy"));
+    expect(btn).not.toHaveAttribute("aria-disabled");
     expect(btn).not.toBeDisabled();
   });
 });

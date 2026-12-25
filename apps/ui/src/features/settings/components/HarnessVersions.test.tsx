@@ -257,12 +257,16 @@ describe("HarnessVersions", () => {
     await user.click(within(operatorCard).getByRole("button", { name: "Save snapshot" }));
 
     // Operator's mutation buttons are disabled while in flight, but Coder's remain enabled.
-    await waitFor(() => expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).toBeDisabled());
+    await waitFor(() =>
+      expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).toHaveAttribute("aria-busy", "true"),
+    );
     expect(within(operatorCard).getByRole("button", { name: "Activate" })).toBeDisabled();
     expect(within(coderCard).getByRole("button", { name: "Save snapshot" })).toBeEnabled();
 
     resolveSave({ version: 2 });
-    await waitFor(() => expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).toBeEnabled());
+    await waitFor(() =>
+      expect(within(operatorCard).getByRole("button", { name: "Save snapshot" })).not.toHaveAttribute("aria-busy"),
+    );
   });
 
   it("keeps the parent's other files and replaces only prompt.md in a manual snapshot", async () => {

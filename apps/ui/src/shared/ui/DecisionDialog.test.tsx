@@ -94,7 +94,9 @@ describe("DecisionDialog", () => {
     await user.click(confirmBtn);
 
     // Pending state locks all dismissal paths and disables repeat clicks.
-    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Deleting…" })).toBeDisabled());
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Deleting…" })).toHaveAttribute("aria-disabled", "true"),
+    );
     const busyConfirm = within(dialog).getByRole("button", { name: "Deleting…" });
     expect(busyConfirm).toHaveAttribute("aria-busy", "true");
     expect(busyConfirm.querySelector(".btn-spinner")).not.toBeNull();
@@ -195,7 +197,7 @@ describe("DecisionDialog", () => {
     );
 
     const dialog = screen.getByRole("dialog", { name: "Delete agent" });
-    expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Delete" })).toHaveAttribute("aria-disabled", "true");
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Close" })).toBeDisabled();
     fireEvent.keyDown(document, { key: "Escape" });

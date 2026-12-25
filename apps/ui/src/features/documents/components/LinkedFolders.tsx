@@ -52,7 +52,7 @@ export function LinkedFolders({ collectionId, jobs, local }: Props) {
   const onAdd = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = path.trim();
-    if (!trimmed || !local) return;
+    if (!trimmed || !local || add.isPending) return;
     add.mutate(
       { collectionId, body: { path: trimmed, auto_sync: true, interval_secs: 300 } },
       { onSuccess: () => setPath("") },

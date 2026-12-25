@@ -455,4 +455,39 @@ describe("ProactiveStrip", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review" }));
   });
+
+  it("soft-disables Resume with pending, aria-busy, aria-disabled, and retains focus while resuming", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    await api.kill();
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflowRuns = async () => [];
+    const origSetConfig = api.setConfig.bind(api);
+    let release!: () => void;
+    const setConfigSpy = vi.fn(
+      (layer: Parameters<typeof origSetConfig>[0], key: string, value: unknown) =>
+        new Promise<Awaited<ReturnType<typeof origSetConfig>>>((resolve) => {
+          release = () => void origSetConfig(layer, key, value).then(resolve);
+        }),
+    );
+    api.setConfig = setConfigSpy;
+
+    const { user } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    const resumeBtn = within(strip).getByRole("button", { name: "Resume" });
+    await user.click(resumeBtn);
+
+    await waitFor(() => expect(resumeBtn).toHaveAttribute("aria-busy", "true"));
+    expect(resumeBtn).not.toBeDisabled();
+    expect(resumeBtn).toHaveAttribute("aria-disabled", "true");
+    expect(resumeBtn).toHaveFocus();
+    expect(resumeBtn.querySelector(".btn-spinner")).not.toBeNull();
+
+    await user.click(resumeBtn);
+    expect(setConfigSpy).toHaveBeenCalledTimes(1);
+
+    release();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
+  });
 });

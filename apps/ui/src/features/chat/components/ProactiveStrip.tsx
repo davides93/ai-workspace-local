@@ -103,7 +103,7 @@ export function ProactiveStrip({
               <Button
                 size="sm"
                 variant="primary"
-                disabled={resuming}
+                pending={resuming}
                 onClick={() => {
                   markHaltedDismissed();
                   resume(status.data?.level);

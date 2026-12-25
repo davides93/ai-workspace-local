@@ -33,6 +33,9 @@ interface BoundAgent {
   mode: "own" | "inherit";
 }
 
+/** What is being saved for a harness: the button that started it shows the spinner. */
+type PendingAction = "snapshot" | "activate";
+
 interface VersionTarget {
   harness: HarnessSummary;
   version: number;
@@ -196,7 +199,7 @@ export function HarnessVersions() {
   }, [agentList, bindingsQuery.data]);
 
   const [agentId, setAgentId] = useState("");
-  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [pendingIds, setPendingIds] = useState<ReadonlyMap<string, PendingAction>>(() => new Map());
   const [importing, setImporting] = useState(false);
   const [cardErrors, setCardErrors] = useState<Record<string, unknown>>({});
   const [importError, setImportError] = useState<unknown>(null);
@@ -208,10 +211,10 @@ export function HarnessVersions() {
 
   const refresh = () => client.invalidateQueries({ queryKey: harnessesKey });
 
-  const setHarnessPending = (id: string, busy: boolean) => {
+  const setHarnessPending = (id: string, action: PendingAction | null) => {
     setPendingIds((prev) => {
-      const next = new Set(prev);
-      if (busy) next.add(id);
+      const next = new Map(prev);
+      if (action) next.set(id, action);
       else next.delete(id);
       return next;
     });
@@ -220,7 +223,7 @@ export function HarnessVersions() {
   const handleSaveSnapshot = async (harness: HarnessSummary) => {
     const agent = agentList.find((item) => item.id === harness.agent_id);
     if (!agent) return;
-    setHarnessPending(harness.id, true);
+    setHarnessPending(harness.id, "snapshot");
     setCardErrors((prev) => {
       const next = { ...prev };
       delete next[harness.id];
@@ -238,14 +241,14 @@ export function HarnessVersions() {
     } catch (err) {
       setCardErrors((prev) => ({ ...prev, [harness.id]: err }));
     } finally {
-      setHarnessPending(harness.id, false);
+      setHarnessPending(harness.id, null);
     }
   };
 
   const handleConfirmActivate = async () => {
     if (!confirmActivate) return;
     const { harness, version } = confirmActivate;
-    setHarnessPending(harness.id, true);
+    setHarnessPending(harness.id, "activate");
     setActivateError(null);
     try {
       await api.activateHarness(harness.id, version, harness.active);
@@ -257,7 +260,7 @@ export function HarnessVersions() {
       setActivateError(err);
       void refresh();
     } finally {
-      setHarnessPending(harness.id, false);
+      setHarnessPending(harness.id, null);
     }
   };
 
@@ -338,7 +341,8 @@ export function HarnessVersions() {
                 {harnesses.map((harness) => {
                   const name = harnessDisplayName(harness, agents.data);
                   const bound = bindingsByHarness.get(harness.id) ?? [];
-                  const isPending = pendingIds.has(harness.id);
+                  const pendingAction = pendingIds.get(harness.id);
+                  const isPending = pendingAction !== undefined;
                   const canSaveSnapshot = Boolean(agentList.find((item) => item.id === harness.agent_id));
                   const snapshotLabel =
                     harness.versions.length === 1
@@ -376,7 +380,9 @@ export function HarnessVersions() {
                       actions={
                         <Button
                           size="sm"
-                          disabled={isPending || !canSaveSnapshot}
+                          disabled={!canSaveSnapshot}
+                          pending={pendingAction === "snapshot"}
+                          aria-disabled={isPending || undefined}
                           onClick={() => void handleSaveSnapshot(harness)}
                         >
                           {t("settings.h_save_snapshot")}
@@ -448,7 +454,7 @@ export function HarnessVersions() {
                       ))}
                     </Select>
                   </Field>
-                  <Button icon="file" disabled={importing} onClick={() => void handleImport()}>
+                  <Button icon="file" pending={importing} onClick={() => void handleImport()}>
                     {t("settings.h_import")}
                   </Button>
                 </div>
