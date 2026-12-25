@@ -42,7 +42,7 @@ import { useMcpPrompts } from "../mcp/api";
 import { McpPromptPicker } from "../mcp/McpPromptPicker";
 import { useModels, useRecommend } from "../models/api";
 import { autoProfileFromAdvice, isAutoProfile } from "../models/model/adviser";
-import { useRuntimes } from "../runtimes/api";
+import { useRuntimeAction, useRuntimes } from "../runtimes/api";
 import { useConfig } from "../settings/api";
 import {
   cloudPrivacySummary,
@@ -165,6 +165,9 @@ export function ChatView() {
   const agents = useAgents();
   const profiles = useProfiles();
   const runtimes = useRuntimes();
+  const runtimeAction = useRuntimeAction();
+  const runtimeActionMutate = runtimeAction.mutate;
+  const ejectPending = runtimeAction.isPending;
   const config = useConfig();
   const createSession = useCreateSession();
   const saveSession = useSaveSession();
@@ -1045,6 +1048,18 @@ export function ChatView() {
       ? "cloud"
       : "local"
     : undefined;
+  const localRuntimeState: "loaded" | "unloaded" | undefined =
+    routing === "local" && activeRuntime
+      ? activeRuntime.status === "running" && activeRuntime.loaded_models.length > 0
+        ? "loaded"
+        : "unloaded"
+      : undefined;
+  const idleTtlRaw = config.data?.effective["runtimes.idle_ttl_minutes"];
+  const idleTtlMinutes = typeof idleTtlRaw === "number" ? idleTtlRaw : undefined;
+  const handleEjectLocal = useCallback(() => {
+    if (!activeRuntime) return;
+    runtimeActionMutate({ runtime: activeRuntime, action: "unload" });
+  }, [activeRuntime, runtimeActionMutate]);
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
   const localOnly = config.data?.effective ? isLocalOnly(config.data.effective) : undefined;
   const cloudBlocked = isCloudModelsBlocked(config.data);
@@ -1164,6 +1179,10 @@ export function ChatView() {
               role={simple ? profileRoleLabel(profile, models.data ?? []) : undefined}
               routing={routing}
               cloudMasked={cloudMasked}
+              localRuntimeState={localRuntimeState}
+              onEjectLocal={activeRuntime?.managed ? handleEjectLocal : undefined}
+              ejectPending={ejectPending}
+              idleTtlMinutes={activeRuntime?.managed ? idleTtlMinutes : undefined}
               routingMode={headerRoutingMode}
               usage={conv.runState.usage}
               running={conv.running}

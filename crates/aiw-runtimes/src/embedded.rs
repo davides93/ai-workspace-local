@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 static BACKEND: OnceLock<LlamaBackend> = OnceLock::new();
@@ -66,12 +66,20 @@ struct Inner {
     resolver: ModelResolver,
     settings: Mutex<EmbeddedSettings>,
     models: Mutex<HashMap<(PathBuf, u32), Arc<LlamaModel>>>,
+    loaded_model_id: Mutex<Option<String>>,
+    last_used: Mutex<Option<Instant>>,
 }
 
 impl EmbeddedLlama {
     pub fn new(resolver: ModelResolver, settings: EmbeddedSettings) -> Self {
         Self {
-            inner: Arc::new(Inner { resolver, settings: Mutex::new(settings), models: Mutex::new(HashMap::new()) }),
+            inner: Arc::new(Inner {
+                resolver,
+                settings: Mutex::new(settings),
+                models: Mutex::new(HashMap::new()),
+                loaded_model_id: Mutex::new(None),
+                last_used: Mutex::new(None),
+            }),
             ctx_override: None,
             gpu_layers_override: None,
         }
@@ -79,6 +87,24 @@ impl EmbeddedLlama {
 
     pub fn set_settings(&self, s: EmbeddedSettings) {
         *self.inner.settings.lock().unwrap() = s;
+    }
+
+    /// Drops the resident in-process model (if any) so RAM/VRAM is released.
+    pub fn unload(&self) -> bool {
+        let mut models = self.inner.models.lock().unwrap();
+        let had_model = !models.is_empty();
+        models.clear();
+        *self.inner.loaded_model_id.lock().unwrap() = None;
+        *self.inner.last_used.lock().unwrap() = None;
+        had_model
+    }
+
+    /// How long the resident model has been idle (`None` if no model is loaded).
+    pub fn idle_duration(&self) -> Option<Duration> {
+        if self.inner.models.lock().unwrap().is_empty() {
+            return None;
+        }
+        self.inner.last_used.lock().unwrap().map(|t| t.elapsed())
     }
 }
 
@@ -181,15 +207,22 @@ fn format_context_load_error(n_ctx: u32, gpu_layers: u32, detail: &str) -> Error
 }
 
 impl Inner {
+    fn touch(&self) {
+        *self.last_used.lock().unwrap() = Some(Instant::now());
+    }
+
     fn load(&self, model_id: &str, gpu_layers: u32) -> Result<Arc<LlamaModel>> {
         let path =
             (self.resolver)(model_id).ok_or_else(|| Error::NotFound(format!("modello `{model_id}` non trovato: scaricalo da Modelli")))?;
-        cached_or_load(&self.models, path, gpu_layers, |path, gpu_layers| {
+        let model = cached_or_load(&self.models, path, gpu_layers, |path, gpu_layers| {
             let params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
             let model = LlamaModel::load_from_file(backend()?, path, &params)
                 .map_err(|e| format_model_load_error(path, gpu_layers, &e.to_string()))?;
             Ok(Arc::new(model))
-        })
+        })?;
+        *self.loaded_model_id.lock().unwrap() = Some(model_id.to_string());
+        self.touch();
+        Ok(model)
     }
 }
 
@@ -331,13 +364,30 @@ impl ChatBackend for EmbeddedLlama {
         }))
     }
 
+    fn unload(&self) -> bool {
+        EmbeddedLlama::unload(self)
+    }
+
+    fn idle_duration(&self) -> Option<Duration> {
+        EmbeddedLlama::idle_duration(self)
+    }
+
+    fn loaded_models(&self) -> Vec<String> {
+        if self.inner.models.lock().unwrap().is_empty() {
+            return Vec::new();
+        }
+        self.inner.loaded_model_id.lock().unwrap().iter().cloned().collect()
+    }
+
     async fn chat(&self, req: ChatRequest, cancel: CancellationToken) -> Result<DeltaStream> {
         crate::textproto::reject_embedded_images(&req)?;
         let inner = self.inner.clone();
         let settings = effective_settings(&inner.settings.lock().unwrap(), self.ctx_override, self.gpu_layers_override);
         // Model loading and generation run on a dedicated thread (blocking FFI).
         crate::textproto::spawn_delta_stream("aiw-llama", move |tx| {
-            inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx, cancel))
+            let result = inner.load(&req.model, settings.gpu_layers).and_then(|model| generate(model, settings, req, tx, cancel));
+            inner.touch();
+            result
         })
     }
 }

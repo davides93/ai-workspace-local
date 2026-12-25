@@ -376,6 +376,24 @@
   background: var(--surface-2);
   color: var(--fg-muted);
 }
+.ws-eject-btn {
+  background: var(--surface);
+  border-color: var(--border-strong, var(--border));
+  color: var(--fg);
+}
+.ws-eject-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ws-auto-unload-item {
+  align-items: center;
+}
+.ws-auto-unload {
+  font-size: var(--fs-xs, 12px);
+  color: var(--fg-muted);
+  padding: 0 2px;
+  white-space: nowrap;
+}
 .ws-meta-text,
 .ws-meta-model {
   overflow: hidden;
