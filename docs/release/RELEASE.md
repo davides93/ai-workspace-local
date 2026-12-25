@@ -132,7 +132,7 @@ flusso eseguono già `release-check.yml` (solo `cargo check`, senza impacchettar
   nella versione `woa64` (nativa arm64) se non c'è una `libclang.dll` arm64, CMake e Ninja (wheel pip) se mancano.
 - Accorgimenti ereditati dalle build Windows precedenti: `pwsh` (il `link.exe` della bash di Git oscura quello di MSVC),
   generatore **Ninja** (con quello di Visual Studio l'installazione dei sotto-progetti di llama.cpp falliva), cartella di
-  build corta `C:\t` per il daemon (i sotto-progetti CMake superano `MAX_PATH` sotto `D:\a\…`). L'app usa la cartella
+  build corta sullo stesso disco del workspace (`<drive>:\t`, cioè `D:\t` sui runner GitHub, mappata in `Swatinem/rust-cache`) per il daemon (i sotto-progetti CMake superano `MAX_PATH` sotto `D:\a\…`). L'app usa la cartella
   normale, come il lavoro x64.
 - llama.cpp incorporato: **solo CPU**. `computer-use` non è attivato nella build arm64 (lo è in x64): `xcap` e l'input
   sintetico non sono mai stati compilati per arm64; si aggiunge a `args` dopo una prima build verde.
@@ -187,7 +187,7 @@ come facoltativo (#7). Provato su GitHub il 14 novembre 2026 (esecuzione 4360683
 nell'esecuzione 42513812773 che aveva dimostrato la correzione).
 
 - Windows: SDK Vulkan di LunarG scaricato con controllo che sia un eseguibile vero, Ninja al posto del generatore Visual Studio
-  e cartella di build corta (`C:\t`) perché i progetti CMake annidati di llama.cpp superano MAX_PATH; build da `pwsh`, perché il
+  e cartella di build corta sullo stesso disco del workspace (`<drive>:\t`, cioè `D:\t` sui runner GitHub, mappata in `Swatinem/rust-cache`) perché i progetti CMake annidati di llama.cpp superano MAX_PATH; build da `pwsh`, perché il
   `link.exe` di Git bash oscura quello di MSVC.
 - Non si distribuisce nulla dell'SDK: il loader Vulkan è quello del sistema (lo porta il driver della GPU).
 - Mai eseguito su una GPU vera: la build prova solo che compila e collega.
