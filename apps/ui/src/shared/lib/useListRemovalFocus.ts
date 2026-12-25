@@ -13,25 +13,27 @@ export interface UseListRemovalFocusOptions {
  * Restores keyboard focus after a row or item is removed from a list (WCAG 2.2 SC 2.4.3).
  *
  * Call `markRemoved(index)` before removing the item from state. After React commits the updated
- * list, focus moves synchronously in `useLayoutEffect` to the adjacent item's matching control
- * (the next item that slid into `index`, or the new last item when the bottom item was removed),
- * or to `fallbackRef` / `onFallback` when the list becomes empty.
+ * list, focus moves synchronously in `useLayoutEffect` to the adjacent item matching `selector`
+ * (defaults to `"[data-row-remove]"`: the next item that slid into `index`, or the new last item
+ * when the bottom item was removed), or to `fallbackRef` / `onFallback` when the list becomes empty.
  */
 export function useListRemovalFocus<
   TList extends HTMLElement = HTMLElement,
   TFallback extends HTMLElement = HTMLElement,
 >(
   count: number,
-  options?: UseListRemovalFocusOptions,
+  options?: string | UseListRemovalFocusOptions,
 ): {
   listRef: RefObject<TList | null>;
   fallbackRef: RefObject<TFallback | null>;
   markRemoved: (index: number) => void;
+  clearRemoved: () => void;
 } {
-  const selector = options?.selector ?? "[data-row-remove]";
-  const changeKey = options?.changeKey;
-  const onFallbackRef = useRef(options?.onFallback);
-  onFallbackRef.current = options?.onFallback;
+  const resolved = typeof options === "string" ? { selector: options } : options;
+  const selector = resolved?.selector ?? "[data-row-remove]";
+  const changeKey = resolved?.changeKey;
+  const onFallbackRef = useRef(resolved?.onFallback);
+  onFallbackRef.current = resolved?.onFallback;
 
   const listRef = useRef<TList | null>(null);
   const fallbackRef = useRef<TFallback | null>(null);
@@ -41,6 +43,10 @@ export function useListRemovalFocus<
 
   const markRemoved = useCallback((index: number) => {
     pendingIndexRef.current = index;
+  }, []);
+
+  const clearRemoved = useCallback(() => {
+    pendingIndexRef.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -74,5 +80,5 @@ export function useListRemovalFocus<
     }
   }, [count, selector, changeKey]);
 
-  return { listRef, fallbackRef, markRemoved };
+  return { listRef, fallbackRef, markRemoved, clearRemoved };
 }

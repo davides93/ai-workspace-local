@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../../shared/api/mock";
-import type { BackgroundTask, ProactiveStatus, Proposal, WorkflowRun } from "../../../shared/api/types";
+import type { BackgroundTask, ProactiveStatus, Proposal, WorkflowDef, WorkflowRun } from "../../../shared/api/types";
 import { setLanguageSetting } from "../../../shared/i18n";
 import { renderIn, screen, waitFor, within } from "../../../test-utils/render";
 import { ProactiveStrip } from "./ProactiveStrip";
@@ -13,6 +13,11 @@ const statusOn: ProactiveStatus = {
   budget_minutes: 15,
   open_proposals: 0,
   stopped_by_kill_switch: false,
+};
+
+const statusOff: ProactiveStatus = {
+  ...statusOn,
+  level: "off",
 };
 
 const makeTask = (over: Partial<BackgroundTask> & Pick<BackgroundTask, "id" | "title" | "status">): BackgroundTask => ({
@@ -49,6 +54,14 @@ const makeProposal = (id: string): Proposal => ({
 
 const makeRun = (over: Partial<WorkflowRun> & Pick<WorkflowRun, "id" | "workflow_id" | "status">): WorkflowRun => ({
   started_at: NOW,
+  steps: [],
+  ...over,
+});
+
+const makeWorkflow = (
+  over: Partial<WorkflowDef> & Pick<WorkflowDef, "id" | "name" | "enabled" | "trigger">,
+): WorkflowDef => ({
+  inputs: {},
   steps: [],
   ...over,
 });
@@ -214,6 +227,7 @@ describe("ProactiveStrip", () => {
     const api = new MockTransport();
     api.proactiveStatus = async () => statusOn;
     api.proposals = async () => [];
+    api.workflows = async () => [];
     api.workflowRuns = async () => [];
     api.tasks = async () => [makeTask({ id: "tsk_done", title: "Done", status: "succeeded", finished_at: NOW })];
 
@@ -264,5 +278,173 @@ describe("ProactiveStrip", () => {
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "Resume" })).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review" }));
+  });
+
+  it("stays hidden when proactive.level is off and passive soft-gate flags are active without active automation", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => ({
+      ...statusOff,
+      only_on_power: true,
+      on_power: false,
+      quiet_hours: "22:00-07:00",
+      in_quiet_hours: true,
+      budget_used_minutes: 15,
+      budget_minutes: 15,
+    });
+    api.proposals = async () => [];
+    api.tasks = async () => [makeTask({ id: "tsk_done", title: "Done", status: "succeeded", finished_at: NOW })];
+    api.workflowRuns = async () => [];
+    api.workflows = async () => [
+      makeWorkflow({
+        id: "wf_disabled_cron",
+        name: "Disabled cron",
+        enabled: false,
+        trigger: { kind: "cron", expr: "0 8 * * *" },
+      }),
+      makeWorkflow({
+        id: "wf_webhook",
+        name: "Webhook",
+        enabled: true,
+        trigger: { kind: "webhook" },
+      }),
+    ];
+
+    const { container, client } = renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("surfaces soft-gate banners when proactive.level is off and an enabled cron or interval workflow exists", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => ({
+      ...statusOff,
+      only_on_power: true,
+      on_power: false,
+      quiet_hours: "22:00-07:00",
+      in_quiet_hours: true,
+      budget_used_minutes: 15,
+      budget_minutes: 15,
+    });
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflowRuns = async () => [];
+    api.workflows = async () => [
+      makeWorkflow({
+        id: "wf_cron",
+        name: "Morning digest",
+        enabled: true,
+        trigger: { kind: "cron", expr: "0 8 * * *" },
+      }),
+    ];
+
+    const onOpenDrawer = vi.fn();
+    const { user, unmount } = renderIn(<ProactiveStrip onOpenDrawer={onOpenDrawer} />, api);
+    const cronStrip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    expect(within(cronStrip).getByText("Quiet hours active")).toBeInTheDocument();
+    expect(within(cronStrip).getByText("Paused on battery")).toBeInTheDocument();
+    expect(within(cronStrip).getByText("Daily budget reached")).toBeInTheDocument();
+    await user.click(within(cronStrip).getByRole("button", { name: "Review" }));
+    expect(onOpenDrawer).toHaveBeenCalledTimes(1);
+    unmount();
+
+    api.workflows = async () => [
+      makeWorkflow({
+        id: "wf_interval",
+        name: "Price watch",
+        enabled: true,
+        trigger: { kind: "interval", seconds: 3600 },
+      }),
+    ];
+    renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const intervalStrip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    expect(within(intervalStrip).getByText("Paused on battery")).toBeInTheDocument();
+  });
+
+  it("surfaces soft-gate banners when proactive.level is off and a paused background task exists", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => ({
+      ...statusOff,
+      only_on_power: true,
+      on_power: false,
+    });
+    api.proposals = async () => [];
+    api.workflows = async () => [];
+    api.workflowRuns = async () => [];
+    api.tasks = async () => [makeTask({ id: "tsk_paused", title: "Sort PDFs", status: "paused" })];
+
+    const onOpenDrawer = vi.fn();
+    const { user } = renderIn(<ProactiveStrip onOpenDrawer={onOpenDrawer} />, api);
+    const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    expect(within(strip).getByText("1 task paused")).toBeInTheDocument();
+    expect(within(strip).getByText("Paused on battery")).toBeInTheDocument();
+    await user.click(within(strip).getByRole("button", { name: "Review" }));
+    expect(onOpenDrawer).toHaveBeenCalledTimes(1);
+  });
+
+  it("still surfaces workflow_skipped_reason when proactive.level is off and no other automation is active", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => ({
+      ...statusOff,
+      only_on_power: true,
+      on_power: false,
+      workflow_skipped_reason: "Routine delayed until power returns.",
+    });
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflows = async () => [];
+    api.workflowRuns = async () => [];
+
+    renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    expect(within(strip).getByText("Routine delayed until power returns.")).toBeInTheDocument();
+    expect(within(strip).queryByText("Paused on battery")).not.toBeInTheDocument();
+  });
+
+  it("surfaces open proposals when proactive.level is off without appending passive soft-gate labels", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => ({
+      ...statusOff,
+      open_proposals: 1,
+      only_on_power: true,
+      on_power: false,
+      in_quiet_hours: true,
+      budget_used_minutes: 15,
+      budget_minutes: 15,
+    });
+    api.proposals = async () => [makeProposal("prp_1")];
+    api.tasks = async () => [];
+    api.workflows = async () => [];
+    api.workflowRuns = async () => [];
+
+    renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    expect(within(strip).getByText("1 proposal waiting")).toBeInTheDocument();
+    expect(within(strip).queryByText("Paused on battery")).not.toBeInTheDocument();
+    expect(within(strip).queryByText("Quiet hours active")).not.toBeInTheDocument();
+    expect(within(strip).queryByText("Daily budget reached")).not.toBeInTheDocument();
+  });
+
+  it("keeps soft-gate banners active when proactive.level is act_readonly", async () => {
+    setLanguageSetting("en");
+    const api = new MockTransport();
+    api.proactiveStatus = async () => ({
+      ...statusOn,
+      level: "act_readonly",
+      only_on_power: true,
+      on_power: false,
+    });
+    api.proposals = async () => [];
+    api.tasks = async () => [];
+    api.workflows = async () => [];
+    api.workflowRuns = async () => [];
+
+    renderIn(<ProactiveStrip onOpenDrawer={vi.fn()} />, api);
+    const strip = await screen.findByRole("region", { name: "Updates from your assistant" });
+    expect(within(strip).getByText("Paused on battery")).toBeInTheDocument();
   });
 });

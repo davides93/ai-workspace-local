@@ -132,6 +132,33 @@ function ChipHarness() {
   );
 }
 
+function CardHarness() {
+  const [cards, setCards] = useState(["First", "Second", "Third"]);
+  const { listRef, fallbackRef, markRemoved } = useListRemovalFocus<HTMLDivElement, HTMLDivElement>(
+    cards.length,
+    "[data-approval-card]",
+  );
+
+  const remove = (i: number) => {
+    markRemoved(i);
+    setCards((prev) => prev.filter((_, idx) => idx !== i));
+  };
+
+  return (
+    <div ref={fallbackRef} tabIndex={-1} data-testid="drawer-fallback">
+      <div ref={listRef}>
+        {cards.map((name, i) => (
+          <article key={name} tabIndex={-1} data-approval-card="" aria-label={name}>
+            <button type="button" onClick={() => remove(i)}>
+              Resolve {name}
+            </button>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 describe("useListRemovalFocus", () => {
   it("moves focus to the next row when removing the first or middle row", async () => {
     const user = userEvent.setup();
@@ -225,5 +252,22 @@ describe("useListRemovalFocus", () => {
     btn.focus();
     await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Composer" }));
+  });
+
+  it("supports a custom selector for programmatically focusable cards and fallback", async () => {
+    const user = userEvent.setup();
+    render(<CardHarness />);
+
+    // Removing the middle card ("Second") focuses the next card ("Third")
+    await user.click(screen.getByRole("button", { name: "Resolve Second" }));
+    expect(document.activeElement).toBe(screen.getByRole("article", { name: "Third" }));
+
+    // Removing the last card ("Third") focuses the previous card ("First")
+    await user.click(screen.getByRole("button", { name: "Resolve Third" }));
+    expect(document.activeElement).toBe(screen.getByRole("article", { name: "First" }));
+
+    // Removing the only remaining card ("First") focuses the fallback container
+    await user.click(screen.getByRole("button", { name: "Resolve First" }));
+    expect(document.activeElement).toBe(screen.getByTestId("drawer-fallback"));
   });
 });

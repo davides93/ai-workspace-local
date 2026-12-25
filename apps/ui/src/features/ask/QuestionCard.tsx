@@ -1,12 +1,23 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type KeyboardEvent, lazy, Suspense, useId, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  lazy,
+  type Ref,
+  type RefObject,
+  Suspense,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useApi } from "../../shared/api/context";
 import type { Question, QuestionReply } from "../../shared/api/types";
 import { cx } from "../../shared/lib/cx";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
 import { isTypingTarget } from "../../shared/lib/keyboard";
 import { qk } from "../../shared/query/keys";
-import { Button, Field, Icon, Input, Select, SkeletonLines } from "../../shared/ui";
+import { Button, Field, Icon, Input, mergeDescribedBy, Select, SkeletonLines } from "../../shared/ui";
 import type { QuestionItem } from "../chat/model/items";
 import type { FormValues } from "../mcp/model";
 import {
@@ -23,7 +34,7 @@ import {
   questionTitle,
   typeOther,
 } from "./model";
-import { useAnnounce, useFocusOnOpen } from "./useAskFocus";
+import { useAnnounce, useFocusOnClose, useFocusOnOpen } from "./useAskFocus";
 import "./ask.css";
 
 import { t } from "../../shared/i18n";
@@ -36,7 +47,12 @@ const HandoverCard = lazy(() => import("../browser/HandoverCard").then((m) => ({
  * it is closed (also when the conversation is loaded again from the stored messages).
  */
 export function QuestionCard({ it }: { it: QuestionItem }) {
-  if (it.outcome !== undefined) return <ClosedQuestion it={it} outcome={it.outcome} />;
+  const closed = it.outcome !== undefined;
+  const hadFocus = useRef(false);
+  const closedRef = useRef<HTMLDivElement>(null);
+  useFocusOnClose(closed, hadFocus, closedRef);
+
+  if (it.outcome !== undefined) return <ClosedQuestion ref={closedRef} it={it} outcome={it.outcome} />;
   if (it.q.kind === "handover") {
     return (
       <Suspense
@@ -50,14 +66,22 @@ export function QuestionCard({ it }: { it: QuestionItem }) {
       </Suspense>
     );
   }
-  return <OpenQuestion q={it.q} />;
+  return <OpenQuestion q={it.q} hadFocus={hadFocus} />;
 }
 
-function ClosedQuestion({ it, outcome }: { it: QuestionItem; outcome: NonNullable<QuestionItem["outcome"]> }) {
+function ClosedQuestion({
+  it,
+  outcome,
+  ref,
+}: {
+  it: QuestionItem;
+  outcome: NonNullable<QuestionItem["outcome"]>;
+  ref?: Ref<HTMLDivElement>;
+}) {
   // A request for help in the browser is named by what was asked: the engine's title is the same every time, and always Italian.
   const heading = it.q.kind === "handover" ? it.q.message : it.q.title?.trim() || it.q.message;
   return (
-    <div className={cx("ask ask-closed", outcome === "answered" && "is-ok")}>
+    <div ref={ref} tabIndex={-1} className={cx("ask ask-closed", outcome === "answered" && "is-ok")}>
       <Icon name={outcome === "answered" ? "check" : "close"} size={15} />
       <div className="ask-closed-text">
         <span className="ask-closed-q">{heading}</span>
@@ -69,16 +93,18 @@ function ClosedQuestion({ it, outcome }: { it: QuestionItem; outcome: NonNullabl
 
 type Sending = { status: "idle" } | { status: "sending" } | { status: "sent" } | { status: "gone" };
 
-function OpenQuestion({ q }: { q: Question }) {
+function OpenQuestion({ q, hadFocus }: { q: Question; hadFocus: RefObject<boolean> }) {
   const api = useApi();
   const qc = useQueryClient();
   const uid = useId();
   const root = useRef<HTMLFormElement>(null);
   const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const busyRef = useRef(false);
   const [choice, setChoice] = useState<ChoiceState>(emptyChoice);
   const [values, setValues] = useState<FormValues>(() => initialFormValues(q.fields));
   const [state, setState] = useState<Sending>({ status: "idle" });
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<string | null>(null);
   const said = useAnnounce(t("ask.l_assistente_ha_una_domanda_testo", { message: q.message }));
   useFocusOnOpen(root);
   const busy = state.status !== "idle";
@@ -87,10 +113,26 @@ function OpenQuestion({ q }: { q: Question }) {
   const hintId = `${uid}-h`;
   const errorId = `${uid}-e`;
 
+  const clearError = () => {
+    setError(null);
+    setErrorField(null);
+  };
+
+  const clearErrorFor = (field: string) => {
+    if (errorField === field) clearError();
+  };
+
+  const selectChoice = (index: number) => {
+    const next = pickChoice(q, choice, index);
+    setChoice(next);
+    if (errorField === "choice" || (errorField === "other" && !next.otherOn)) clearError();
+  };
+
   /** Sends a reply; a refused answer keeps the question open with the reason, an answer that arrived after the end says so. */
   const send = async (reply: QuestionReply) => {
     if (busy) return;
-    setError(null);
+    busyRef.current = true;
+    clearError();
     setState({ status: "sending" });
     try {
       await api.answerQuestion(q.id, reply);
@@ -101,6 +143,7 @@ function OpenQuestion({ q }: { q: Question }) {
         setState({ status: "gone" });
         setError(t("ask.domanda_gia_chiusa"));
       } else {
+        busyRef.current = false;
         setState({ status: "idle" });
         setError(t("ask.risposta_non_inviata", { error: errorMessage(e) }));
       }
@@ -112,8 +155,24 @@ function OpenQuestion({ q }: { q: Question }) {
   const submit = () => {
     if (q.kind === "confirm") return;
     const built = q.kind === "form" ? formReply(q, values) : choiceReply(q, choice);
-    if (!built.ok) return setError(built.error);
+    if (!built.ok) {
+      setError(built.error);
+      setErrorField(built.field ?? null);
+      return;
+    }
     void send(built.reply);
+  };
+
+  const onFocus = () => {
+    hadFocus.current = true;
+  };
+
+  const onBlur = (e: FocusEvent<HTMLFormElement>) => {
+    const next = e.relatedTarget as Node | null;
+    if (next && e.currentTarget.contains(next)) return;
+    // Disabling the focused control while sending drops focus to body; keep hadFocus so close can restore it.
+    if (!next && busyRef.current) return;
+    hadFocus.current = false;
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
@@ -124,7 +183,7 @@ function OpenQuestion({ q }: { q: Question }) {
       const i = digitChoice(e.key, q);
       if (i !== null) {
         e.preventDefault();
-        setChoice(pickChoice(q, choice, i));
+        selectChoice(i);
         inputs.current[i]?.focus();
         return;
       }
@@ -142,12 +201,16 @@ function OpenQuestion({ q }: { q: Question }) {
   };
 
   const count = choiceCount(q);
+  const choiceInvalid = Boolean(error && errorField === "choice");
+  const otherInvalid = Boolean(error && errorField === "other");
   return (
     <form
       ref={root}
       className="ask ask-open"
       aria-labelledby={titleId}
       aria-busy={state.status === "sending" || undefined}
+      onFocus={onFocus}
+      onBlur={onBlur}
       onSubmit={onSubmit}
       onKeyDown={onKeyDown}
       noValidate
@@ -173,7 +236,8 @@ function OpenQuestion({ q }: { q: Question }) {
           <div
             role={q.multiple ? "group" : "radiogroup"}
             aria-labelledby={messageId}
-            aria-describedby={count > 1 ? hintId : undefined}
+            aria-describedby={mergeDescribedBy(count > 1 ? hintId : undefined, choiceInvalid ? errorId : undefined)}
+            aria-invalid={choiceInvalid || undefined}
             className="ask-options"
           >
             {q.options.map((o, i) => {
@@ -192,9 +256,13 @@ function OpenQuestion({ q }: { q: Question }) {
                     disabled={busy}
                     data-ask-first={i === 0 || undefined}
                     aria-labelledby={labelId}
-                    aria-describedby={o.description ? `${labelId}-d` : undefined}
+                    aria-describedby={mergeDescribedBy(
+                      o.description ? `${labelId}-d` : undefined,
+                      choiceInvalid ? errorId : undefined,
+                    )}
+                    aria-invalid={choiceInvalid || undefined}
                     aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
-                    onChange={() => setChoice(pickChoice(q, choice, i))}
+                    onChange={() => selectChoice(i)}
                   />
                   <span className="ask-opt-body">
                     <span id={labelId}>{o.label}</span>
@@ -220,8 +288,10 @@ function OpenQuestion({ q }: { q: Question }) {
                     checked={choice.otherOn}
                     disabled={busy}
                     data-ask-first={q.options.length === 0 || undefined}
+                    aria-describedby={choiceInvalid ? errorId : undefined}
+                    aria-invalid={choiceInvalid || undefined}
                     aria-keyshortcuts={q.options.length < 9 ? String(q.options.length + 1) : undefined}
-                    onChange={() => setChoice(pickChoice(q, choice, q.options.length))}
+                    onChange={() => selectChoice(q.options.length)}
                   />
                   <span className="ask-opt-body">{t("ask.altro")}</span>
                   {q.options.length < 9 && <kbd aria-hidden="true">{q.options.length + 1}</kbd>}
@@ -229,13 +299,18 @@ function OpenQuestion({ q }: { q: Question }) {
                 <Input
                   type="text"
                   aria-label={t("ask.altro_testo")}
+                  aria-describedby={otherInvalid ? errorId : undefined}
+                  aria-invalid={otherInvalid || undefined}
                   autoComplete="off"
                   disabled={busy}
                   value={choice.otherText}
                   onFocus={() => {
-                    if (!choice.otherOn) setChoice(pickChoice(q, choice, q.options.length));
+                    if (!choice.otherOn) selectChoice(q.options.length);
                   }}
-                  onChange={(e) => setChoice(typeOther(q, choice, e.target.value))}
+                  onChange={(e) => {
+                    setChoice(typeOther(q, choice, e.target.value));
+                    if (errorField === "other" || errorField === "choice") clearError();
+                  }}
                 />
               </div>
             )}
@@ -254,6 +329,7 @@ function OpenQuestion({ q }: { q: Question }) {
             const id = `${uid}-f-${f.name}`;
             const label = f.label + (f.required ? " *" : "");
             const first = i === 0 || undefined;
+            const fieldErrorId = error && errorField === f.name ? errorId : undefined;
             if (f.type === "boolean") {
               return (
                 <label key={f.name} className="ask-check">
@@ -263,14 +339,19 @@ function OpenQuestion({ q }: { q: Question }) {
                     checked={values[f.name] === true}
                     disabled={busy}
                     data-ask-first={first}
-                    onChange={(e) => setValues({ ...values, [f.name]: e.target.checked })}
+                    aria-describedby={fieldErrorId}
+                    aria-invalid={fieldErrorId ? true : undefined}
+                    onChange={(e) => {
+                      setValues({ ...values, [f.name]: e.target.checked });
+                      clearErrorFor(f.name);
+                    }}
                   />
                   <span>{f.label}</span>
                 </label>
               );
             }
             return (
-              <Field key={f.name} label={label} htmlFor={id}>
+              <Field key={f.name} label={label} htmlFor={id} externalErrorId={fieldErrorId}>
                 {f.type === "enum" ? (
                   <Select
                     id={id}
@@ -278,7 +359,10 @@ function OpenQuestion({ q }: { q: Question }) {
                     disabled={busy}
                     data-ask-first={first}
                     aria-required={f.required || undefined}
-                    onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
+                    onChange={(e) => {
+                      setValues({ ...values, [f.name]: e.target.value });
+                      clearErrorFor(f.name);
+                    }}
                   >
                     {(f.options ?? []).map((o) => (
                       <option key={o} value={o}>
@@ -296,7 +380,10 @@ function OpenQuestion({ q }: { q: Question }) {
                     aria-required={f.required || undefined}
                     inputMode={f.type === "string" ? undefined : f.type === "integer" ? "numeric" : "decimal"}
                     autoComplete="off"
-                    onChange={(e) => setValues({ ...values, [f.name]: e.target.value })}
+                    onChange={(e) => {
+                      setValues({ ...values, [f.name]: e.target.value });
+                      clearErrorFor(f.name);
+                    }}
                   />
                 )}
               </Field>
