@@ -972,7 +972,6 @@ export function ChatView() {
   };
   const pickDocuments = (text: string) => {
     setInput(text);
-    setFocusTick((n) => n + 1);
     setKnowledgePickerOpen(true);
   };
   const toggleCollection = useCallback((col: KbCollection) => {
