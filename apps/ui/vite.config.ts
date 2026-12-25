@@ -7,6 +7,9 @@ import { defineConfig } from "vitest/config";
 // served by `aiw serve` and embedded by the Tauri shell.
 export default defineConfig(({ mode }) => ({
   plugins: [react(), ...(mode === "mockup" ? [viteSingleFile()] : [])],
+  resolve: {
+    dedupe: ["katex"],
+  },
   define:
     mode === "test"
       ? undefined
