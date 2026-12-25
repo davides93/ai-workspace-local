@@ -33,7 +33,14 @@ fn auto_chooses_piper_then_the_server_then_the_system() {
     let srv = server();
     let pick = |setting: &str, piper: bool, vs: &[PiperVoice], with_server: bool, lang: &str| {
         choose_tts(
-            &TtsEnv { setting, piper_bin: piper.then_some(bin.as_path()), voices: vs, picks: &none, server: with_server.then_some(&srv) },
+            &TtsEnv {
+                setting,
+                piper_bin: piper.then_some(bin.as_path()),
+                voices: vs,
+                picks: &none,
+                server: with_server.then_some(&srv),
+                allow_remote: false,
+            },
             Some(lang),
             None,
         )
