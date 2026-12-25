@@ -7,9 +7,10 @@
 
 use super::memory::{blob_to_f32, f32_to_blob};
 use super::{db, Store};
-use aiw_core::api::{KbCollection, KbDocument};
+use aiw_core::api::{KbCollection, KbDocument, KbWatchedFolder};
 use aiw_core::Result;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use std::collections::HashSet;
 
 const DOC_COLUMNS: &str =
     "d.id, d.collection_id, d.name, d.source, d.mime, d.size, d.sha256, d.status, d.error, d.chunk_count, d.created_at,
@@ -71,7 +72,21 @@ pub struct KbPreparedDocument {
     pub size: u64,
     pub sha256: String,
     pub created_at: String,
+    pub folder_id: Option<String>,
+    pub mtime_ns: Option<i64>,
     pub content: KbPreparedContent,
+}
+
+/// Lightweight metadata for incremental folder sync comparison.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KbFolderDocMeta {
+    pub id: String,
+    pub source: String,
+    pub size: u64,
+    pub mtime_ns: Option<i64>,
+    pub sha256: String,
+    pub status: String,
+    pub folder_id: Option<String>,
 }
 
 /// Result of committing one prepared document inside [`Store::kb_ingest_batch`].
@@ -232,7 +247,42 @@ pub(super) fn migrate_dedup_indexes(conn: &Connection) -> Result<()> {
     .map_err(db)
 }
 
-/// Idempotently adds per-collection RAG configuration columns to `kb_collections` (schema version 16).
+/// Adds persisted watched folders (`kb_watched_folders`) and incremental sync metadata columns
+/// (`folder_id`, `mtime_ns`) on `kb_documents` (schema version 16). Idempotent.
+pub(super) fn migrate_watched_folders(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS kb_watched_folders (
+            id TEXT PRIMARY KEY,
+            collection_id TEXT NOT NULL REFERENCES kb_collections(id) ON DELETE CASCADE,
+            path TEXT NOT NULL,
+            auto_sync INTEGER NOT NULL DEFAULT 1,
+            interval_secs INTEGER NOT NULL DEFAULT 300,
+            last_synced_at TEXT,
+            last_status TEXT,
+            last_error TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE(collection_id, path)
+         );
+         CREATE INDEX IF NOT EXISTS kb_watched_folders_collection ON kb_watched_folders(collection_id, created_at);",
+    )
+    .map_err(db)?;
+    let existing_cols: HashSet<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(kb_documents)").map_err(db)?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1)).map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)?
+    };
+    for (col, ddl) in [
+        ("folder_id", "ALTER TABLE kb_documents ADD COLUMN folder_id TEXT REFERENCES kb_watched_folders(id) ON DELETE SET NULL"),
+        ("mtime_ns", "ALTER TABLE kb_documents ADD COLUMN mtime_ns INTEGER"),
+    ] {
+        if !existing_cols.contains(col) {
+            conn.execute_batch(ddl).map_err(db)?;
+        }
+    }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS kb_documents_folder ON kb_documents(folder_id, source);").map_err(db)
+}
+
+/// Idempotently adds per-collection RAG configuration columns to `kb_collections` (schema version 19).
 pub(super) fn migrate_rag_settings(conn: &Connection) -> Result<()> {
     let existing_cols: std::collections::HashSet<String> = {
         let mut st = conn.prepare("PRAGMA table_info(kb_collections)").map_err(db)?;
@@ -253,11 +303,25 @@ pub(super) fn migrate_rag_settings(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn insert_document(conn: &Connection, d: &KbDocument) -> Result<()> {
+fn insert_document(conn: &Connection, d: &KbDocument, folder_id: Option<&str>, mtime_ns: Option<i64>) -> Result<()> {
     conn.execute(
-        "INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, error, chunk_count, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![d.id, d.collection_id, d.name, d.source, d.mime, d.size as i64, d.sha256, d.status, d.error, d.chunks as i64, d.created_at],
+        "INSERT INTO kb_documents (id, collection_id, name, source, mime, size, sha256, status, error, chunk_count, created_at, folder_id, mtime_ns)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            d.id,
+            d.collection_id,
+            d.name,
+            d.source,
+            d.mime,
+            d.size as i64,
+            d.sha256,
+            d.status,
+            d.error,
+            d.chunks as i64,
+            d.created_at,
+            folder_id,
+            mtime_ns
+        ],
     )
     .map_err(db)?;
     Ok(())
@@ -486,7 +550,7 @@ impl Store {
     // ------------------------------------------------------------ documents
     pub fn kb_document_insert(&self, d: &KbDocument) -> Result<()> {
         let conn = self.conn.lock().unwrap();
-        insert_document(&conn, d)
+        insert_document(&conn, d, None, None)
     }
 
     /// Documents in the order they were added. `created_at` only has millisecond resolution and
@@ -549,14 +613,26 @@ impl Store {
             // Same content already there: nothing to do (unless that attempt had failed or
             // force_rechunk is requested for a local-path file).
             if !(force_rechunk && item.source != uploaded_source) {
-                let by_hash: Option<(String, String)> = {
+                let by_hash: Option<(String, String, String)> = {
                     let mut st = tx
-                        .prepare_cached("SELECT id, status FROM kb_documents WHERE collection_id = ?1 AND sha256 = ?2 LIMIT 1")
+                        .prepare_cached("SELECT id, status, source FROM kb_documents WHERE collection_id = ?1 AND sha256 = ?2 LIMIT 1")
                         .map_err(db)?;
-                    st.query_row(params![collection_id, item.sha256], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?
+                    st.query_row(params![collection_id, item.sha256], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(db)?
                 };
-                if let Some((existing_id, status)) = by_hash {
+                if let Some((existing_id, status, existing_source)) = by_hash {
                     if status != "failed" {
+                        // Preserve chunks & vectors; if this is the same path from a watched folder, refresh metadata.
+                        if existing_source == item.source
+                            && existing_source != uploaded_source
+                            && (item.folder_id.is_some() || item.mtime_ns.is_some())
+                        {
+                            tx.prepare_cached(
+                            "UPDATE kb_documents SET folder_id = COALESCE(?2, folder_id), size = ?3, mtime_ns = COALESCE(?4, mtime_ns) WHERE id = ?1",
+                        )
+                        .map_err(db)?
+                        .execute(params![existing_id, item.folder_id, item.size as i64, item.mtime_ns])
+                        .map_err(db)?;
+                        }
                         outcomes.push(KbIngestOutcome::Unchanged);
                         continue;
                     }
@@ -565,16 +641,20 @@ impl Store {
             }
 
             // A changed file at the same path takes the place of the old document.
+            // It stays linked to its watched folder, or the next sync would not follow the file any more.
             let mut replaced = false;
+            let mut folder_id = item.folder_id.clone();
             if item.source != uploaded_source {
-                let by_source: Option<String> = {
-                    let mut st =
-                        tx.prepare_cached("SELECT id FROM kb_documents WHERE collection_id = ?1 AND source = ?2 LIMIT 1").map_err(db)?;
-                    st.query_row(params![collection_id, item.source], |r| r.get(0)).optional().map_err(db)?
+                let by_source: Option<(String, Option<String>)> = {
+                    let mut st = tx
+                        .prepare_cached("SELECT id, folder_id FROM kb_documents WHERE collection_id = ?1 AND source = ?2 LIMIT 1")
+                        .map_err(db)?;
+                    st.query_row(params![collection_id, item.source], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(db)?
                 };
-                if let Some(old_id) = by_source {
+                if let Some((old_id, old_folder)) = by_source {
                     tx.prepare_cached("DELETE FROM kb_documents WHERE id = ?1").map_err(db)?.execute([&old_id]).map_err(db)?;
                     replaced = true;
+                    folder_id = folder_id.or(old_folder);
                 }
             }
 
@@ -594,7 +674,7 @@ impl Store {
                         embedded_chunks: 0,
                         created_at: item.created_at.clone(),
                     };
-                    insert_document(&tx, &doc)?;
+                    insert_document(&tx, &doc, folder_id.as_deref(), item.mtime_ns)?;
                     insert_chunks(&tx, &doc.id, chunks)?;
                     outcomes.push(if replaced { KbIngestOutcome::Replaced } else { KbIngestOutcome::Added });
                 }
@@ -613,7 +693,7 @@ impl Store {
                         embedded_chunks: 0,
                         created_at: item.created_at.clone(),
                     };
-                    insert_document(&tx, &doc)?;
+                    insert_document(&tx, &doc, folder_id.as_deref(), item.mtime_ns)?;
                     outcomes.push(KbIngestOutcome::Failed);
                 }
             }
@@ -771,6 +851,9 @@ impl Store {
 
     /// Stores embedding vectors for multiple passages in a single transaction.
     pub fn kb_set_embeddings(&self, model: &str, items: &[(String, Vec<f32>)]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(db)?;
         {
@@ -796,6 +879,21 @@ impl Store {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
+    /// Keyset-paginated `(rid, id, text)` of passages of ready documents after `after_rid` that
+    /// still need a vector for `model`, ordered by primary key `c.rid`.
+    pub fn kb_missing_embeddings_after(&self, model: &str, after_rid: i64, limit: usize) -> Result<Vec<(i64, String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT c.rid, c.id, c.text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+                 WHERE d.status = 'ready' AND (c.vector IS NULL OR c.embedding_model IS NOT ?1) AND c.rid > ?2
+                 ORDER BY c.rid LIMIT ?3",
+            )
+            .map_err(db)?;
+        let rows = st.query_map(params![model, after_rid, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
     /// Forgets the vectors of a collection (they are computed again by the next embedding pass).
     pub fn kb_clear_embeddings(&self, collection_id: &str) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
@@ -811,6 +909,181 @@ impl Store {
     pub fn kb_chunk_count(&self) -> Result<usize> {
         let conn = self.conn.lock().unwrap();
         conn.query_row("SELECT count(*) FROM kb_chunks", [], |r| r.get::<_, i64>(0)).map(|n| n as usize).map_err(db)
+    }
+
+    // ------------------------------------------------------------ watched folders
+    fn watched_folders_where(&self, cond: &str, args: &[&str]) -> Result<Vec<KbWatchedFolder>> {
+        let sql = format!(
+            "SELECT f.id, f.collection_id, f.path, f.auto_sync, f.interval_secs, f.last_synced_at, f.last_status, f.last_error, f.created_at,
+                    (SELECT count(*) FROM kb_documents d WHERE d.folder_id = f.id)
+             FROM kb_watched_folders f WHERE {cond} ORDER BY f.created_at, f.id"
+        );
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn.prepare(&sql).map_err(db)?;
+        let rows = st
+            .query_map(params_from_iter(args.iter()), |r| {
+                Ok(KbWatchedFolder {
+                    id: r.get(0)?,
+                    collection_id: r.get(1)?,
+                    path: r.get(2)?,
+                    auto_sync: r.get::<_, i64>(3)? != 0,
+                    interval_secs: r.get::<_, i64>(4)? as u64,
+                    last_synced_at: r.get(5)?,
+                    last_status: r.get(6)?,
+                    last_error: r.get(7)?,
+                    created_at: r.get(8)?,
+                    file_count: r.get::<_, i64>(9)? as usize,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    pub fn kb_watched_folders(&self, collection_id: &str) -> Result<Vec<KbWatchedFolder>> {
+        self.watched_folders_where("f.collection_id = ?", &[collection_id])
+    }
+
+    pub fn kb_all_watched_folders(&self) -> Result<Vec<KbWatchedFolder>> {
+        self.watched_folders_where("1=1", &[])
+    }
+
+    pub fn kb_watched_folder(&self, id: &str) -> Result<Option<KbWatchedFolder>> {
+        Ok(self.watched_folders_where("f.id = ?", &[id])?.into_iter().next())
+    }
+
+    pub fn kb_watched_folder_by_path(&self, collection_id: &str, path: &str) -> Result<Option<KbWatchedFolder>> {
+        Ok(self.watched_folders_where("f.collection_id = ? AND f.path = ?", &[collection_id, path])?.into_iter().next())
+    }
+
+    pub fn kb_watched_folder_insert(&self, f: &KbWatchedFolder) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO kb_watched_folders (id, collection_id, path, auto_sync, interval_secs, last_synced_at, last_status, last_error, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                f.id,
+                f.collection_id,
+                f.path,
+                i64::from(f.auto_sync),
+                f.interval_secs as i64,
+                f.last_synced_at,
+                f.last_status,
+                f.last_error,
+                f.created_at
+            ],
+        )
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub fn kb_watched_folder_update(&self, id: &str, auto_sync: bool, interval_secs: u64) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .execute(
+                "UPDATE kb_watched_folders SET auto_sync = ?2, interval_secs = ?3 WHERE id = ?1",
+                params![id, i64::from(auto_sync), interval_secs as i64],
+            )
+            .map_err(db)?
+            > 0)
+    }
+
+    pub fn kb_watched_folder_record_sync(&self, id: &str, synced_at: &str, status: &str, error: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE kb_watched_folders SET last_synced_at = ?2, last_status = ?3, last_error = ?4 WHERE id = ?1",
+            params![id, synced_at, status, error],
+        )
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub fn kb_watched_folder_delete(&self, id: &str) -> Result<bool> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM kb_watched_folders WHERE id = ?1", [id]).map_err(db)? > 0)
+    }
+
+    /// Document metadata for incremental folder delta sync: all non-uploaded documents in the
+    /// collection (so previously-added files at the same path can be adopted into `folder_id`
+    /// without re-embedding, and all `folder_id` rows can be checked for deletion).
+    pub fn kb_folder_doc_meta(&self, collection_id: &str, uploaded_source: &str) -> Result<Vec<KbFolderDocMeta>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT id, source, size, mtime_ns, sha256, status, folder_id
+                 FROM kb_documents
+                 WHERE collection_id = ?1 AND source != ?2",
+            )
+            .map_err(db)?;
+        let rows = st
+            .query_map(params![collection_id, uploaded_source], |r| {
+                Ok(KbFolderDocMeta {
+                    id: r.get(0)?,
+                    source: r.get(1)?,
+                    size: r.get::<_, i64>(2)? as u64,
+                    mtime_ns: r.get(3)?,
+                    sha256: r.get(4)?,
+                    status: r.get(5)?,
+                    folder_id: r.get(6)?,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Updates `folder_id`, `size`, and `mtime_ns` on an existing document whose content hash is
+    /// unchanged, preserving its chunks and embedding vectors.
+    pub fn kb_document_touch_meta(&self, id: &str, folder_id: Option<&str>, size: u64, mtime_ns: Option<i64>) -> Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE kb_documents SET folder_id = COALESCE(?2, folder_id), size = ?3, mtime_ns = ?4 WHERE id = ?1",
+            params![id, folder_id, size as i64, mtime_ns],
+        )
+        .map_err(db)?;
+        Ok(())
+    }
+
+    /// The file of a document was renamed or moved: same content, new path and name. A document
+    /// of the same folder that was at that path is replaced.
+    pub fn kb_document_move(&self, id: &str, folder_id: &str, source: &str, name: &str, size: u64, mtime_ns: Option<i64>) -> Result<()> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(db)?;
+        tx.execute("DELETE FROM kb_documents WHERE folder_id = ?1 AND source = ?2 AND id != ?3", params![folder_id, source, id])
+            .map_err(db)?;
+        tx.execute(
+            "UPDATE kb_documents SET source = ?2, name = ?3, size = ?4, mtime_ns = ?5 WHERE id = ?1",
+            params![id, source, name, size as i64, mtime_ns],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
+    /// Deletes documents linked to `folder_id` whose `source` is no longer in `keep_sources`.
+    /// Never deletes uploaded documents (`uploaded_source`). Cascades to `kb_chunks` and `kb_chunks_fts`.
+    pub fn kb_prune_folder_documents(&self, folder_id: &str, keep_sources: &HashSet<String>, uploaded_source: &str) -> Result<usize> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(db)?;
+        let to_delete: Vec<String> = {
+            let mut st = tx.prepare("SELECT id, source FROM kb_documents WHERE folder_id = ?1 AND source != ?2").map_err(db)?;
+            let rows =
+                st.query_map(params![folder_id, uploaded_source], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(db)?;
+            let mut ids = Vec::new();
+            for row in rows {
+                let (id, source) = row.map_err(db)?;
+                if !keep_sources.contains(&source) {
+                    ids.push(id);
+                }
+            }
+            ids
+        };
+        let mut deleted = 0;
+        {
+            let mut del = tx.prepare_cached("DELETE FROM kb_documents WHERE id = ?1").map_err(db)?;
+            for id in &to_delete {
+                deleted += del.execute([id]).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)?;
+        Ok(deleted)
     }
 }
 
@@ -1172,6 +1445,8 @@ mod tests {
             size: 10,
             sha256: sha.into(),
             created_at: "2026-01-01T00:00:00Z".into(),
+            folder_id: None,
+            mtime_ns: None,
             content,
         };
 
@@ -1208,5 +1483,49 @@ mod tests {
         assert!(s.kb_fts("\"primo\"*", &KbFilter::default(), 5).unwrap().unwrap().is_empty());
         assert_eq!(s.kb_fts("\"secondo\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["k4"]);
         assert_eq!(s.kb_fts("\"recuperato\"*", &KbFilter::default(), 5).unwrap().unwrap(), ["k5"]);
+    }
+
+    #[test]
+    fn kb_missing_embeddings_after_advances_monotonically_and_skips_non_ready_docs() {
+        let s = Store::in_memory().unwrap();
+        s.kb_collection_insert(&coll("c1", "Uno")).unwrap();
+        s.kb_document_insert(&doc("d_ready", "c1", "ready.txt")).unwrap();
+        s.kb_document_insert(&doc("d_indexing", "c1", "indexing.txt")).unwrap();
+        s.kb_document_insert(&doc("d_failed", "c1", "failed.txt")).unwrap();
+        s.kb_document_ready("d_ready", &[ch("p1", "uno"), ch("p2", "due"), ch("p3", "tre"), ch("p4", "quattro")]).unwrap();
+        // Insert chunks for non-ready documents directly to verify the status = 'ready' filter.
+        {
+            let conn = s.conn.lock().unwrap();
+            conn.execute("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('idx1', 'd_indexing', 1, 'in corso')", []).unwrap();
+            conn.execute("INSERT INTO kb_chunks (id, document_id, seq, text) VALUES ('fail1', 'd_failed', 1, 'fallito')", []).unwrap();
+        }
+        s.kb_document_failed("d_failed", "errore").unwrap();
+
+        // p2 already embedded for m1; p3 embedded for another model m0.
+        s.kb_set_embedding("p2", "m1", &[1.0, 0.0]).unwrap();
+        s.kb_set_embedding("p3", "m0", &[0.0, 1.0]).unwrap();
+
+        let page1 = s.kb_missing_embeddings_after("m1", 0, 2).unwrap();
+        assert_eq!(page1.iter().map(|(_, id, _)| id.as_str()).collect::<Vec<_>>(), ["p1", "p3"]);
+        assert!(page1[0].0 < page1[1].0);
+
+        let page2 = s.kb_missing_embeddings_after("m1", page1.last().unwrap().0, 2).unwrap();
+        assert_eq!(page2.iter().map(|(_, id, _)| id.as_str()).collect::<Vec<_>>(), ["p4"]);
+        assert!(page2[0].0 > page1[1].0);
+
+        let page3 = s.kb_missing_embeddings_after("m1", page2.last().unwrap().0, 2).unwrap();
+        assert!(page3.is_empty());
+
+        // Verify EXPLAIN QUERY PLAN does not use a temp B-tree sort.
+        let conn = s.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT c.rid, c.id, c.text FROM kb_chunks c JOIN kb_documents d ON d.id = c.document_id
+                 WHERE d.status = 'ready' AND (c.vector IS NULL OR c.embedding_model IS NOT 'm1') AND c.rid > 0
+                 ORDER BY c.rid LIMIT 16",
+            )
+            .unwrap();
+        let plan: Vec<String> = st.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect();
+        assert!(!plan.iter().any(|l| l.contains("TEMP B-TREE")), "unexpected TEMP B-TREE sort: {plan:?}");
     }
 }

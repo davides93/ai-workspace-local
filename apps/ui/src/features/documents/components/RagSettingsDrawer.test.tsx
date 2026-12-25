@@ -88,8 +88,8 @@ describe("RagSettingsDrawer", () => {
     expect((screen.getByLabelText(t("documents.rag_chunk_size")) as HTMLInputElement).value).toBe("1200");
     expect((screen.getByLabelText(t("documents.rag_top_k")) as HTMLInputElement).value).toBe("5");
 
-    // Invalid overlap >= chunk_size disables save buttons and shows inline alert
-    fireEvent.change(screen.getByLabelText(t("documents.rag_chunk_overlap")), { target: { value: "1200" } });
+    // An overlap above half the chunk size disables save buttons and shows inline alert
+    fireEvent.change(screen.getByLabelText(t("documents.rag_chunk_overlap")), { target: { value: "601" } });
     expect(screen.getByRole("alert")).toBeTruthy();
     expect((screen.getByRole("button", { name: t("documents.rag_save") }) as HTMLButtonElement).disabled).toBe(true);
     expect(

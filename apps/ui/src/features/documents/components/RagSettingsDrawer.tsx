@@ -52,8 +52,8 @@ export function RagSettingsDrawer({ collection, running, onClose }: Props) {
   const chunkSizeNum = Number(draft.chunk_size);
   const maxOverlap =
     Number.isInteger(chunkSizeNum) && chunkSizeNum >= RAG_LIMITS.chunkSizeMin && chunkSizeNum <= RAG_LIMITS.chunkSizeMax
-      ? chunkSizeNum - 1
-      : RAG_LIMITS.chunkSizeMax - 1;
+      ? Math.floor(chunkSizeNum / 2)
+      : RAG_LIMITS.chunkSizeMax / 2;
 
   const submit = async (andReindex: boolean) => {
     if (!values || busy) return;

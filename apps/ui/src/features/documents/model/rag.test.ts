@@ -26,13 +26,10 @@ describe("RAG settings model", () => {
     expect(errors.min_similarity).toBeTruthy();
   });
 
-  it("rejects chunk_overlap >= chunk_size", () => {
-    const { values, errors } = validateRagDraft({
-      chunk_size: "500",
-      chunk_overlap: "500",
-      top_k: "5",
-      min_similarity: "0.25",
-    });
+  it("accepts an overlap of half the chunk size and rejects anything above", () => {
+    const draft = { chunk_size: "500", chunk_overlap: "250", top_k: "5", min_similarity: "0.25" };
+    expect(validateRagDraft(draft).values?.chunk_overlap).toBe(250);
+    const { values, errors } = validateRagDraft({ ...draft, chunk_overlap: "251" });
     expect(values).toBeNull();
     expect(errors.chunk_overlap).toBeTruthy();
     expect(errors.chunk_size).toBeUndefined();

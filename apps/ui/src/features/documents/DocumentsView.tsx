@@ -1,12 +1,10 @@
-import { useState } from "react";
 import { Link } from "../../app/router";
 import { useUiMode } from "../../app/useUiMode";
 import { t } from "../../shared/i18n";
-import { Button, Icon, QueryState } from "../../shared/ui";
+import { Icon, QueryState } from "../../shared/ui";
 import { CollectionDetailPanel } from "./components/CollectionDetailPanel";
 import { CollectionList } from "./components/CollectionList";
-import { RagSettingsDrawer } from "./components/RagSettingsDrawer";
-import { isRunning, keywordsOnlyBanner } from "./model/kb";
+import { keywordsOnlyBanner } from "./model/kb";
 import { useDocumentsWorkspace } from "./useDocumentsWorkspace";
 import "./documents.css";
 
@@ -15,10 +13,8 @@ import "./documents.css";
  * what is indexed, a box to try the search and (developer mode) a folder added by path.
  */
 export function DocumentsView() {
-  const { collections, jobs, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
+  const { collections, jobs, local, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
   const [uiMode] = useUiMode();
-  const [ragOpen, setRagOpen] = useState(false);
-  const selectedRunning = selected !== undefined && jobs.some((j) => j.collection_id === selected.id && isRunning(j));
 
   return (
     <div className="kb">
@@ -45,27 +41,14 @@ export function DocumentsView() {
             </aside>
             <section className="kb-main">
               {selected ? (
-                <>
-                  <CollectionDetailPanel
-                    collection={selected}
-                    jobs={jobs}
-                    developer={uiMode === "developer"}
-                    showHeading
-                    headingAction={
-                      <Button icon="sliders" size="sm" onClick={() => setRagOpen(true)}>
-                        {t("documents.rag_settings")}
-                      </Button>
-                    }
-                  />
-                  {ragOpen && (
-                    <RagSettingsDrawer
-                      key={selected.id}
-                      collection={selected}
-                      running={selectedRunning}
-                      onClose={() => setRagOpen(false)}
-                    />
-                  )}
-                </>
+                <CollectionDetailPanel
+                  key={selected.id}
+                  collection={selected}
+                  jobs={jobs}
+                  local={local}
+                  developer={uiMode === "developer"}
+                  showHeading
+                />
               ) : (
                 <p className="muted">{t("documents.crea_la_prima_raccolta_qui")}</p>
               )}

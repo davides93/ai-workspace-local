@@ -74,7 +74,7 @@ export function validateRagDraft(draft: RagDraft): { values: RagSettings | null;
     errors.chunk_size = t("documents.rag_err_chunk_size");
   }
 
-  const maxOverlap = chunkSizeValid ? chunkSize - 1 : RAG_LIMITS.chunkSizeMax - 1;
+  const maxOverlap = chunkSizeValid ? Math.floor(chunkSize / 2) : RAG_LIMITS.chunkSizeMax / 2;
   const chunkOverlap = parseIntStrict(draft.chunk_overlap);
   if (chunkOverlap === null || chunkOverlap < 0 || chunkOverlap > maxOverlap) {
     errors.chunk_overlap = t("documents.rag_err_chunk_overlap", { max: maxOverlap });
