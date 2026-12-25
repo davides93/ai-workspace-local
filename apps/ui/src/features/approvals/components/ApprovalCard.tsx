@@ -86,6 +86,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
         )}
         aria-labelledby={`${id}-tool`}
         aria-current={selected || undefined}
+        tabIndex={onSelect ? -1 : undefined}
+        data-approval-card={onSelect ? "" : undefined}
         onFocusCapture={onSelect}
         onClick={onSelect}
       >
@@ -144,6 +146,8 @@ export function ApprovalCard(props: ApprovalCardProps) {
       )}
       aria-labelledby={`${id}-tool`}
       aria-current={selected || undefined}
+      tabIndex={onSelect ? -1 : undefined}
+      data-approval-card={onSelect ? "" : undefined}
       onFocusCapture={onSelect}
       onClick={onSelect}
     >

@@ -573,7 +573,6 @@ impl Engine {
     }
 
     /// Reads the files of the attachments of one message. Images are read only when `want_images`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn load_attachment_files(&self, session_id: &str, atts: &[Attachment], want_images: bool) -> Vec<AttFile> {
         if self.is_temporary_session(session_id) {
             return self.temporary_att_files(session_id, atts, want_images);

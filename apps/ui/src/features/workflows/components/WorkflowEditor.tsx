@@ -1,11 +1,10 @@
 import { useMemo, useState } from "react";
 import { Link, parseHash, setQuery, useQueryParams } from "../../../app/router";
-import { SECRET_MASK, type WorkflowDef } from "../../../shared/api/types";
+import { SECRET_MASK } from "../../../shared/api/types";
 import { t as tr, tNode as trNode } from "../../../shared/i18n";
 import { slugify, uniqueSlug } from "../../../shared/lib/slug";
-import { useDraft } from "../../../shared/lib/useDraft";
+import { useEntityEditor } from "../../../shared/lib/useEntityEditor";
 import { useMediaQuery } from "../../../shared/lib/useMediaQuery";
-import { useUnsavedGuard } from "../../../shared/lib/useUnsavedGuard";
 import {
   BackLink,
   Button,
@@ -36,8 +35,6 @@ import {
   blankWorkflow,
   copyOf,
   defFromPlain,
-  hasErrors,
-  type KeyedDraft,
   keyDraft,
   type PlainDraft,
   plainFromDef,
@@ -78,11 +75,99 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const run = useRunWorkflow();
   const query = useQueryParams();
   const isPhone = useMediaQuery("(max-width: 700px)");
-  const isNew = workflowId === NEW_WORKFLOW;
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [runDialog, setRunDialog] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState<{ id: string; secret: string } | null>(null);
-  const list = useMemo(() => wfs.data ?? [], [wfs.data]);
+
+  const {
+    isNew,
+    list,
+    saved,
+    draft,
+    setDraft,
+    dirty,
+    discard,
+    guard,
+    shown,
+    canSave,
+    confirmDelete,
+    setConfirmDelete,
+    cancelDelete,
+    submit,
+    remove,
+  } = useEntityEditor({
+    data: wfs.data,
+    id: workflowId,
+    newId: NEW_WORKFLOW,
+    from,
+    blank: (items) => {
+      const id = uniqueSlug(
+        slugify("workflow", "workflow"),
+        items.map((w) => w.id),
+      );
+      return defFromPlain(blankWorkflow(id, { agent: agents.data?.[0]?.id }));
+    },
+    duplicate: (source, items) => {
+      const id = uniqueSlug(
+        slugify(tr("workflows.copy_slug", { name: source.name }), "workflow"),
+        items.map((w) => w.id),
+      );
+      return defFromPlain(
+        copyOf(
+          plainFromDef(source),
+          id,
+          items.map((w) => w.name),
+        ),
+      );
+    },
+    toDraftBase: plainFromDef,
+    fromSaved: keyDraft,
+    toSaved: unkeyDraft,
+    normalize: withoutEnabled,
+    keep: keepsForm,
+    showNewWarnings: true,
+    validate: (d) => {
+      const p = unkeyDraft(d);
+      const lid =
+        workflowId === NEW_WORKFLOW
+          ? uniqueSlug(
+              slugify(p.name, "workflow"),
+              (wfs.data ?? []).map((w) => w.id),
+            )
+          : workflowId;
+      return validateDraft(p, {
+        agents: (agents.data ?? []).map((a) => a.id),
+        teams: (teams.data ?? []).map((t) => t.id),
+        profiles: (profiles.data ?? []).map((pr) => pr.id),
+        tools: (tools.data ?? []).map((t) => t.name),
+        toolSchemas: Object.fromEntries((tools.data ?? []).map((t) => [t.name, t.parameters])),
+        workflows: (wfs.data ?? []).map((w) => w.id),
+        selfId: lid,
+      });
+    },
+    onSave: async (d, s) => {
+      const p = unkeyDraft(d);
+      const creating = workflowId === NEW_WORKFLOW;
+      const id = creating
+        ? uniqueSlug(
+            slugify(p.name, "workflow"),
+            (wfs.data ?? []).map((w) => w.id),
+          )
+        : s.id;
+      const savedSecret = s.trigger.kind === "webhook" ? (s.trigger.secret ?? "") : "";
+      const out = await save.mutateAsync(
+        defFromPlain({ ...p, id, enabled: creating ? false : s.enabled }, savedSecret),
+      );
+      if (out.trigger.kind === "webhook" && out.trigger.secret && out.trigger.secret !== SECRET_MASK) {
+        setRevealedSecret({ id: out.id, secret: out.trigger.secret });
+      }
+      return out;
+    },
+    onDelete: (id, onSuccess) => del.mutate(id, { onSuccess }),
+    onDeleteReset: del.reset,
+    itemPath: (id) => `/workflows/${encodeURIComponent(id)}`,
+    listPath: "/workflows",
+  });
+
   const tab: DetailTab = isNew
     ? query.tab === "advanced"
       ? "advanced"
@@ -91,33 +176,6 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
       ? query.tab
       : "editor";
 
-  const saved = useMemo<WorkflowDef | undefined>(() => {
-    if (!wfs.data) return undefined;
-    if (!isNew) return list.find((w) => w.id === workflowId);
-    const source = from ? list.find((w) => w.id === from) : undefined;
-    const id = uniqueSlug(
-      slugify(source ? tr("workflows.copy_slug", { name: source.name }) : "workflow", "workflow"),
-      list.map((w) => w.id),
-    );
-    const plain = source
-      ? copyOf(
-          plainFromDef(source),
-          id,
-          list.map((w) => w.name),
-        )
-      : blankWorkflow(id, { agent: agents.data?.[0]?.id });
-    return defFromPlain(plain);
-  }, [wfs.data, list, workflowId, isNew, from, agents.data]);
-  const savedPlain = useMemo(() => (saved ? plainFromDef(saved) : undefined), [saved]);
-
-  const { draft, setDraft, dirty, reset } = useDraft<PlainDraft, KeyedDraft>({
-    saved: savedPlain,
-    fromSaved: keyDraft,
-    toSaved: unkeyDraft,
-    normalize: withoutEnabled,
-    scope: `${workflowId}|${from ?? ""}`,
-  });
-  const guard = useUnsavedGuard(dirty, { onDiscard: reset, keep: keepsForm });
   const plain = useMemo(() => (draft ? unkeyDraft(draft) : null), [draft]);
   // A new workflow takes its id from its name when it is created; the JSON views show that id.
   const liveId =
@@ -127,21 +185,6 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
           list.map((w) => w.id),
         )
       : (plain?.id ?? "");
-  const issues = useMemo(
-    () =>
-      plain
-        ? validateDraft(plain, {
-            agents: (agents.data ?? []).map((a) => a.id),
-            teams: (teams.data ?? []).map((t) => t.id),
-            profiles: (profiles.data ?? []).map((p) => p.id),
-            tools: (tools.data ?? []).map((t) => t.name),
-            toolSchemas: Object.fromEntries((tools.data ?? []).map((t) => [t.name, t.parameters])),
-            workflows: list.map((w) => w.id),
-            selfId: isNew ? liveId : workflowId,
-          })
-        : [],
-    [plain, agents.data, teams.data, profiles.data, tools.data, list, isNew, liveId, workflowId],
-  );
   const catalog = useMemo(
     () => ({
       agents: agents.data ?? [],
@@ -157,26 +200,6 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
   const shownSecret = revealedSecret && saved && revealedSecret.id === saved.id ? revealedSecret.secret : secret;
   const wfRuns = useMemo(() => (runs.data ?? []).filter((r) => r.workflow_id === workflowId), [runs.data, workflowId]);
   const openRun = wfRuns.find((r) => r.id === query.run);
-
-  // A blank new form does not complain about what the user has not had the time to fill in.
-  const shown = isNew && !dirty ? issues.filter((i) => i.level === "warn") : issues;
-
-  const submit = async (): Promise<boolean> => {
-    if (!plain || !saved || hasErrors(issues)) return false;
-    const id = isNew ? liveId : saved.id;
-    try {
-      const out = await save.mutateAsync(
-        defFromPlain({ ...plain, id, enabled: isNew ? false : saved.enabled }, secret),
-      );
-      if (out.trigger.kind === "webhook" && out.trigger.secret && out.trigger.secret !== SECRET_MASK) {
-        setRevealedSecret({ id: out.id, secret: out.trigger.secret });
-      }
-      if (isNew) guard.go(`/workflows/${encodeURIComponent(out.id)}`);
-      return true;
-    } catch {
-      return false; // the central error toast already told why
-    }
-  };
   const startRun = (inputs: Record<string, unknown>) =>
     run.mutate(
       { id: workflowId, inputs },
@@ -312,11 +335,11 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
           dirty={dirty}
           isNew={isNew}
           saving={save.isPending}
-          canSave={!hasErrors(issues)}
+          canSave={canSave}
           blocker={tr("workflows.correggi_gli_errori_indicati_nei")}
           saveLabel={isNew ? tr("workflows.crea_workflow") : tr("workflows.salva")}
           onSave={() => void submit()}
-          onDiscard={reset}
+          onDiscard={discard}
         />
       )}
 
@@ -325,7 +348,7 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
         subject={tr("workflows.il_workflow", { name: plain.name.trim() || tr("workflows.unnamed_inline") })}
         onSave={submit}
         saving={save.isPending}
-        canSave={!hasErrors(issues)}
+        canSave={canSave}
       />
       {runDialog && (
         <RunDialog workflow={saved} pending={run.isPending} onRun={startRun} onClose={() => setRunDialog(false)} />
@@ -338,18 +361,8 @@ export function WorkflowEditor({ workflowId, from }: { workflowId: string; from?
           icon="trash"
           pending={del.isPending}
           error={del.error}
-          onCancel={() => {
-            setConfirmDelete(false);
-            del.reset();
-          }}
-          onConfirm={() =>
-            del.mutate(saved.id, {
-              onSuccess: () => {
-                setConfirmDelete(false);
-                guard.go("/workflows", { replace: true });
-              },
-            })
-          }
+          onCancel={cancelDelete}
+          onConfirm={remove}
         >
           <p>{trNode("workflows.confirm_delete", { name: <b>{saved.name}</b> })}</p>
         </DecisionDialog>

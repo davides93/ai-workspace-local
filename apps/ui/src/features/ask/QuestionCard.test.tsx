@@ -254,3 +254,154 @@ describe("QuestionCard: a question that is closed", () => {
     expect(container).toHaveTextContent("Hai risposto: Q8_0 · 8,5 GB");
   });
 });
+
+describe("QuestionCard: error linkage and focus restoration", () => {
+  it("links choice validation errors via aria-describedby and aria-invalid on the group and options", async () => {
+    const { user } = setup();
+    const group = screen.getByRole("radiogroup");
+    const first = screen.getByRole("radio", { name: /Q4_K_M/ });
+    const second = screen.getByRole("radio", { name: /Q8_0/ });
+    const initialGroupDesc = group.getAttribute("aria-describedby");
+    const initialFirstDesc = first.getAttribute("aria-describedby");
+    expect(initialGroupDesc).toBeTruthy();
+    expect(initialFirstDesc).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Invia" }));
+    const alert = screen.getByRole("alert");
+    expect(alert.id).toBeTruthy();
+    expect(group).toHaveAttribute("aria-invalid", "true");
+    expect(group.getAttribute("aria-describedby")).toBe(`${initialGroupDesc} ${alert.id}`);
+    expect(first).toHaveAttribute("aria-invalid", "true");
+    expect(first.getAttribute("aria-describedby")).toBe(`${initialFirstDesc} ${alert.id}`);
+    expect(second).toHaveAttribute("aria-invalid", "true");
+    expect(second).toHaveAttribute("aria-describedby", alert.id);
+
+    // Selecting an option clears the error and restores the original aria-describedby values.
+    await user.click(second);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(group).not.toHaveAttribute("aria-invalid");
+    expect(group).toHaveAttribute("aria-describedby", initialGroupDesc ?? "");
+    expect(first).not.toHaveAttribute("aria-invalid");
+    expect(first).toHaveAttribute("aria-describedby", initialFirstDesc ?? "");
+    expect(second).not.toHaveAttribute("aria-invalid");
+    expect(second).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("links multi-choice validation errors on the checkbox group and options", async () => {
+    const { user } = setup({ multiple: true });
+    const group = screen.getByRole("group");
+    const first = screen.getByRole("checkbox", { name: /Q4_K_M/ });
+
+    await user.click(screen.getByRole("button", { name: "Invia" }));
+    const alert = screen.getByRole("alert");
+    expect(group).toHaveAttribute("aria-invalid", "true");
+    expect(group.getAttribute("aria-describedby")).toContain(alert.id);
+    expect(first).toHaveAttribute("aria-invalid", "true");
+    expect(first.getAttribute("aria-describedby")).toContain(alert.id);
+  });
+
+  it("links «Altro» validation errors only to the Other text input and clears them on edit", async () => {
+    const { user } = setup({ allow_other: true });
+    const group = screen.getByRole("radiogroup");
+    const otherInput = screen.getByRole("textbox", { name: "Scrivi la tua risposta" });
+
+    await user.click(screen.getAllByRole("radio")[3]);
+    await user.click(screen.getByRole("button", { name: "Invia" }));
+    const alert = screen.getByRole("alert");
+    expect(otherInput).toHaveAttribute("aria-invalid", "true");
+    expect(otherInput).toHaveAttribute("aria-describedby", alert.id);
+    expect(group).not.toHaveAttribute("aria-invalid");
+
+    await user.type(otherInput, "Phi-4");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(otherInput).not.toHaveAttribute("aria-invalid");
+    expect(otherInput).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("links form validation errors to the failing field via Field externalErrorId and clears on edit", async () => {
+    const fields = [
+      { name: "nome", label: "Nome", type: "string" as const, required: true },
+      { name: "eta", label: "Età", type: "integer" as const },
+      { name: "lingua", label: "Lingua", type: "enum" as const, options: ["it", "en"] },
+      { name: "ok", label: "Va bene", type: "boolean" as const },
+    ];
+    const { user } = setup({ kind: "form", options: [], fields });
+    const nome = screen.getByLabelText("Nome *");
+    const eta = screen.getByLabelText("Età");
+    const lingua = screen.getByLabelText("Lingua");
+    const ok = screen.getByRole("checkbox", { name: "Va bene" });
+
+    await user.click(screen.getByRole("button", { name: "Invia" }));
+    const nameAlert = screen.getByRole("alert");
+    expect(nome).toHaveAttribute("aria-invalid", "true");
+    expect(nome).toHaveAttribute("aria-describedby", nameAlert.id);
+    expect(eta).not.toHaveAttribute("aria-invalid");
+    expect(lingua).not.toHaveAttribute("aria-invalid");
+    expect(ok).not.toHaveAttribute("aria-invalid");
+
+    await user.type(nome, "Anna");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(nome).not.toHaveAttribute("aria-invalid");
+    expect(nome).not.toHaveAttribute("aria-describedby");
+
+    await user.type(eta, "3.5");
+    await user.click(screen.getByRole("button", { name: "Invia" }));
+    const ageAlert = screen.getByRole("alert");
+    expect(eta).toHaveAttribute("aria-invalid", "true");
+    expect(eta).toHaveAttribute("aria-describedby", ageAlert.id);
+    expect(nome).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("does not mark individual controls aria-invalid on server or 404 send errors", async () => {
+    const { user } = setup({}, async () => {
+      throw new ApiError(404, "domanda non trovata");
+    });
+    await user.click(screen.getByRole("radio", { name: /Q4_K_M/ }));
+    await user.click(screen.getByRole("button", { name: "Invia" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Questa domanda è già stata chiusa.");
+    expect(screen.getByRole("radiogroup")).not.toHaveAttribute("aria-invalid");
+    for (const radio of screen.getAllByRole("radio")) {
+      expect(radio).not.toHaveAttribute("aria-invalid");
+    }
+  });
+
+  it("moves focus to ClosedQuestion when a focused open card closes after submission", async () => {
+    const api = new MockTransport();
+    vi.spyOn(api, "answerQuestion").mockResolvedValue(undefined);
+    const { container, rerender, user } = renderIn(<QuestionCard it={item({})} />, api);
+    await user.click(screen.getByRole("radio", { name: /Q8_0/ }));
+    await user.click(screen.getByRole("button", { name: "Invia" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Invia" })).toBeDisabled());
+
+    rerender(
+      <QuestionCard
+        it={item({}, { outcome: "answered", answer: { selected: ["q8"], other: null, confirmed: null, values: null } })}
+      />,
+    );
+    const closed = container.querySelector<HTMLElement>(".ask-closed");
+    expect(closed).not.toBeNull();
+    expect(closed).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(closed);
+  });
+
+  it("does not steal focus when an unfocused open card closes or when a historical closed card mounts", async () => {
+    const other = document.createElement("input");
+    document.body.append(other);
+    other.focus();
+
+    const { rerender } = renderIn(<QuestionCard it={item({})} />);
+    expect(document.activeElement).toBe(other);
+
+    rerender(<QuestionCard it={item({}, { outcome: "timeout", answer: null })} />);
+    expect(document.activeElement).toBe(other);
+
+    // Historical closed card rendered on initial mount also leaves focus untouched.
+    renderIn(
+      <QuestionCard
+        it={item({}, { outcome: "answered", answer: { selected: ["q4"], other: null, confirmed: null, values: null } })}
+      />,
+    );
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+});

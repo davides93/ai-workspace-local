@@ -109,7 +109,10 @@ function InstalledList({ list: all }: { list: LocalModel[] }) {
       </div>
       <p className="mh-count" role="status" aria-live="polite">
         {t("models.nella_cartella_di_aiw", {
-          p: shown.length === list.length ? `${list.length} modelli` : `${shown.length} di ${list.length} modelli`,
+          p:
+            shown.length === list.length
+              ? t("models.modelli_2", { length: list.length })
+              : t("models.di_modelli", { length: shown.length, length2: list.length }),
           p2: formatBytes(summary.ownBytes),
         })}
       </p>

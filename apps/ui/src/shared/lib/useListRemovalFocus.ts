@@ -1,22 +1,24 @@
 import { type RefObject, useCallback, useLayoutEffect, useRef } from "react";
 
 /**
- * Restores keyboard focus after a row is removed from an editable list (WCAG 2.2 SC 2.4.3).
+ * Restores keyboard focus after an item is removed from a list (WCAG 2.2 SC 2.4.3).
  *
- * Call `markRemoved(index)` before removing the row from state. After React commits the shorter
- * list, focus moves synchronously in `useLayoutEffect` to the adjacent row's `[data-row-remove]`
- * button (the next row that slid into `index`, or the new last row when the bottom row was
- * removed), or to `fallbackRef` when the list becomes empty.
+ * Call `markRemoved(index)` before removing the item from state. After React commits the shorter
+ * list, focus moves synchronously in `useLayoutEffect` to the adjacent item matching `selector`
+ * (defaults to `"[data-row-remove]"`: the next item that slid into `index`, or the new last item
+ * when the bottom item was removed), or to `fallbackRef` when the list becomes empty.
  */
 export function useListRemovalFocus<
   TList extends HTMLElement = HTMLElement,
   TFallback extends HTMLElement = HTMLElement,
 >(
   count: number,
+  selector = "[data-row-remove]",
 ): {
   listRef: RefObject<TList | null>;
   fallbackRef: RefObject<TFallback | null>;
   markRemoved: (index: number) => void;
+  clearRemoved: () => void;
 } {
   const listRef = useRef<TList | null>(null);
   const fallbackRef = useRef<TFallback | null>(null);
@@ -25,6 +27,10 @@ export function useListRemovalFocus<
 
   const markRemoved = useCallback((index: number) => {
     pendingIndexRef.current = index;
+  }, []);
+
+  const clearRemoved = useCallback(() => {
+    pendingIndexRef.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -36,15 +42,15 @@ export function useListRemovalFocus<
 
     if (count > 0) {
       const targetIndex = Math.max(0, removedIndex < count ? removedIndex : count - 1);
-      const buttons = listRef.current?.querySelectorAll<HTMLElement>("[data-row-remove]");
-      const target = buttons?.[targetIndex];
+      const targets = listRef.current?.querySelectorAll<HTMLElement>(selector);
+      const target = targets?.[targetIndex];
       if (target) {
         target.focus();
         return;
       }
     }
     fallbackRef.current?.focus();
-  }, [count]);
+  }, [count, selector]);
 
-  return { listRef, fallbackRef, markRemoved };
+  return { listRef, fallbackRef, markRemoved, clearRemoved };
 }
