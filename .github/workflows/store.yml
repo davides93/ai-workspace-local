@@ -60,6 +60,12 @@ jobs:
   ios:
     if: github.event_name == 'push' || inputs.ios
     needs: version
+    # Serialize real iOS store uploads while letting upload=false dry-runs run concurrently.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 uploads for this platform overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-ios-${{ (github.event_name == 'push' || inputs.upload) && 'publish' || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 60
     environment: app-store
@@ -118,6 +124,12 @@ jobs:
   macos:
     if: github.event_name == 'push' || inputs.macos
     needs: version
+    # Serialize real macOS store uploads while letting upload=false dry-runs run concurrently.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 uploads for this platform overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-macos-${{ (github.event_name == 'push' || inputs.upload) && 'publish' || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 90
     environment: app-store
@@ -231,6 +243,12 @@ jobs:
       fail-fast: false
       matrix:
         platform: [IOS, MAC_OS]
+    # Serialize per TestFlight platform while keeping IOS and MAC_OS matrix legs in parallel.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 runs for the same platform overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-testflight-ready-${{ matrix.platform }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -253,6 +271,12 @@ jobs:
   android:
     if: github.event_name == 'push' || inputs.android
     needs: version  # su un tag controlla anche qui che versione e tag coincidano
+    # Serialize real Google Play uploads while letting upload=false dry-runs run concurrently.
+    # Note: GitHub Actions allows at most 1 running and 1 pending job per concurrency group;
+    # if 3 uploads overlap, the middle pending run is dropped.
+    concurrency:
+      group: store-android-${{ (github.event_name == 'push' || inputs.upload) && 'publish' || github.run_id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: google-play
