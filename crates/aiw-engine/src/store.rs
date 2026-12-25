@@ -11,9 +11,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
-#[cfg(test)]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// One row of the `runs` table.
@@ -253,7 +251,6 @@ pub struct Store {
     kb_scope_queries: AtomicUsize,
     #[cfg(test)]
     kb_batch_commits: AtomicUsize,
-    #[cfg(test)]
     query_count: AtomicUsize,
     /// Number of `a2a_get` SQLite reads executed on this store (observability and regression tests).
     a2a_get_count: AtomicU64,
@@ -287,13 +284,53 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 type Step = fn(&Connection) -> Result<()>;
 
+const COMPARE_SCHEMA_DDL: &str = "
+CREATE TABLE IF NOT EXISTS compare_groups (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    anchor_message_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    selected_candidate_id TEXT,
+    merged_message_id TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS compare_groups_session_anchor
+    ON compare_groups(session_id, anchor_message_id, created_at);
+CREATE TABLE IF NOT EXISTS compare_candidates (
+    id TEXT PRIMARY KEY,
+    group_id TEXT NOT NULL REFERENCES compare_groups(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    slot_index INTEGER NOT NULL,
+    profile_id TEXT NOT NULL,
+    profile_name TEXT NOT NULL,
+    model TEXT,
+    runtime_id TEXT NOT NULL,
+    routing TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    reasoning TEXT,
+    stats_json TEXT,
+    error_text TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS compare_candidates_group
+    ON compare_candidates(group_id, slot_index);";
+
+/// Partial-index predicate and expression shared by `migrate_v20` and `channel_kinds_for_sessions`
+/// so SQLite matches `documents_channel_session_id` while safely ignoring legacy malformed JSON rows.
+const CHANNEL_DOC_KINDS_PREDICATE: &str = "kind IN ('channel_conv', 'channel_context') AND json_valid(json)";
+const CHANNEL_SESSION_ID_EXPR: &str = "CASE WHEN json_valid(json) THEN json_extract(json, '$.session_id') END";
+
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 19] = [
+const MIGRATIONS: [(i64, &str, Step); 20] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -316,6 +353,7 @@ const MIGRATIONS: [(i64, &str, Step); 19] = [
     (17, "confronto tra modelli per turno (compare_groups e compare_candidates)", migrate_v17),
     (18, "hash del contenuto e indice di deduplicazione per turn_versions", migrate_v18),
     (19, "parametri RAG per raccolta (chunk_size, chunk_overlap, top_k, min_similarity)", kb::migrate_rag_settings),
+    (20, "convergenza degli schemi v16 e indici su documents(id, kind) e session_id dei canali", migrate_v20),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -631,42 +669,32 @@ fn migrate_v15(conn: &Connection) -> Result<()> {
 }
 
 fn migrate_v17(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS compare_groups (
-             id TEXT PRIMARY KEY,
-             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-             anchor_message_id TEXT NOT NULL,
-             status TEXT NOT NULL,
-             selected_candidate_id TEXT,
-             merged_message_id TEXT,
-             created_at TEXT NOT NULL,
-             resolved_at TEXT
-         );
-         CREATE INDEX IF NOT EXISTS compare_groups_session_anchor
-             ON compare_groups(session_id, anchor_message_id, created_at);
-         CREATE TABLE IF NOT EXISTS compare_candidates (
-             id TEXT PRIMARY KEY,
-             group_id TEXT NOT NULL REFERENCES compare_groups(id) ON DELETE CASCADE,
-             session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-             slot_index INTEGER NOT NULL,
-             profile_id TEXT NOT NULL,
-             profile_name TEXT NOT NULL,
-             model TEXT,
-             runtime_id TEXT NOT NULL,
-             routing TEXT NOT NULL,
-             run_id TEXT NOT NULL,
-             status TEXT NOT NULL,
-             content TEXT NOT NULL DEFAULT '',
-             reasoning TEXT,
-             stats_json TEXT,
-             error_text TEXT,
-             created_at TEXT NOT NULL,
-             finished_at TEXT
-         );
-         CREATE INDEX IF NOT EXISTS compare_candidates_group
-             ON compare_candidates(group_id, slot_index);",
-    )
-    .map_err(db)
+    conn.execute_batch(COMPARE_SCHEMA_DDL).map_err(db)
+}
+
+/// Convergent migration to v20, for the databases that a development build stamped 16 with other tables:
+/// - Ensures the linked folders (v16) and `compare_groups` / `compare_candidates` (v17) exist.
+/// - Ensures `documents_id_kind` exists.
+/// - Drops and recreates `documents_channel_session_id` with the `json_valid(json)` guard, so an earlier index
+///   without it converges to the same malformed-JSON-safe partial index.
+fn migrate_v20(conn: &Connection) -> Result<()> {
+    kb::migrate_watched_folders(conn)?;
+    let sql = format!(
+        "{COMPARE_SCHEMA_DDL}
+         CREATE INDEX IF NOT EXISTS documents_id_kind ON documents(id, kind);
+         DROP INDEX IF EXISTS documents_channel_session_id;
+         CREATE INDEX documents_channel_session_id
+             ON documents({CHANNEL_SESSION_ID_EXPR}, kind)
+             WHERE {CHANNEL_DOC_KINDS_PREDICATE};"
+    );
+    conn.execute_batch(&sql).map_err(db)
+}
+
+fn text_col(r: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Option<String>> {
+    match r.get_ref(idx)? {
+        rusqlite::types::ValueRef::Text(bytes) => Ok(std::str::from_utf8(bytes).ok().map(str::to_owned)),
+        _ => Ok(None),
+    }
 }
 
 fn migrate_v18(conn: &Connection) -> Result<()> {
@@ -802,7 +830,6 @@ impl Store {
             kb_scope_queries: AtomicUsize::new(0),
             #[cfg(test)]
             kb_batch_commits: AtomicUsize::new(0),
-            #[cfg(test)]
             query_count: AtomicUsize::new(0),
             a2a_get_count: AtomicU64::new(0),
             doc_revision: AtomicU64::new(0),
@@ -820,18 +847,17 @@ impl Store {
         (self.kb_count_queries.load(Ordering::Relaxed), self.kb_scope_queries.load(Ordering::Relaxed))
     }
 
-    #[cfg(test)]
     fn count_query(&self) {
         self.query_count.fetch_add(1, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
-    pub(crate) fn reset_query_count(&self) {
+    #[doc(hidden)]
+    pub fn reset_query_count(&self) {
         self.query_count.store(0, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
-    pub(crate) fn query_count(&self) -> usize {
+    #[doc(hidden)]
+    pub fn query_count(&self) -> usize {
         self.query_count.load(Ordering::Relaxed)
     }
 
@@ -1023,7 +1049,6 @@ impl Store {
         Ok(())
     }
     pub fn get_doc<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
-        #[cfg(test)]
         self.count_query();
         let s: Option<String> = self
             .conn
@@ -1035,7 +1060,6 @@ impl Store {
         s.map(|s| self.parse_doc(kind, &s)).transpose()
     }
     pub fn list_docs<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
-        #[cfg(test)]
         self.count_query();
         let texts: Vec<String> = {
             let c = self.conn.lock().unwrap();
@@ -1053,7 +1077,6 @@ impl Store {
         Ok(out)
     }
     pub fn list_docs_map<T: DeserializeOwned>(&self, kind: &str) -> Result<HashMap<String, T>> {
-        #[cfg(test)]
         self.count_query();
         let rows: Vec<(String, String)> = {
             let c = self.conn.lock().unwrap();
@@ -1077,7 +1100,6 @@ impl Store {
         if kinds.is_empty() {
             return Ok(Vec::new());
         }
-        #[cfg(test)]
         self.count_query();
         let placeholders = (1..=kinds.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
         let sql = format!("SELECT kind, json FROM documents WHERE kind IN ({placeholders}) ORDER BY rowid");
@@ -1094,6 +1116,96 @@ impl Store {
             match self.parse_doc::<serde_json::Value>(&kind, &text) {
                 Ok(v) => out.push((kind, v)),
                 Err(e) => tracing::warn!(kind, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Fetches documents matching any of `ids` and any of `kinds` in a single SQLite query (chunked
+    /// to stay well below SQLite's bind-variable limit) under one lock.
+    pub fn list_docs_by_ids_and_kinds(&self, ids: &[&str], kinds: &[&str]) -> Result<Vec<(String, String, serde_json::Value)>> {
+        const ID_CHUNK_SIZE: usize = 500;
+        if ids.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows: Vec<(String, String, String)> = Vec::new();
+        {
+            let c = self.conn.lock().unwrap();
+            for chunk in ids.chunks(ID_CHUNK_SIZE) {
+                self.count_query();
+                let id_pred = if chunk.len() == 1 {
+                    "id = ?1".to_string()
+                } else {
+                    let ph = (1..=chunk.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+                    format!("id IN ({ph})")
+                };
+                let kind_offset = chunk.len();
+                let kind_ph = (1..=kinds.len()).map(|i| format!("?{}", kind_offset + i)).collect::<Vec<_>>().join(", ");
+                let sql = format!("SELECT id, kind, json FROM documents WHERE {id_pred} AND kind IN ({kind_ph})");
+                let mut st = c.prepare(&sql).map_err(db)?;
+                let params = rusqlite::params_from_iter(chunk.iter().copied().chain(kinds.iter().copied()));
+                let mapped =
+                    st.query_map(params, |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(db)?;
+                for row in mapped {
+                    rows.push(row.map_err(db)?);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, kind, text) in rows {
+            match self.parse_doc::<serde_json::Value>(&kind, &text) {
+                Ok(v) => out.push((id, kind, v)),
+                Err(e) => tracing::warn!(kind, id, "skipping invalid document: {e}"),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Resolves `session_id -> channel kind` only for the requested `session_ids`, using the
+    /// partial `documents_channel_session_id` index. `channel_context` rows map to `"shared"` and
+    /// always take precedence over `channel_conv` rows for the same session. Legacy rows with
+    /// malformed JSON or non-string fields are skipped without failing the batch.
+    pub fn channel_kinds_for_sessions(&self, session_ids: &[&str]) -> Result<HashMap<String, String>> {
+        const ID_CHUNK_SIZE: usize = 500;
+        if session_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut out = HashMap::new();
+        let c = self.conn.lock().unwrap();
+        for chunk in session_ids.chunks(ID_CHUNK_SIZE) {
+            self.count_query();
+            let pred = if chunk.len() == 1 {
+                format!("{CHANNEL_SESSION_ID_EXPR} = ?1")
+            } else {
+                let ph = (1..=chunk.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(", ");
+                format!("{CHANNEL_SESSION_ID_EXPR} IN ({ph})")
+            };
+            let sql = format!(
+                "SELECT {CHANNEL_SESSION_ID_EXPR}, kind,
+                        CASE
+                            WHEN kind = 'channel_context' THEN 'shared'
+                            WHEN json_valid(json) AND json_type(json, '$.kind') = 'text' THEN json_extract(json, '$.kind')
+                            ELSE NULL
+                        END
+                 FROM documents
+                 WHERE {CHANNEL_DOC_KINDS_PREDICATE}
+                   AND {pred}"
+            );
+            let mut st = c.prepare(&sql).map_err(db)?;
+            let mapped = st
+                .query_map(rusqlite::params_from_iter(chunk.iter().copied()), |r| {
+                    Ok((text_col(r, 0)?, r.get::<_, String>(1)?, text_col(r, 2)?))
+                })
+                .map_err(db)?;
+            for row in mapped {
+                let (Some(sid), doc_kind, Some(ch_kind)) = row.map_err(db)? else {
+                    continue;
+                };
+                if doc_kind == "channel_context" {
+                    out.insert(sid, "shared".to_string());
+                } else if out.get(&sid).map(String::as_str) != Some("shared") {
+                    out.insert(sid, ch_kind);
+                }
             }
         }
         Ok(out)
@@ -1487,8 +1599,18 @@ impl Store {
             .map_err(db)?;
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
     }
+    /// Checks whether a persisted session with `id` exists using a single primary-key lookup.
+    pub fn session_exists(&self, id: &str) -> Result<bool> {
+        self.count_query();
+        self.conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT 1 FROM sessions WHERE id=?1", params![id], |_| Ok(true))
+            .optional()
+            .map_err(db)
+            .map(|row| row.unwrap_or(false))
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
-        #[cfg(test)]
         self.count_query();
         self.conn
             .lock()
@@ -1505,7 +1627,6 @@ impl Store {
     /// Query sessions with optional full-text search (titles, topics, and FTS5 message contents),
     /// archived visibility, and internal visibility.
     pub fn sessions_query(&self, query: Option<&str>, include_archived: bool, include_internal: bool) -> Result<Vec<Session>> {
-        #[cfg(test)]
         self.count_query();
         let c = self.conn.lock().unwrap();
         let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
@@ -3283,5 +3404,132 @@ mod tests {
 
         // Empty/whitespace query returns empty list.
         assert!(s.search_messages("   ", 10, false, false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn session_hydration_and_channel_lookup_use_v20_indexes() {
+        let s = Store::in_memory().unwrap();
+        let explain = |sql: &str| -> String {
+            let c = s.conn.lock().unwrap();
+            let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(|r| r.unwrap()).collect::<Vec<_>>().join(" | ")
+        };
+
+        let single_doc_plan = explain(
+            "SELECT id, kind, json FROM documents WHERE id = 'ses_1' AND kind IN ('worktree', 'session_profile', 'session_mode', 'session_routing_mode', 'session_inference_overrides', 'session_system_prompt', 'session_topic_suggestion')",
+        );
+        assert!(single_doc_plan.contains("documents_id_kind"), "expected documents_id_kind index: {single_doc_plan}");
+        assert!(!single_doc_plan.contains("SCAN documents"), "unexpected full scan of documents: {single_doc_plan}");
+
+        let single_ch_plan = explain(&format!(
+            "SELECT {CHANNEL_SESSION_ID_EXPR}, kind, CASE WHEN kind = 'channel_context' THEN 'shared' WHEN json_valid(json) AND json_type(json, '$.kind') = 'text' THEN json_extract(json, '$.kind') ELSE NULL END FROM documents WHERE {CHANNEL_DOC_KINDS_PREDICATE} AND {CHANNEL_SESSION_ID_EXPR} = 'ses_1'"
+        ));
+        assert!(single_ch_plan.contains("documents_channel_session_id"), "expected documents_channel_session_id index: {single_ch_plan}");
+        assert!(!single_ch_plan.contains("SCAN documents"), "unexpected full scan of documents: {single_ch_plan}");
+
+        let multi_ch_plan = explain(&format!(
+            "SELECT {CHANNEL_SESSION_ID_EXPR}, kind, CASE WHEN kind = 'channel_context' THEN 'shared' WHEN json_valid(json) AND json_type(json, '$.kind') = 'text' THEN json_extract(json, '$.kind') ELSE NULL END FROM documents WHERE {CHANNEL_DOC_KINDS_PREDICATE} AND {CHANNEL_SESSION_ID_EXPR} IN ('ses_1', 'ses_2')"
+        ));
+        assert!(
+            multi_ch_plan.contains("documents_channel_session_id"),
+            "expected documents_channel_session_id index for IN query: {multi_ch_plan}"
+        );
+        assert!(!multi_ch_plan.contains("SCAN documents"), "unexpected full scan of documents: {multi_ch_plan}");
+    }
+
+    #[test]
+    fn channel_kinds_for_sessions_tolerates_malformed_and_non_string_json() {
+        let s = Store::in_memory().unwrap();
+        {
+            let c = s.conn.lock().unwrap();
+            for (kind, id, raw) in [
+                ("channel_conv", "legacy_bad_json", "{not valid json"),
+                ("channel_context", "legacy_empty", ""),
+                ("channel_conv", "legacy_null", "null"),
+                ("channel_conv", "legacy_array", "[1, 2, 3]"),
+                ("channel_conv", "legacy_num_sid", r#"{"session_id": 123, "kind": "telegram"}"#),
+                ("channel_conv", "legacy_num_kind", r#"{"session_id": "ses_bad_kind", "kind": 123}"#),
+                ("channel_conv", "legacy_bool_kind", r#"{"session_id": "ses_bool_kind", "kind": true}"#),
+                ("channel_conv", "legacy_shared_bad", r#"{"session_id": "ses_shared", "kind": 99}"#),
+            ] {
+                c.execute(
+                    "INSERT INTO documents(kind, id, json, updated_at) VALUES(?1, ?2, ?3, '2026-01-01T00:00:00Z')",
+                    params![kind, id, raw],
+                )
+                .unwrap();
+            }
+        }
+        s.put_doc("channel_conv", "ch1|ok", &serde_json::json!({"session_id": "ses_ok", "kind": "telegram"})).unwrap();
+        s.put_doc("channel_context", "ctx_shared", &serde_json::json!({"id": "ctx_shared", "session_id": "ses_shared"})).unwrap();
+
+        let got = s.channel_kinds_for_sessions(&["ses_ok", "ses_bad_kind", "ses_bool_kind", "ses_shared", "ses_missing"]).unwrap();
+        assert_eq!(got.get("ses_ok").map(String::as_str), Some("telegram"));
+        assert_eq!(got.get("ses_shared").map(String::as_str), Some("shared"));
+        assert!(!got.contains_key("ses_bad_kind"));
+        assert!(!got.contains_key("ses_bool_kind"));
+        assert!(!got.contains_key("ses_missing"));
+
+        // Even if SQLite falls back to a full scan (NOT INDEXED), the shared expression never errors on malformed JSON.
+        let c = s.conn.lock().unwrap();
+        let scan_sql = format!(
+            "SELECT COUNT(*) FROM documents NOT INDEXED WHERE {CHANNEL_DOC_KINDS_PREDICATE} AND {CHANNEL_SESSION_ID_EXPR} = 'ses_ok'"
+        );
+        let n: i64 = c.query_row(&scan_sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn list_docs_by_ids_and_kinds_chunks_and_skips_malformed_json() {
+        let s = Store::in_memory().unwrap();
+        s.reset_query_count();
+        assert!(s.list_docs_by_ids_and_kinds(&[], &["session_mode"]).unwrap().is_empty());
+        assert!(s.list_docs_by_ids_and_kinds(&["ses_1"], &[]).unwrap().is_empty());
+        assert_eq!(s.query_count(), 0, "empty inputs must execute zero SQLite queries");
+
+        let ids: Vec<String> = (0..505).map(|i| format!("ses_{i}")).collect();
+        s.put_doc("session_mode", "ses_0", &"plan".to_string()).unwrap();
+        s.put_doc("session_mode", "ses_504", &"ask".to_string()).unwrap();
+        s.put_doc("session_profile", "ses_504", &"default".to_string()).unwrap();
+        s.put_doc("session_mode", "ses_other", &"yolo".to_string()).unwrap();
+        s.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO documents(kind, id, json, updated_at) VALUES('session_mode', 'ses_1', '{bad-json', '2026-01-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+
+        let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        s.reset_query_count();
+        let docs = s.list_docs_by_ids_and_kinds(&id_refs, &["session_mode", "session_profile"]).unwrap();
+        assert_eq!(s.query_count(), 2, "505 IDs should chunk into 2 queries");
+        assert_eq!(docs.len(), 3);
+        assert!(docs.iter().any(|(id, kind, v)| id == "ses_0" && kind == "session_mode" && v == "plan"));
+        assert!(docs.iter().any(|(id, kind, v)| id == "ses_504" && kind == "session_mode" && v == "ask"));
+        assert!(docs.iter().any(|(id, kind, v)| id == "ses_504" && kind == "session_profile" && v == "default"));
+    }
+
+    #[test]
+    fn channel_kinds_for_sessions_preserves_shared_precedence_and_scopes_to_ids() {
+        let s = Store::in_memory().unwrap();
+        s.reset_query_count();
+        assert!(s.channel_kinds_for_sessions(&[]).unwrap().is_empty());
+        assert_eq!(s.query_count(), 0);
+
+        // Insert channel_context BEFORE channel_conv for ses_both to prove precedence is order-independent.
+        s.put_doc("channel_context", "ctx_1", &serde_json::json!({"id": "ctx_1", "session_id": "ses_both"})).unwrap();
+        s.put_doc("channel_conv", "ch1|1", &serde_json::json!({"session_id": "ses_both", "kind": "telegram"})).unwrap();
+        s.put_doc("channel_conv", "ch1|2", &serde_json::json!({"session_id": "ses_tg", "kind": "telegram"})).unwrap();
+        s.put_doc("channel_conv", "ch2|3", &serde_json::json!({"session_id": "ses_ignored", "kind": "slack"})).unwrap();
+
+        s.reset_query_count();
+        let got = s.channel_kinds_for_sessions(&["ses_both", "ses_tg", "ses_none"]).unwrap();
+        assert_eq!(s.query_count(), 1);
+        assert_eq!(got.get("ses_both").map(String::as_str), Some("shared"));
+        assert_eq!(got.get("ses_tg").map(String::as_str), Some("telegram"));
+        assert!(!got.contains_key("ses_none"));
+        assert!(!got.contains_key("ses_ignored"));
     }
 }

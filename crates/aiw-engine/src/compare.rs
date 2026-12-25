@@ -234,8 +234,8 @@ impl Engine {
         if team.is_some() {
             return Err(Error::Invalid("il confronto tra modelli non è disponibile nelle sessioni di team".into()));
         }
-        if let Some(sp) = self.session_system_prompt(session_id).filter(|s| !s.trim().is_empty()) {
-            agent.system_prompt = sp;
+        if let Some(sp) = session.system_prompt.as_deref().filter(|s| !s.trim().is_empty()) {
+            agent.system_prompt = sp.to_string();
         }
         agent.mode = "plan".into();
 
@@ -647,7 +647,7 @@ impl Engine {
         let anchor_msg = self.unanswered_compare_anchor(session_id, &group.anchor_message_id)?;
 
         let (mut agent, _) = self.session_agent(&session.agent_id)?;
-        let active_profile_id = self.session_profile(session_id).unwrap_or_else(|| agent.inference_profile.clone());
+        let active_profile_id = session.profile.clone().unwrap_or_else(|| agent.inference_profile.clone());
         let (profile, route_plan) = self.profile_routed_for_session_with_vision(&active_profile_id, Some(session_id), false)?;
         agent.mode = "plan".into();
 

@@ -563,6 +563,93 @@ fn hidden_paths(dirs: &DataDirs, cfg: &LayeredConfig, bridge_home: Option<&Path>
     hidden
 }
 
+/// Batched session patch applied by [`Engine::patch_session`] with a single final hydration.
+#[derive(Debug, Default, Clone)]
+pub struct SessionPatch {
+    pub title: Option<String>,
+    /// `Some(Some(id))` sets the profile override; `Some(None)` clears it.
+    pub profile: Option<Option<String>>,
+    /// `Some(Some(mode))` sets the approval mode override; `Some(None)` clears it.
+    pub mode: Option<Option<String>>,
+    /// `Some(Some(mode))` sets the hybrid routing override; `Some(None)` clears it.
+    pub routing_mode: Option<Option<String>>,
+    /// `Some(Some(ov))` sets sampling/context overrides; `Some(None)` clears them.
+    pub inference_overrides: Option<Option<aiw_core::api::InferenceOverrides>>,
+    /// `Some(Some(prompt))` sets the system prompt override; `Some(None)` clears it.
+    pub system_prompt: Option<Option<String>>,
+    pub pinned: Option<bool>,
+    pub archived: Option<bool>,
+    /// `Some(Some(topic))` sets the topic; `Some(None)` clears it.
+    pub topic: Option<Option<String>>,
+    pub dismiss_topic_suggestion: Option<bool>,
+}
+
+impl SessionPatch {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.profile.is_none()
+            && self.mode.is_none()
+            && self.routing_mode.is_none()
+            && self.inference_overrides.is_none()
+            && self.system_prompt.is_none()
+            && self.pinned.is_none()
+            && self.archived.is_none()
+            && self.topic.is_none()
+            && self.dismiss_topic_suggestion.is_none()
+    }
+}
+
+const SESSION_META_DOC_KINDS: [&str; 7] = [
+    "worktree",
+    "session_profile",
+    "session_mode",
+    "session_routing_mode",
+    "session_inference_overrides",
+    "session_system_prompt",
+    "session_topic_suggestion",
+];
+
+fn apply_session_meta_doc(s: &mut Session, kind: &str, value: serde_json::Value) {
+    match kind {
+        "worktree" => {
+            if let Ok(wt) = serde_json::from_value::<WorktreeInfo>(value) {
+                s.worktree = Some(wt);
+            }
+        }
+        "session_profile" => {
+            if let Ok(p) = serde_json::from_value::<String>(value) {
+                s.profile = Some(p);
+            }
+        }
+        "session_mode" => {
+            if let Ok(m) = serde_json::from_value::<String>(value) {
+                s.mode = Some(m);
+            }
+        }
+        "session_routing_mode" => {
+            if let Ok(rm) = serde_json::from_value::<String>(value) {
+                s.routing_mode = Some(rm);
+            }
+        }
+        "session_inference_overrides" => {
+            if let Ok(ov) = serde_json::from_value::<aiw_core::api::InferenceOverrides>(value) {
+                s.inference_overrides = Some(ov);
+            }
+        }
+        "session_system_prompt" => {
+            if let Ok(sp) = serde_json::from_value::<String>(value) {
+                s.system_prompt = Some(sp);
+            }
+        }
+        "session_topic_suggestion" => {
+            if let Ok(ts) = serde_json::from_value::<TopicSuggestion>(value) {
+                s.topic_suggestion = Some(ts);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Engine {
     pub async fn new(opts: EngineOptions) -> Result<Self> {
         let dirs = opts.data_dir.clone().map(DataDirs::at).unwrap_or_else(DataDirs::resolve);
@@ -2076,30 +2163,53 @@ impl Engine {
         });
     }
 
+    #[doc(hidden)]
+    pub fn store_query_count(&self) -> usize {
+        self.0.store.query_count()
+    }
+
+    #[doc(hidden)]
+    pub fn reset_store_query_count(&self) {
+        self.0.store.reset_query_count();
+    }
+
+    fn hydrate_sessions(&self, sessions: &mut [Session]) {
+        if sessions.is_empty() {
+            return;
+        }
+        let (docs, mut channels) = {
+            let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
+            let docs = self.0.store.list_docs_by_ids_and_kinds(&ids, &SESSION_META_DOC_KINDS).unwrap_or_default();
+            let channels = self.channel_session_kinds_for(&ids);
+            (docs, channels)
+        };
+        if sessions.len() == 1 {
+            let s = &mut sessions[0];
+            for (id, kind, value) in docs {
+                if id == s.id {
+                    apply_session_meta_doc(s, &kind, value);
+                }
+            }
+            s.channel = channels.remove(&s.id);
+            return;
+        }
+        let idx_by_id: HashMap<String, usize> = sessions.iter().enumerate().map(|(i, s)| (s.id.clone(), i)).collect();
+        for (id, kind, value) in docs {
+            if let Some(&idx) = idx_by_id.get(&id) {
+                apply_session_meta_doc(&mut sessions[idx], &kind, value);
+            }
+        }
+        for s in sessions {
+            s.channel = channels.remove(&s.id);
+        }
+    }
+
     pub fn sessions(&self) -> Result<Vec<Session>> {
         self.sessions_filtered(None, false)
     }
     pub fn sessions_filtered(&self, query: Option<&str>, include_archived: bool) -> Result<Vec<Session>> {
         let mut list = self.0.store.sessions_query(query, include_archived, false)?;
-        let mut channels = self.channel_session_kinds();
-        let mut worktrees = self.0.store.list_docs_map::<WorktreeInfo>("worktree").unwrap_or_default();
-        let mut profiles = self.0.store.list_docs_map::<String>("session_profile").unwrap_or_default();
-        let mut modes = self.0.store.list_docs_map::<String>("session_mode").unwrap_or_default();
-        let mut routing_modes = self.0.store.list_docs_map::<String>("session_routing_mode").unwrap_or_default();
-        let mut inference_overrides =
-            self.0.store.list_docs_map::<aiw_core::api::InferenceOverrides>("session_inference_overrides").unwrap_or_default();
-        let mut system_prompts = self.0.store.list_docs_map::<String>("session_system_prompt").unwrap_or_default();
-        let mut topic_suggestions = self.0.store.list_docs_map::<TopicSuggestion>("session_topic_suggestion").unwrap_or_default();
-        for s in &mut list {
-            s.worktree = worktrees.remove(&s.id);
-            s.channel = channels.remove(&s.id);
-            s.profile = profiles.remove(&s.id);
-            s.mode = modes.remove(&s.id);
-            s.routing_mode = routing_modes.remove(&s.id);
-            s.inference_overrides = inference_overrides.remove(&s.id);
-            s.system_prompt = system_prompts.remove(&s.id);
-            s.topic_suggestion = topic_suggestions.remove(&s.id);
-        }
+        self.hydrate_sessions(&mut list);
         Ok(list)
     }
     pub fn search_messages(
@@ -2111,6 +2221,16 @@ impl Engine {
         let capped = limit.unwrap_or(20).clamp(1, 100);
         self.0.store.search_messages(query, capped, include_archived, false)
     }
+    /// Returns whether `id` exists either as an active in-memory temporary session or in SQLite,
+    /// without hydrating metadata documents or channel bindings.
+    pub fn session_exists(&self, id: &str) -> Result<bool> {
+        self.evict_expired_temporary_sessions();
+        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
+            entry.touch();
+            return Ok(true);
+        }
+        self.0.store.session_exists(id)
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
         self.evict_expired_temporary_sessions();
         if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
@@ -2118,43 +2238,8 @@ impl Engine {
             return Ok(entry.session.clone());
         }
         let mut s = self.0.store.session(id)?;
-        s.worktree = self.worktree_info(id);
-        s.channel = self.channel_session_kinds().remove(id);
-        s.profile = self.session_profile(id);
-        s.mode = self.session_mode(id);
-        s.routing_mode = self.session_routing_mode(id);
-        s.inference_overrides = self.session_inference_overrides(id);
-        s.system_prompt = self.session_system_prompt(id);
-        s.topic_suggestion = self.session_topic_suggestion(id);
+        self.hydrate_sessions(std::slice::from_mut(&mut s));
         Ok(s)
-    }
-    /// The inference profile chosen for this conversation alone (the model switched from the chat), if any.
-    fn session_profile(&self, session_id: &str) -> Option<String> {
-        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
-            return entry.session.profile.clone();
-        }
-        self.0.store.get_doc::<String>("session_profile", session_id).ok().flatten()
-    }
-    /// The approval mode chosen for this conversation alone, if any.
-    fn session_mode(&self, session_id: &str) -> Option<String> {
-        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
-            return entry.session.mode.clone();
-        }
-        self.0.store.get_doc::<String>("session_mode", session_id).ok().flatten()
-    }
-    /// Sampling and context overrides chosen for this conversation alone, if any.
-    fn session_inference_overrides(&self, session_id: &str) -> Option<aiw_core::api::InferenceOverrides> {
-        self.0.store.get_doc::<aiw_core::api::InferenceOverrides>("session_inference_overrides", session_id).ok().flatten()
-    }
-    /// System prompt override chosen for this conversation alone, if any.
-    fn session_system_prompt(&self, session_id: &str) -> Option<String> {
-        self.0.store.get_doc::<String>("session_system_prompt", session_id).ok().flatten()
-    }
-    fn session_topic_suggestion(&self, session_id: &str) -> Option<TopicSuggestion> {
-        if self.0.temporary.lock().unwrap().contains(session_id) {
-            return None;
-        }
-        self.0.store.get_doc::<TopicSuggestion>("session_topic_suggestion", session_id).ok().flatten()
     }
     /// The hybrid routing override chosen for this conversation alone, if any.
     pub(crate) fn session_routing_mode(&self, session_id: &str) -> Option<String> {
@@ -2163,11 +2248,8 @@ impl Engine {
         }
         self.0.store.get_doc::<String>("session_routing_mode", session_id).ok().flatten()
     }
-    /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
-    /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
-    pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        let s = self.session(id)?;
-        let next = match mode {
+    fn validate_session_routing_mode(&self, mode: Option<&str>) -> Result<Option<String>> {
+        match mode {
             Some(m) => {
                 let parsed = aiw_core::config::RoutingMode::parse_strict(m).ok_or_else(|| {
                     Error::Invalid(format!("modalità di routing sconosciuta `{m}` (usa local_only, hybrid_ask o hybrid_auto)"))
@@ -2180,11 +2262,227 @@ impl Engine {
                         parsed.as_str()
                     )));
                 }
-                Some(parsed.as_str().to_string())
+                Ok(Some(parsed.as_str().to_string()))
             }
+            None => Ok(None),
+        }
+    }
+    fn validate_session_profile(&self, agent_id: &str, profile_id: Option<&str>) -> Result<()> {
+        if let Some(p) = profile_id {
+            if agent_id.starts_with(TEAM_PREFIX) {
+                return Err(Error::Invalid("un team usa i profili dei suoi membri: il modello non si cambia da qui".into()));
+            }
+            self.profile(p).map_err(|_| Error::Invalid(format!("il profilo di inferenza `{p}` non esiste")))?;
+        }
+        Ok(())
+    }
+    fn validate_session_mode(&self, agent_id: &str, mode: Option<&str>, owner: bool) -> Result<()> {
+        if let Some(m) = mode {
+            if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
+                return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
+            }
+            if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
+                if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
+                    return Err(Error::Denied(format!(
+                        "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
+                    )));
+                }
+            }
+            if !owner {
+                let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
+                let agent_mode = self.agent(agent_id).ok().map(|a| a.mode);
+                let ceiling = match agent_mode.as_deref() {
+                    Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
+                    _ => policy_mode.as_str(),
+                };
+                if host::mode_rank(m) > host::mode_rank(ceiling) {
+                    return Err(Error::Denied(format!(
+                        "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+    fn validate_session_title(title: &str) -> Result<String> {
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            return Err(Error::Invalid("il titolo non può essere vuoto".into()));
+        }
+        if title.chars().count() > MAX_TITLE_CHARS {
+            return Err(Error::Invalid(format!("il titolo supera i {MAX_TITLE_CHARS} caratteri")));
+        }
+        Ok(title)
+    }
+    fn validate_session_topic(topic: Option<&str>) -> Result<Option<String>> {
+        let cleaned = topic.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
+        if let Some(t) = &cleaned {
+            if t.chars().count() > 80 {
+                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
+            }
+        }
+        Ok(cleaned)
+    }
+    /// Applies multiple session updates in one call, validating all fields and hydrating the
+    /// returned [`Session`] once at the end instead of once per field.
+    pub fn patch_session(&self, id: &str, patch: SessionPatch, owner: bool) -> Result<Session> {
+        if patch.is_empty() {
+            return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()));
+        }
+        // The system prompt replaces the agent's own prompt, which only the owner can edit (agents are `FULL`): a paired
+        // device could otherwise rewrite what the agent is told to do.
+        if patch.system_prompt.is_some() && !owner {
+            return Err(Error::Denied("il prompt di sistema di una conversazione lo cambia solo il proprietario".into()));
+        }
+        let cleaned_title = patch.title.as_deref().map(Self::validate_session_title).transpose()?;
+        let cleaned_topic = match &patch.topic {
+            Some(t) => Some(Self::validate_session_topic(t.as_deref())?),
             None => None,
         };
-        if s.ephemeral {
+
+        self.evict_expired_temporary_sessions();
+        let temp_agent_id = { self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone()) };
+        if let Some(agent_id) = temp_agent_id {
+            if let Some(profile) = &patch.profile {
+                self.validate_session_profile(&agent_id, profile.as_deref())?;
+            }
+            if let Some(mode) = &patch.mode {
+                self.validate_session_mode(&agent_id, mode.as_deref(), owner)?;
+            }
+            let next_routing = match &patch.routing_mode {
+                Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
+                None => None,
+            };
+            if patch.inference_overrides.is_some() || patch.system_prompt.is_some() {
+                return Err(Error::NotFound(format!("sessione {id} non trovata")));
+            }
+            if patch.pinned.is_some() {
+                return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per fissarla".into()));
+            }
+            if patch.archived.is_some() {
+                return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per archiviarla".into()));
+            }
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
+            if let Some(title) = cleaned_title {
+                entry.session.title = title;
+            }
+            if let Some(profile) = patch.profile {
+                entry.session.profile = profile;
+            }
+            if let Some(mode) = patch.mode {
+                entry.session.mode = mode;
+            }
+            if let Some(rm) = next_routing {
+                entry.session.routing_mode = rm;
+            }
+            if let Some(topic) = cleaned_topic {
+                entry.session.topic = topic;
+            }
+            if patch.dismiss_topic_suggestion == Some(true) {
+                entry.session.topic_suggestion = None;
+            }
+            entry.touch();
+            return Ok(entry.session.clone());
+        }
+
+        let base = self.0.store.session(id)?;
+        if let Some(profile) = &patch.profile {
+            self.validate_session_profile(&base.agent_id, profile.as_deref())?;
+        }
+        if let Some(mode) = &patch.mode {
+            self.validate_session_mode(&base.agent_id, mode.as_deref(), owner)?;
+        }
+        let next_routing = match &patch.routing_mode {
+            Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
+            None => None,
+        };
+        let next_overrides = match patch.inference_overrides {
+            Some(Some(ov)) if !ov.is_empty() => {
+                ov.validate().map_err(Error::Invalid)?;
+                Some(Some(ov))
+            }
+            Some(_) => Some(None),
+            None => None,
+        };
+        let next_system_prompt = match patch.system_prompt {
+            Some(Some(p)) if !p.trim().is_empty() => {
+                aiw_core::api::validate_session_system_prompt(&p).map_err(Error::Invalid)?;
+                Some(Some(p))
+            }
+            Some(_) => Some(None),
+            None => None,
+        };
+
+        if let Some(title) = cleaned_title {
+            self.0.store.rename_session(id, &title)?;
+        }
+        if let Some(profile) = patch.profile {
+            match profile {
+                Some(p) => self.0.store.put_doc("session_profile", id, &p)?,
+                None => {
+                    self.0.store.delete_doc("session_profile", id)?;
+                }
+            }
+        }
+        if let Some(mode) = patch.mode {
+            match mode {
+                Some(m) => self.0.store.put_doc("session_mode", id, &m)?,
+                None => {
+                    self.0.store.delete_doc("session_mode", id)?;
+                }
+            }
+        }
+        if let Some(rm) = next_routing {
+            match rm {
+                Some(val) => self.0.store.put_doc("session_routing_mode", id, &val)?,
+                None => {
+                    self.0.store.delete_doc("session_routing_mode", id)?;
+                }
+            }
+        }
+        if let Some(ov) = next_overrides {
+            match ov {
+                Some(val) => self.0.store.put_doc("session_inference_overrides", id, &val)?,
+                None => {
+                    self.0.store.delete_doc("session_inference_overrides", id)?;
+                }
+            }
+        }
+        if let Some(sp) = next_system_prompt {
+            match sp {
+                Some(val) => self.0.store.put_doc("session_system_prompt", id, &val)?,
+                None => {
+                    self.0.store.delete_doc("session_system_prompt", id)?;
+                }
+            }
+        }
+        if let Some(pinned) = patch.pinned {
+            let ts = pinned.then(now_rfc3339);
+            self.0.store.set_session_pinned(id, ts.as_deref())?;
+        }
+        if let Some(archived) = patch.archived {
+            let ts = archived.then(now_rfc3339);
+            self.0.store.set_session_archived(id, ts.as_deref())?;
+        }
+        if let Some(topic) = cleaned_topic {
+            self.0.store.set_session_topic(id, topic.as_deref())?;
+        }
+        if patch.dismiss_topic_suggestion == Some(true) {
+            let _ = self.0.store.delete_doc("session_topic_suggestion", id);
+        }
+        self.session(id)
+    }
+    /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
+    /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
+    pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
+        self.evict_expired_temporary_sessions();
+        let is_temp = self.0.temporary.lock().unwrap().contains(id);
+        if !is_temp && !self.0.store.session_exists(id)? {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
+        let next = self.validate_session_routing_mode(mode)?;
+        if is_temp {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
             entry.session.routing_mode = next;
@@ -2202,14 +2500,14 @@ impl Engine {
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
     pub fn set_session_profile(&self, id: &str, profile_id: Option<&str>) -> Result<Session> {
-        let s = self.session(id)?;
-        if let Some(p) = profile_id {
-            if s.agent_id.starts_with(TEAM_PREFIX) {
-                return Err(Error::Invalid("un team usa i profili dei suoi membri: il modello non si cambia da qui".into()));
-            }
-            self.profile(p).map_err(|_| Error::Invalid(format!("il profilo di inferenza `{p}` non esiste")))?;
-        }
-        if s.ephemeral {
+        self.evict_expired_temporary_sessions();
+        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
+        let (agent_id, ephemeral) = match temp_agent_id {
+            Some(aid) => (aid, true),
+            None => (self.0.store.session(id)?.agent_id, false),
+        };
+        self.validate_session_profile(&agent_id, profile_id)?;
+        if ephemeral {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
             entry.session.profile = profile_id.map(String::from);
@@ -2231,33 +2529,14 @@ impl Engine {
     /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
     /// stricter of the effective `policy.mode` and the session's agent mode).
     pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
-        let s = self.session(id)?;
-        if let Some(m) = mode {
-            if !["plan", "ask", "auto-edit", "auto", "yolo"].contains(&m) {
-                return Err(Error::Invalid(format!("modalità di approvazione `{m}` non valida")));
-            }
-            if let Some(ws_ceiling) = self.0.config.workspace_policy_mode_ceiling() {
-                if host::mode_rank(m) > host::mode_rank(&ws_ceiling) {
-                    return Err(Error::Denied(format!(
-                        "la policy del workspace impone al massimo `{ws_ceiling}`: impossibile impostare `{m}`"
-                    )));
-                }
-            }
-            if !owner {
-                let policy_mode = self.0.config.get_str("policy.mode").unwrap_or_else(|| "ask".into());
-                let agent_mode = self.agent(&s.agent_id).ok().map(|a| a.mode);
-                let ceiling = match agent_mode.as_deref() {
-                    Some(am) if host::mode_rank(am) < host::mode_rank(&policy_mode) => am,
-                    _ => policy_mode.as_str(),
-                };
-                if host::mode_rank(m) > host::mode_rank(ceiling) {
-                    return Err(Error::Denied(format!(
-                        "solo il proprietario di questo computer può allentare la modalità oltre `{ceiling}` (richiesta `{m}`)"
-                    )));
-                }
-            }
-        }
-        if s.ephemeral {
+        self.evict_expired_temporary_sessions();
+        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
+        let (agent_id, ephemeral) = match temp_agent_id {
+            Some(aid) => (aid, true),
+            None => (self.0.store.session(id)?.agent_id, false),
+        };
+        self.validate_session_mode(&agent_id, mode, owner)?;
+        if ephemeral {
             let mut temp = self.0.temporary.lock().unwrap();
             let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
             entry.session.mode = mode.map(String::from);
@@ -2275,7 +2554,9 @@ impl Engine {
     /// Sets or clears sampling and context overrides for a single conversation.
     /// `None` or an empty `InferenceOverrides` clears all overrides and returns to the profile defaults.
     pub fn set_session_inference_overrides(&self, id: &str, overrides: Option<aiw_core::api::InferenceOverrides>) -> Result<Session> {
-        self.0.store.session(id)?;
+        if !self.0.store.session_exists(id)? {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
         match overrides {
             Some(ov) if !ov.is_empty() => {
                 ov.validate().map_err(Error::Invalid)?;
@@ -2290,7 +2571,9 @@ impl Engine {
     /// Sets or clears the system prompt override for a single conversation.
     /// `None` or an empty/whitespace-only string clears the override and returns to the agent's own system prompt.
     pub fn set_session_system_prompt(&self, id: &str, prompt: Option<&str>) -> Result<Session> {
-        self.0.store.session(id)?;
+        if !self.0.store.session_exists(id)? {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
         match prompt.filter(|p| !p.trim().is_empty()) {
             Some(p) => {
                 aiw_core::api::validate_session_system_prompt(p).map_err(Error::Invalid)?;
@@ -2419,13 +2702,7 @@ impl Engine {
     }
     /// Renames a session; the title is a single trimmed line of at most [`MAX_TITLE_CHARS`].
     pub fn rename_session(&self, id: &str, title: &str) -> Result<Session> {
-        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        if title.is_empty() {
-            return Err(Error::Invalid("il titolo non può essere vuoto".into()));
-        }
-        if title.chars().count() > MAX_TITLE_CHARS {
-            return Err(Error::Invalid(format!("il titolo supera i {MAX_TITLE_CHARS} caratteri")));
-        }
+        let title = Self::validate_session_title(title)?;
         if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
             entry.session.title = title;
             entry.touch();
@@ -2454,12 +2731,7 @@ impl Engine {
     }
     /// Sets or clears the lightweight topic label of a session.
     pub fn set_session_topic(&self, id: &str, topic: Option<&str>) -> Result<Session> {
-        let cleaned = topic.map(|t| t.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|t| !t.is_empty());
-        if let Some(t) = &cleaned {
-            if t.chars().count() > 80 {
-                return Err(Error::Invalid("il topic supera gli 80 caratteri".into()));
-            }
-        }
+        let cleaned = Self::validate_session_topic(topic)?;
         if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {
             entry.session.topic = cleaned;
             entry.touch();
@@ -2475,7 +2747,9 @@ impl Engine {
             entry.touch();
             return Ok(entry.session.clone());
         }
-        self.0.store.session(id)?;
+        if !self.0.store.session_exists(id)? {
+            return Err(Error::NotFound(format!("sessione {id} non trovata")));
+        }
         let _ = self.0.store.delete_doc("session_topic_suggestion", id);
         self.session(id)
     }
@@ -4111,7 +4385,7 @@ impl Engine {
             other => other,
         };
         let (mut agent, team) = self.session_agent(&session.agent_id).map_err(|e| gone("l'agente o il team", e))?;
-        if let Some(m) = self.session_mode(session_id) {
+        if let Some(m) = session.mode.clone() {
             agent.mode = m;
         }
         // A workspace-tightened `policy.mode` (`.aiw/config.json`) caps every run: neither an
@@ -4122,8 +4396,8 @@ impl Engine {
             }
         }
         // Apply system prompt override precedence: RunBody > Session > AgentProfile.
-        if let Some(sp) = self.session_system_prompt(session_id).filter(|s| !s.trim().is_empty()) {
-            agent.system_prompt = sp;
+        if let Some(sp) = session.system_prompt.as_deref().filter(|s| !s.trim().is_empty()) {
+            agent.system_prompt = sp.to_string();
         }
         if let Some(sp) = run_overrides.as_ref().and_then(|o| o.system_prompt.as_deref()).filter(|s| !s.trim().is_empty()) {
             agent.system_prompt = sp.to_string();
@@ -4142,7 +4416,7 @@ impl Engine {
         // A profile whose runtime is `auto` is resolved now, by the runtime router; `route_plan` keeps the
         // alternatives for the fallback.
         // A model chosen for this conversation from the chat wins over the agent's profile and the router.
-        let chosen = if team.is_none() { self.session_profile(session_id) } else { None };
+        let chosen = if team.is_none() { session.profile.clone() } else { None };
         let require_vision = files.iter().any(|f| f.kind == aiw_core::api::AttachmentKind::Image)
             || existing_user_msg
                 .as_ref()
@@ -4165,10 +4439,10 @@ impl Engine {
             agent_ov.apply_to(&mut profile.params);
             effective_response_format = agent_ov.response_format.clone();
         }
-        if let Some(sess_ov) = self.session_inference_overrides(session_id) {
+        if let Some(sess_ov) = session.inference_overrides.as_ref() {
             sess_ov.apply_to(&mut profile.params);
             if sess_ov.response_format.is_some() {
-                effective_response_format = sess_ov.response_format;
+                effective_response_format = sess_ov.response_format.clone();
             }
         }
         if let Some(run_ov) = run_overrides.as_ref().and_then(|o| o.inference_overrides.as_ref()) {
