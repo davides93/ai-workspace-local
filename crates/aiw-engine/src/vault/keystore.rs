@@ -161,9 +161,6 @@ impl KeyStore for MemoryKeyStore {
     }
 }
 
-/// Is there a keychain implementation for the platform this was built for?
-pub const OS_KEYSTORE_BUILT: bool = cfg!(any(target_os = "macos", target_os = "windows", target_os = "linux"));
-
 /// The keychain of the operating system, or [`NoKeyStore`] on a platform without one that was proven here.
 pub fn os_keystore() -> Arc<dyn KeyStore> {
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

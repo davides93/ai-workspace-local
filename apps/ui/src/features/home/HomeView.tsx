@@ -54,12 +54,14 @@ export function HomeView() {
   const profiles = useProfiles();
   const sessions = useSessions();
   const config = useConfig();
-  const catalog = useCatalog();
-  const recommend = useRecommend();
-  const approvals = useApprovals();
-  const lessons = useLessons("pending");
   const [mode] = useUiMode();
   const [dismissed, setDismissed] = useState(readDismissed);
+  const needSimpleFirstRun = mode === "simple" && !dismissed;
+  const auto = followsAdviser(agents.data ?? [], config.data?.effective["agent.default"]);
+  const catalog = useCatalog(needSimpleFirstRun && models.data?.length === 0);
+  const recommend = useRecommend(needSimpleFirstRun && (models.data?.length === 0 || auto));
+  const approvals = useApprovals();
+  const lessons = useLessons("pending");
 
   // The checklist needs every answer: until they are all in, nothing flashes in and out.
   const ready = !!(runtimes.data && models.data && profiles.data && sessions.data);
@@ -75,7 +77,6 @@ export function HomeView() {
   // Simple mode: one panel instead of the checklist; it also waits for the agents, whose default profile it may fix.
   // An adviser that cannot answer (older server) is `null`: the first run falls back to the old rule.
   const recommendation = recommend.isError ? null : recommend.data;
-  const auto = followsAdviser(agents.data ?? [], config.data?.effective["agent.default"]);
   const simple =
     ready && agents.data
       ? simpleFirstRun({
