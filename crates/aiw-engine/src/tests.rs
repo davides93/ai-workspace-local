@@ -439,3 +439,86 @@ async fn team_state_is_not_offered_outside_teams() {
     wait_finished(&e, &run).await;
     assert!(!backend.requests.lock().unwrap()[0].tools.iter().any(|t| t.function.name == "team_state"));
 }
+
+#[tokio::test]
+async fn run_events_from_active_temporary_and_2000_event_latency() {
+    let (e, _d, _w) = engine(vec![]).await;
+
+    // Unknown run returns empty with done = true.
+    let (unknown_evs, unknown_done) = e.run_events_from("run_missing", 0);
+    assert!(unknown_evs.is_empty());
+    assert!(unknown_done);
+
+    // Active in-memory run: returns only unseen events and done = false atomically.
+    let active_rid = "run_active_offset";
+    for i in 0..5u64 {
+        e.emit(active_rid, AgEvent::TextMessageContent { message_id: "m1".into(), delta: format!("chunk-{i}") });
+    }
+    let (slice, done) = e.run_events_from(active_rid, 3);
+    assert!(!done, "active run must report done = false");
+    assert_eq!(slice.iter().map(|ev| ev.seq).collect::<Vec<_>>(), vec![3, 4]);
+    let (empty_tail, still_active) = e.run_events_from(active_rid, 5);
+    assert!(empty_tail.is_empty());
+    assert!(!still_active);
+
+    // Ephemeral / temporary session run: persists in temporary store and slices via partition_point.
+    let tmp_session = e.create_temporary_session("planner", None).unwrap();
+    let tmp_rid = "run_tmp_offset";
+    let tmp_evs: Vec<SeqEvent> = (0..6u64)
+        .map(|seq| SeqEvent {
+            seq,
+            event: TimedEvent::now(AgEvent::TextMessageContent { message_id: "mt".into(), delta: format!("t-{seq}") }),
+        })
+        .collect();
+    e.0.temporary.lock().unwrap().get_mut(&tmp_session.id).unwrap().run_events.insert(tmp_rid.into(), tmp_evs);
+    let (tmp_tail, tmp_done) = e.run_events_from(tmp_rid, 4);
+    assert!(tmp_done, "temporary persisted run must report done = true");
+    assert_eq!(tmp_tail.iter().map(|ev| ev.seq).collect::<Vec<_>>(), vec![4, 5]);
+    let (tmp_past, tmp_past_done) = e.run_events_from(tmp_rid, 10);
+    assert!(tmp_past.is_empty());
+    assert!(tmp_past_done);
+
+    // 2,000-event persisted run: compare baseline run_events vs offset-indexed run_events_from.
+    let big_rid = "run_2000_events";
+    let payload = "x".repeat(256);
+    let mut big_events: Vec<SeqEvent> = (0..1999u64)
+        .map(|seq| SeqEvent {
+            seq,
+            event: TimedEvent::now(AgEvent::TextMessageContent { message_id: "mb".into(), delta: payload.clone() }),
+        })
+        .collect();
+    big_events.push(SeqEvent {
+        seq: 1999,
+        event: TimedEvent::now(AgEvent::RunFinished { thread_id: "t".into(), run_id: big_rid.into(), result: None }),
+    });
+    e.0.store.save_events(big_rid, &big_events).unwrap();
+
+    // Warm up SQLite page cache, then measure repeated calls.
+    let _ = e.run_events(big_rid);
+    let (single, done_flag) = e.run_events_from(big_rid, 1999);
+    assert!(done_flag);
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].seq, 1999);
+
+    let iters = 10;
+    let t_full_start = std::time::Instant::now();
+    for _ in 0..iters {
+        let all = e.run_events(big_rid);
+        assert_eq!(all.len(), 2000);
+    }
+    let full_elapsed = t_full_start.elapsed();
+
+    let t_offset_start = std::time::Instant::now();
+    for _ in 0..iters {
+        let (tail, is_done) = e.run_events_from(big_rid, 1999);
+        assert!(is_done);
+        assert_eq!(tail.len(), 1);
+        assert_eq!(tail[0].seq, 1999);
+    }
+    let offset_elapsed = t_offset_start.elapsed();
+
+    assert!(
+        offset_elapsed < full_elapsed,
+        "expected run_events_from(1999) ({offset_elapsed:?}) to be faster than full run_events ({full_elapsed:?})"
+    );
+}

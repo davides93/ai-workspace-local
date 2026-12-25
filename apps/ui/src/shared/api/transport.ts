@@ -152,6 +152,10 @@ import type {
 export type RunStreamStatus = "connected" | "reconnecting" | "disconnected" | "error";
 
 export interface RunSubscriptionCallbacks {
+  /** Resume after this already-delivered sequence number (`?after=` / `Last-Event-ID` semantics). */
+  afterSeq?: number;
+  /** Called whenever a sequenced run event is delivered to `onEvent`. */
+  onSeq?: (seq: number) => void;
   onStatus?: (status: RunStreamStatus, detail?: { attempt?: number; maxAttempts?: number; error?: unknown }) => void;
   onError?: (error: unknown) => void;
 }
@@ -312,11 +316,24 @@ export interface Transport {
     messageId: string,
     content: string,
     thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
   ): Promise<{ run_id: string }>;
   /** Snapshots the target assistant turn, truncates from that turn onward, and re-runs the preceding user prompt. */
-  regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  regenerateMessage(
+    sessionId: string,
+    messageId: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ): Promise<{ run_id: string }>;
   /** Clears trailing run errors and incomplete output and restarts the last user prompt in place. */
-  retryRun(sessionId: string, thinking?: ThinkingMode): Promise<{ run_id: string }>;
+  retryRun(
+    sessionId: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ): Promise<{ run_id: string }>;
   /** Saved and active versions for the turn containing `messageId`. */
   messageVersions(sessionId: string, messageId: string): Promise<TurnVersionsResponse>;
   /** Batch map of message ID -> version info for turns in `sessionId` that have more than one version. */

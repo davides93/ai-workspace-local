@@ -4,6 +4,7 @@ import type { WorkflowDef, WorkflowRun } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
+import { upsert } from "../../shared/query/cache";
 import { qk } from "../../shared/query/keys";
 /** Poll interval of the workflow runs, used only while one of them is still going. */
 export const WORKFLOW_RUNS_POLL_MS = 2_000;
@@ -44,12 +45,6 @@ export function useProfileChoices() {
 export function useToolChoices() {
   const api = useApi();
   return useQuery({ queryKey: qk.tools(), queryFn: () => api.tools() });
-}
-
-/** Puts the saved workflow in the cached list at once, so the screen does not wait for the refetch. */
-function upsert(list: WorkflowDef[] | undefined, w: WorkflowDef): WorkflowDef[] {
-  const all = list ?? [];
-  return all.some((x) => x.id === w.id) ? all.map((x) => (x.id === w.id ? w : x)) : [...all, w];
 }
 
 export function useSaveWorkflow(opts: { silent?: boolean } = {}) {

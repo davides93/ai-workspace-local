@@ -321,7 +321,7 @@ const DEMO_FOLDERS = [
 export class MockTransport implements Transport {
   readonly kind = "mock" as const;
   readonly capabilities: TransportCapabilities = { demo: true, native: false, pairing: false };
-  private runListeners = new Map<string, Set<(e: AgEvent) => void>>();
+  private runListeners = new Map<string, Set<(e: AgEvent, seq: number) => void>>();
   private runLog = new Map<string, AgEvent[]>();
   private pendingApprovals = new Map<string, { req: ApprovalRequest; resolve: (allow: boolean) => void }>();
   private jobs: MockJob[] = [];
@@ -2176,12 +2176,22 @@ export class MockTransport implements Transport {
 
   subscribeRun(runId: string, onEvent: (e: AgEvent) => void, callbacks?: RunSubscriptionCallbacks): () => void {
     callbacks?.onStatus?.("connected");
-    (this.runLog.get(runId) ?? []).forEach(onEvent);
+    let lastSeq = callbacks?.afterSeq !== undefined && callbacks.afterSeq >= 0 ? callbacks.afterSeq : -1;
+    const deliver = (ev: AgEvent, seq: number) => {
+      if (seq <= lastSeq) return;
+      lastSeq = seq;
+      callbacks?.onSeq?.(seq);
+      onEvent(ev);
+    };
+    const log = this.runLog.get(runId) ?? [];
+    for (let seq = Math.max(0, lastSeq + 1); seq < log.length; seq++) {
+      deliver(log[seq], seq);
+    }
     const set = this.runListeners.get(runId) ?? new Set();
-    set.add(onEvent);
+    set.add(deliver);
     this.runListeners.set(runId, set);
     return () => {
-      set.delete(onEvent);
+      set.delete(deliver);
     };
   }
 
@@ -2219,10 +2229,11 @@ export class MockTransport implements Transport {
   private emit(runId: string, e: AgEvent) {
     const ev = { ...e, timestamp: Date.now() } as AgEvent;
     const list = this.runLog.get(runId) ?? [];
+    const seq = list.length;
     list.push(ev);
     this.runLog.set(runId, list);
     for (const fn of this.runListeners.get(runId) ?? []) {
-      fn(ev);
+      fn(ev, seq);
     }
   }
 
@@ -2341,7 +2352,14 @@ export class MockTransport implements Transport {
     this.emit(runId, { type: "RUN_FINISHED", threadId: sessionId, runId });
   }
 
-  async editMessage(sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) {
+  async editMessage(
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2358,7 +2376,13 @@ export class MockTransport implements Transport {
     return { run_id: runId };
   }
 
-  async regenerateMessage(sessionId: string, messageId: string, thinking?: ThinkingMode) {
+  async regenerateMessage(
+    sessionId: string,
+    messageId: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     if (!sessions.some((s) => s.id === sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");
     const msgs = sessionMessages[sessionId] ?? [];
@@ -2376,7 +2400,12 @@ export class MockTransport implements Transport {
     return { run_id: runId };
   }
 
-  async retryRun(sessionId: string, thinking?: ThinkingMode) {
+  async retryRun(
+    sessionId: string,
+    thinking?: ThinkingMode,
+    _webSearch?: WebSearchMode,
+    _knowledgeCollections?: string[],
+  ) {
     const s = sessions.find((x) => x.id === sessionId);
     if (!s) throw new ApiError(404, `sessione ${sessionId} non trovata`);
     if (this.assistantRuns.has(sessionId)) throw new ApiError(409, "in questa sessione c'è già un run in corso");

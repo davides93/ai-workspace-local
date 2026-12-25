@@ -18,15 +18,36 @@ export function galleryModels(list: CatalogModel[]): CatalogModel[] {
     );
 }
 
-/** The local model that a downloaded catalog entry became: matched by its file name. */
+function fileName(path: string | undefined): string | null {
+  if (!path) return null;
+  const name = path.split(/[\\/]/).pop();
+  return name || null;
+}
+
+function hfRepoOf(source: string | undefined): string | null {
+  if (!source?.startsWith("hf:")) return null;
+  return source.slice(3).split(/[@#]/)[0] || null;
+}
+
+/** The local model that a downloaded catalog entry became: matched by its file name or HF repository. */
 export function findInstalled(
-  c: Pick<CatalogModel, "source" | "downloadable">,
+  c: Pick<CatalogModel, "source" | "downloadable"> & Partial<Pick<CatalogModel, "quant" | "format">>,
   models: LocalModel[],
 ): LocalModel | undefined {
   if (!c.downloadable) return undefined;
-  if (c.source.kind !== "hf" || !c.source.file) return undefined;
-  const file = c.source.file;
-  return models.find((m) => m.path === file || m.path?.endsWith(`/${file}`) || m.path?.endsWith(`\\${file}`));
+  if (c.source.kind !== "hf") return undefined;
+  const repo = c.source.repo.toLowerCase();
+  const wantedFile = fileName(c.source.file)?.toLowerCase();
+  if (wantedFile) {
+    const byFile = models.find((m) => fileName(m.path)?.toLowerCase() === wantedFile);
+    if (byFile) return byFile;
+    return models.find((m) => {
+      if (hfRepoOf(m.source)?.toLowerCase() !== repo) return false;
+      if (c.quant && m.quant) return m.quant.toLowerCase() === c.quant.toLowerCase();
+      return !c.format || m.format === c.format;
+    });
+  }
+  return models.find((m) => hfRepoOf(m.source)?.toLowerCase() === repo);
 }
 
 /** The local model behind a system catalog entry (same id). */

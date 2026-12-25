@@ -121,6 +121,7 @@ export const settingsIt = {
   "settings.diagnostica_scaricata": "Diagnostica scaricata",
   "settings.ripristinato_nello_strato": "«{title}» ripristinato nello strato {layer}",
   "settings.salvato_nello_strato": "«{title}» salvato nello strato {layer}",
+  "settings.salvato_ma_sovrascritto": "«{title}» salvato nello strato {layer}, ma prevale lo strato {overriddenBy}",
   "settings.non_disponibile": "non disponibile",
   "settings.controllo_avviato": "Controllo avviato",
   "settings.ripristina_nello_strato": "Ripristina {title} nello strato {layer}",
@@ -291,6 +292,8 @@ export const settingsIt = {
   "settings.privacy_masking_mask": "Maschera",
   "settings.privacy_masking_strict": "Rigoroso",
   "settings.privacy_masking_off": "Spento",
+  "settings.privacy_cloud_masking_workspace_restricted":
+    "La policy del workspace limita il mascheramento cloud a {mode}.",
   "settings.privacy_cloud_images": "Immagini verso il cloud",
   "settings.privacy_cloud_images_hint":
     "Policy indipendente per gli allegati immagine inviati a runtime remoti o non locali, applicata anche con mascheramento testo spento; il mascheramento Rigoroso blocca le immagini salvo override del singolo runtime.",
@@ -298,6 +301,8 @@ export const settingsIt = {
   "settings.privacy_images_strip": "Rimuovi",
   "settings.privacy_images_allow": "Consenti",
   "settings.privacy_images_block": "Blocca",
+  "settings.privacy_cloud_images_workspace_restricted":
+    "La policy del workspace limita le immagini verso il cloud a {policy}.",
   "settings.subtitle_simple": "Tema, lingua, assistente, voce e backup.",
   "settings.cerca_placeholder_simple": "Nome o descrizione",
   "settings.salvato_semplice": "«{title}» salvato",

@@ -276,11 +276,6 @@ fn normalise(components: &mut Vec<Map<String, Value>>) {
     components.extend(extra);
 }
 
-/// The user turn sent back when a Button fires an event (client→server `action` message).
-pub fn action_text(action: &Value) -> String {
-    format!("{ACTION_PREFIX} {}", json!({"version": VERSION, "action": action}))
-}
-
 /// System prompt section, added when the agent can use `render_ui`.
 pub fn prompt_hint() -> &'static str {
     "# Interfacce interattive (A2UI)\nQuando servono dati dall'utente (moduli, scelte, conferme con opzioni) o un riepilogo da consultare, usa `render_ui` invece di fare molte domande nel testo. Esempio di argomenti:\n{\"surfaceId\":\"prenotazione\",\"components\":[{\"id\":\"root\",\"component\":\"Column\",\"children\":[\"titolo\",\"nome\",\"invia\"]},{\"id\":\"titolo\",\"component\":\"Text\",\"text\":\"Prenotazione\",\"variant\":\"h3\"},{\"id\":\"nome\",\"component\":\"TextField\",\"label\":\"Nome\",\"value\":{\"path\":\"/nome\"}},{\"id\":\"invia\",\"component\":\"Button\",\"label\":\"Conferma\",\"variant\":\"primary\",\"action\":{\"event\":{\"name\":\"conferma\",\"context\":{\"nome\":{\"path\":\"/nome\"}}}}}],\"data\":{\"nome\":\"\"}}\nL'azione dell'utente ti arriva come messaggio che inizia con [Azione A2UI]: usa il suo `context`.\n"
@@ -348,16 +343,5 @@ mod tests {
         assert!(err.contains("manca `max`"), "{err}");
         assert!(err.contains("`Carousel` sconosciuto"), "{err}");
         assert!(build(&json!({"components": []})).is_err());
-    }
-
-    #[test]
-    fn action_turn_carries_the_v09_message() {
-        let t = action_text(
-            &json!({"name": "invia", "surfaceId": "form", "sourceComponentId": "ok", "timestamp": "2026-11-02T10:00:00Z", "context": {"nome": "Ada"}}),
-        );
-        assert!(t.starts_with(ACTION_PREFIX));
-        let v: Value = serde_json::from_str(t.trim_start_matches(ACTION_PREFIX).trim()).unwrap();
-        assert_eq!(v["version"], "v0.9");
-        assert_eq!(v["action"]["context"]["nome"], "Ada");
     }
 }

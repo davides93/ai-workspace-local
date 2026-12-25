@@ -551,7 +551,7 @@ fn scripted(behaviours: Vec<(&'static str, Behaviour)>) -> (Arc<RouteEnv>, Scrip
     let notes: Arc<Mutex<Vec<String>>> = Default::default();
     let (s2, n2) = (starts.clone(), notes.clone());
     let env = RouteEnv {
-        starter: Box::new(move |step, ctx, _gpu_layers| {
+        starter: Box::new(move |step, ctx, _gpu_layers, _policy| {
             s2.lock().unwrap().push((step.runtime_id.clone(), ctx));
             let b = behaviours.iter().find(|(id, _)| *id == step.runtime_id).map(|(_, b)| b.clone()).unwrap();
             Box::pin(async move {
@@ -667,7 +667,7 @@ async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
     let mem = Arc::new(FailureMemory::default());
     // Fails with OOM whenever gpu_layers is full (-1) or > 8; succeeds at 8 layers.
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             Box::pin(async move {
                 if matches!(gpu_layers, Some(g) if !(0..=8).contains(&g)) {
@@ -701,7 +701,7 @@ async fn start_chain_steps_down_gpu_layers_on_oom_and_records_offload_cap() {
     let a3 = attempts2.clone();
     let mem2 = Arc::new(FailureMemory::default());
     let env2 = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a3.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             Box::pin(async move {
                 if gpu_layers != Some(0) || ctx > 4096 {
@@ -2539,7 +2539,7 @@ async fn single_candidate_lazy_embedded_steps_down_gpu_and_context_on_request_oo
     let (a2, n2) = (attempts.clone(), notified.clone());
     let mem = Arc::new(FailureMemory::default());
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             Box::pin(async move {
                 Ok(Arc::new(LazyEmbedded { ctx, gpu_layers, fail_above_gpu: 0, fail_above_ctx: 4096 }) as Arc<dyn ChatBackend>)
@@ -2607,7 +2607,7 @@ async fn multi_candidate_lazy_embedded_exhausts_gpu_and_context_before_switching
     let (a2, n2) = (attempts.clone(), notified.clone());
     let mem = Arc::new(FailureMemory::default());
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |step, ctx, gpu_layers| {
+        starter: Box::new(move |step, ctx, gpu_layers, _policy| {
             a2.lock().unwrap().push((step.runtime_id.clone(), ctx, gpu_layers));
             let rt = step.runtime_id.clone();
             Box::pin(async move {
@@ -2670,7 +2670,7 @@ async fn request_time_oom_backoff_stops_immediately_when_cancelled() {
     let attempts: AttemptLog = Default::default();
     let a2 = attempts.clone();
     let env = Arc::new(RouteEnv {
-        starter: Box::new(move |_step, ctx, gpu_layers| {
+        starter: Box::new(move |_step, ctx, gpu_layers, _policy| {
             let count = {
                 let mut g = a2.lock().unwrap();
                 g.push((ctx, gpu_layers));
@@ -2692,6 +2692,216 @@ async fn request_time_oom_backoff_stops_immediately_when_cancelled() {
     assert!(err.to_string().contains("out of memory"), "{err}");
     // Initial start (-1) + first step-down (4), then stopped immediately on cancellation before trying 2/1/0/context halving.
     assert_eq!(attempts.lock().unwrap().as_slice(), [(8192, Some(-1)), (8192, Some(4))]);
+}
+
+async fn spawn_sidecar_http_server(
+    oom_above_ctx: u32,
+    served_ctx: Arc<std::sync::atomic::AtomicU32>,
+) -> (String, tokio::task::JoinHandle<()>) {
+    use axum::{
+        http::StatusCode,
+        response::IntoResponse,
+        routing::{get, post},
+        Json, Router,
+    };
+    let ctx_for_chat = served_ctx.clone();
+    let app = Router::new()
+        .route("/models", get(|| async { Json(serde_json::json!({"data": [{"id": "m"}]})) }))
+        .route(
+            "/chat/completions",
+            post(move || {
+                let ctx_now = ctx_for_chat.load(std::sync::atomic::Ordering::SeqCst);
+                async move {
+                    if ctx_now > oom_above_ctx {
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(serde_json::json!({"error": {"message": "CUDA error: out of memory allocating KV cache"}})),
+                        )
+                            .into_response();
+                    }
+                    let sse = format!(
+                        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"ok ctx={ctx_now}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n"
+                    );
+                    (StatusCode::OK, [("content-type", "text/event-stream")], sse).into_response()
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), handle)
+}
+
+#[tokio::test]
+async fn running_sidecar_oom_halving_restarts_via_registry_and_records_only_real_ceiling() {
+    use aiw_runtimes::{BackendOptions, RestartPolicy};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let reg = Arc::new(RuntimeRegistry::new("linux", None, vec![], dir.path().to_path_buf()));
+    let fake_bin = dir.path().join("llama-server");
+    std::fs::write(&fake_bin, b"").unwrap();
+    let fake_model = dir.path().join("m.gguf");
+    std::fs::write(&fake_model, b"").unwrap();
+    reg.update_settings("llama-server", serde_json::json!({"binary": fake_bin.display().to_string()}).as_object().unwrap().clone())
+        .unwrap();
+    let model_path = fake_model.clone();
+    reg.set_model_resolver(Arc::new(move |_| Some(model_path.clone())));
+
+    let served_ctx = Arc::new(AtomicU32::new(8192));
+    let (ep, server_handle) = spawn_sidecar_http_server(4096, served_ctx.clone()).await;
+
+    type RestartLog = Arc<Mutex<Vec<(Option<u32>, Option<u32>)>>>;
+    let restarts: RestartLog = Default::default();
+    let restarts_hook = restarts.clone();
+    let served_ctx_hook = served_ctx.clone();
+    let ep_hook = ep.clone();
+    reg.set_start_hook_for_test(Arc::new(move |_id, _model, ctx, gpu| {
+        restarts_hook.lock().unwrap().push((ctx, gpu));
+        if let Some(c) = ctx {
+            served_ctx_hook.store(c, Ordering::SeqCst);
+        }
+        Ok(ep_hook.clone())
+    }));
+
+    // Sidecar is already running at ctx=8192, gpu_layers=0 (idle).
+    reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
+
+    let mut p = plan(&["llama-server"]);
+    p.steps[0].gpu_layers = Some(0);
+    let notified: Arc<Mutex<Vec<(u32, String)>>> = Default::default();
+    let n2 = notified.clone();
+    let mem = Arc::new(FailureMemory::default());
+    let reg_starter = reg.clone();
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers, policy| {
+            let reg = reg_starter.clone();
+            let rt = step.runtime_id.clone();
+            let model = step.model.clone();
+            Box::pin(async move {
+                reg.backend_for_with_privacy(
+                    &rt,
+                    Some(&model),
+                    BackendOptions { ctx: Some(ctx), gpu_layers, restart_policy: policy, ..Default::default() },
+                )
+                .await
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(move |to, _from, note| n2.lock().unwrap().push((to.context, note.to_string()))),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(b.served_context(), Some(8192));
+    assert_eq!(said(&b).await.unwrap(), "ok ctx=4096");
+    assert_eq!(b.served_context(), Some(4096));
+    assert_eq!(restarts.lock().unwrap().as_slice(), &[(Some(4096), Some(0))]);
+
+    {
+        let notes = notified.lock().unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0].0, 4096);
+        assert!(notes[0].1.contains("uso contesto 4096"), "{:?}", notes[0].1);
+    }
+
+    // FailureMemory records only the real failing ceiling (8192, CPU-only), not 4096.
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1, "{skips:?}");
+    assert_eq!(
+        (skips[0].runtime_id.as_str(), skips[0].kind, skips[0].context, skips[0].gpu_layers),
+        ("llama-server", FailureKind::Memory, Some(8192), Some(0))
+    );
+
+    // Sanity check: a subsequent normal request asking for an even smaller context reuses 4096.
+    let reused = reg
+        .backend_for_with_privacy(
+            "llama-server",
+            Some("m"),
+            BackendOptions { ctx: Some(2048), gpu_layers: Some(0), restart_policy: RestartPolicy::Normal, ..Default::default() },
+        )
+        .await
+        .unwrap();
+    assert_eq!(reused.served_context(), Some(4096));
+    assert_eq!(restarts.lock().unwrap().len(), 1);
+
+    server_handle.abort();
+}
+
+#[tokio::test]
+async fn running_sidecar_oom_recovery_busy_skips_in_place_halving_and_falls_back_without_false_memory() {
+    use aiw_runtimes::BackendOptions;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let reg = Arc::new(RuntimeRegistry::new("linux", None, vec![], dir.path().to_path_buf()));
+    let served_ctx = Arc::new(AtomicU32::new(8192));
+    let (ep, server_handle) = spawn_sidecar_http_server(4096, served_ctx).await;
+
+    // Sidecar is running at ctx=8192, gpu_layers=0 with another request in flight (`busy == 1`).
+    reg.register_running_sidecar_with_params_for_test("llama-server", &ep, Some("m"), Some(8192), Some(0)).await;
+    let inflight = reg.inflight_counter_for_test("llama-server");
+    inflight.fetch_add(1, Ordering::SeqCst);
+
+    let mut p = plan(&["llama-server", "ollama"]);
+    p.steps[0].gpu_layers = Some(0);
+    p.steps[1].gpu_layers = None;
+
+    let attempts: Arc<Mutex<Vec<(String, u32, aiw_runtimes::RestartPolicy)>>> = Default::default();
+    let a2 = attempts.clone();
+    let mem = Arc::new(FailureMemory::default());
+    let reg_starter = reg.clone();
+    let env = Arc::new(RouteEnv {
+        starter: Box::new(move |step, ctx, gpu_layers, policy| {
+            a2.lock().unwrap().push((step.runtime_id.clone(), ctx, policy));
+            let reg = reg_starter.clone();
+            let rt = step.runtime_id.clone();
+            let model = step.model.clone();
+            Box::pin(async move {
+                if rt == "llama-server" {
+                    reg.backend_for_with_privacy(
+                        &rt,
+                        Some(&model),
+                        BackendOptions { ctx: Some(ctx), gpu_layers, restart_policy: policy, ..Default::default() },
+                    )
+                    .await
+                } else {
+                    Ok(Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("da ollama")])) as Arc<dyn ChatBackend>)
+                }
+            })
+        }),
+        memory: mem.clone(),
+        notify: Box::new(|_, _, _| {}),
+        confirm_remote: None,
+    });
+
+    let b = build_routed(&p, env).await.unwrap();
+    assert_eq!(said(&b).await.unwrap(), "da ollama");
+
+    // Tried llama-server@8192 (Normal), attempted one OomRecovery@4096 which was refused due to busy > 0,
+    // immediately stopped halving (never tried 2048), and fell back to ollama.
+    assert_eq!(
+        attempts.lock().unwrap().as_slice(),
+        &[
+            ("llama-server".into(), 8192, aiw_runtimes::RestartPolicy::Normal),
+            ("llama-server".into(), 4096, aiw_runtimes::RestartPolicy::OomRecovery),
+            ("ollama".into(), 8192, aiw_runtimes::RestartPolicy::Normal),
+        ]
+    );
+    // FailureMemory recorded only the real 8192 OOM, never false entries for halved contexts.
+    let skips = mem.skips("m");
+    assert_eq!(skips.len(), 1, "{skips:?}");
+    assert_eq!(
+        (skips[0].runtime_id.as_str(), skips[0].kind, skips[0].context, skips[0].gpu_layers),
+        ("llama-server", FailureKind::Memory, Some(8192), Some(0))
+    );
+    // The busy sidecar remained running for the active sibling request.
+    assert_eq!(reg.serving_model("llama-server").await.as_deref(), Some("m"));
+
+    inflight.fetch_sub(1, Ordering::SeqCst);
+    server_handle.abort();
 }
 
 #[tokio::test]

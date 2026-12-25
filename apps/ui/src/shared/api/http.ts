@@ -1,5 +1,5 @@
 import { getLocale, t } from "../i18n";
-import { type ErrorParams, translateApiError } from "./errors";
+import { type ErrorParams, parseApiErrorBody } from "./errors";
 import { safeStorage, serverOrigin, storeToken } from "./tokens";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "./transport";
 import type {
@@ -161,14 +161,6 @@ export class ApiError extends Error {
   }
 }
 
-interface ErrorBody {
-  error?: unknown;
-  error_code?: unknown;
-  error_params?: unknown;
-  code?: unknown;
-  params?: unknown;
-}
-
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const LONG_TIMEOUT_MS = 60_000;
 
@@ -218,30 +210,13 @@ async function fetchTextWithTimeout(
 }
 
 function parseApiError(status: number, text: string, statusText: string): ApiError {
-  let msg = text;
-  let code: string | undefined;
-  let params: ErrorParams | undefined;
   try {
-    const parsed = JSON.parse(text) as ErrorBody | null;
-    if (parsed && typeof parsed === "object") {
-      const rawMsg = typeof parsed.error === "string" ? parsed.error : text;
-      code =
-        typeof parsed.error_code === "string"
-          ? parsed.error_code
-          : typeof parsed.code === "string"
-            ? parsed.code
-            : undefined;
-      const rawParams = parsed.error_params ?? parsed.params;
-      params =
-        rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
-          ? (rawParams as ErrorParams)
-          : undefined;
-      msg = translateApiError(code, params, rawMsg);
-    }
+    const { message, code, params } = parseApiErrorBody(JSON.parse(text), text);
+    return new ApiError(status, message || statusText, code, params);
   } catch {
     /* plain text error */
+    return new ApiError(status, text || statusText);
   }
-  return new ApiError(status, msg || statusText, code, params);
 }
 
 const enc = encodeURIComponent;
@@ -488,19 +463,38 @@ export class HttpTransport implements Transport {
   worktreeApply = (sessionId: string) => this.req<WorktreeStatus>("POST", `/sessions/${enc(sessionId)}/worktree/apply`);
   worktreeDiscard = (sessionId: string) => this.req<void>("DELETE", `/sessions/${enc(sessionId)}/worktree`);
   messages = (sessionId: string) => this.req<ChatMessage[]>("GET", `/sessions/${enc(sessionId)}/messages`);
-  editMessage = (sessionId: string, messageId: string, content: string, thinking?: ThinkingMode) =>
+  editMessage = (
+    sessionId: string,
+    messageId: string,
+    content: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ) =>
     this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/edit`, {
       content,
       ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
     });
-  regenerateMessage = (sessionId: string, messageId: string, thinking?: ThinkingMode) =>
-    this.req<{ run_id: string }>(
-      "POST",
-      `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`,
-      thinking ? { thinking } : {},
-    );
-  retryRun = (sessionId: string, thinking?: ThinkingMode) =>
-    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, thinking ? { thinking } : {});
+  regenerateMessage = (
+    sessionId: string,
+    messageId: string,
+    thinking?: ThinkingMode,
+    webSearch?: WebSearchMode,
+    knowledgeCollections?: string[],
+  ) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/regenerate`, {
+      ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
+    });
+  retryRun = (sessionId: string, thinking?: ThinkingMode, webSearch?: WebSearchMode, knowledgeCollections?: string[]) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/runs/retry`, {
+      ...(thinking ? { thinking } : {}),
+      ...(webSearch ? { web_search: webSearch } : {}),
+      ...(knowledgeCollections?.length ? { knowledge_collections: knowledgeCollections } : {}),
+    });
   messageVersions = (sessionId: string, messageId: string) =>
     this.req<TurnVersionsResponse>("GET", `/sessions/${enc(sessionId)}/messages/${enc(messageId)}/versions`);
   sessionVersions = (sessionId: string) =>
@@ -584,7 +578,7 @@ export class HttpTransport implements Transport {
       callbacks?.onStatus?.("disconnected", { attempt: 0, maxAttempts: RUN_STREAM_MAX_RETRIES, error: err });
       return () => {};
     }
-    let lastSeq = -1;
+    let lastSeq = callbacks?.afterSeq !== undefined && callbacks.afterSeq >= 0 ? callbacks.afterSeq : -1;
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stabilityTimer: ReturnType<typeof setTimeout> | null = null;
@@ -638,15 +632,16 @@ export class HttpTransport implements Transport {
         clearStability();
         markConnected();
         const seq = m.lastEventId === "" ? NaN : Number(m.lastEventId);
-        if (!Number.isNaN(seq)) {
-          if (seq <= lastSeq) return;
-          lastSeq = seq;
-        }
+        if (!Number.isNaN(seq) && seq <= lastSeq) return;
         let ev: AgEvent;
         try {
           ev = JSON.parse(m.data) as AgEvent;
         } catch {
           return; // keep-alive frame
+        }
+        if (!Number.isNaN(seq)) {
+          lastSeq = seq;
+          callbacks?.onSeq?.(seq);
         }
         onEvent(ev);
         if (ev.type === "RUN_FINISHED" || ev.type === "RUN_ERROR") stop();
