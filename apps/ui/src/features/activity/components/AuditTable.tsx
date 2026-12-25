@@ -33,44 +33,58 @@ function RunCell({ runId }: { runId?: string }) {
 export function AuditTable({ rows, empty }: { rows: AuditEntry[]; empty: ReactNode }) {
   return (
     <div className="table-wrap act-wrap" tabIndex={0} role="region" aria-label={t("activity.audit_trail")}>
-      <table className="data act-table" aria-label={t("activity.audit_trail")}>
-        <thead>
-          <tr>
-            <th scope="col">{t("activity.quando")}</th>
-            <th scope="col">{t("activity.attore")}</th>
-            <th scope="col">{t("activity.azione")}</th>
-            <th scope="col">{t("activity.decisione")}</th>
-            <th scope="col">{t("activity.dettaglio")}</th>
-            <th scope="col">{t("activity.run")}</th>
+      <table role="table" className="data act-table" aria-label={t("activity.audit_trail")}>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader" scope="col">
+              {t("activity.quando")}
+            </th>
+            <th role="columnheader" scope="col">
+              {t("activity.attore")}
+            </th>
+            <th role="columnheader" scope="col">
+              {t("activity.azione")}
+            </th>
+            <th role="columnheader" scope="col">
+              {t("activity.decisione")}
+            </th>
+            <th role="columnheader" scope="col">
+              {t("activity.dettaglio")}
+            </th>
+            <th role="columnheader" scope="col">
+              {t("activity.run")}
+            </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((a) => {
             const d = a.decision ? decisionInfo(a.decision) : null;
             return (
-              <tr key={a.id}>
-                <td data-label={tr("activity.quando")} className="num act-when">
+              <tr key={a.id} role="row">
+                <td role="cell" data-label={tr("activity.quando")} className="num act-when">
                   <time dateTime={a.ts}>{formatDateTime(a.ts)}</time>
                 </td>
-                <td data-label={tr("activity.attore")}>{ACTOR_LABEL[a.actor] ?? a.actor}</td>
-                <td data-label={tr("activity.azione")} className="mono act-action">
+                <td role="cell" data-label={tr("activity.attore")}>
+                  {ACTOR_LABEL[a.actor] ?? a.actor}
+                </td>
+                <td role="cell" data-label={tr("activity.azione")} className="mono act-action">
                   {a.tool ? `${a.action}:${a.tool}` : a.action}
                 </td>
-                <td data-label={tr("activity.decisione")}>
+                <td role="cell" data-label={tr("activity.decisione")}>
                   {d ? <Pill tone={d.tone}>{d.label}</Pill> : <span className="faint">—</span>}
                 </td>
-                <td data-label={tr("activity.dettaglio")} className="mono text-xs act-detail">
+                <td role="cell" data-label={tr("activity.dettaglio")} className="mono text-xs act-detail">
                   {a.detail || "—"}
                 </td>
-                <td data-label={tr("activity.run")} className="mono text-xs faint">
+                <td role="cell" data-label={tr("activity.run")} className="mono text-xs faint">
                   <RunCell runId={a.run_id} />
                 </td>
               </tr>
             );
           })}
           {rows.length === 0 && (
-            <tr className="act-empty-row">
-              <td colSpan={6} className="table-empty">
+            <tr role="row" className="act-empty-row">
+              <td role="cell" colSpan={6} className="table-empty">
                 {empty}
               </td>
             </tr>
