@@ -3,20 +3,6 @@ import { formatMb } from "../lib/format";
 
 export type ErrorParams = Record<string, unknown>;
 
-export interface ErrorBody {
-  error?: unknown;
-  error_code?: unknown;
-  error_params?: unknown;
-  code?: unknown;
-  params?: unknown;
-}
-
-export interface ParsedApiError {
-  message: string;
-  code?: string;
-  params?: ErrorParams;
-}
-
 const HTTP_ERROR_KEYS: Record<string, MessageKey> = {
   "auth.token_rate_limited": "error.auth.token_rate_limited",
   "auth.token_expired": "error.auth.token_expired",
@@ -102,9 +88,23 @@ export function translateApiError(code?: string, params?: ErrorParams, fallback 
   return t(key, i18nParams);
 }
 
+export interface ErrorBody {
+  error?: unknown;
+  error_code?: unknown;
+  error_params?: unknown;
+  code?: unknown;
+  params?: unknown;
+}
+
+export interface ParsedApiError {
+  message: string;
+  code?: string;
+  params?: ErrorParams;
+}
+
 /**
- * Extracts structured `code`, non-array `params`, and localized `message` from a backend
- * error payload, falling back to `fallback` when no error message string is present.
+ * Extracts structured `code`, non-array `params`, and localized `message` from an unknown
+ * API error payload, falling back to `fallback` when no string error message is present.
  */
 export function parseApiErrorBody(body: unknown, fallback: string): ParsedApiError {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -116,7 +116,11 @@ export function parseApiErrorBody(body: unknown, fallback: string): ParsedApiErr
   const rawParams = b.error_params ?? b.params;
   const params =
     rawParams && typeof rawParams === "object" && !Array.isArray(rawParams) ? (rawParams as ErrorParams) : undefined;
-  return { message: translateApiError(code, params, rawMsg), code, params };
+  return {
+    message: translateApiError(code, params, rawMsg),
+    code,
+    params,
+  };
 }
 
 /**

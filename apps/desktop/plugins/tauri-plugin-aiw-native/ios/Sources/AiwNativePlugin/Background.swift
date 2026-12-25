@@ -208,7 +208,6 @@ enum AiwBackground {
 // If Shortcuts does not list them after the first store build, they have to move into the app target (a Swift package
 // that is linked statically does not always get its App Intents metadata extracted).
 
-@available(iOS 16.0, *)
 struct CheckNowIntent: AppIntent {
     static var title: LocalizedStringResource = "Controlla adesso"
     static var description = IntentDescription("Chiede all'assistente di guardare cosa c'è di nuovo e di preparare le proposte.")
@@ -221,7 +220,6 @@ struct CheckNowIntent: AppIntent {
     }
 }
 
-@available(iOS 16.0, *)
 struct TodaySummaryIntent: AppIntent {
     static var title: LocalizedStringResource = "Riepilogo di oggi"
     static var description = IntentDescription("Dice il riepilogo del giorno: promemoria, proposte, agenda e posta.")
@@ -235,7 +233,6 @@ struct TodaySummaryIntent: AppIntent {
     }
 }
 
-@available(iOS 16.4, *)
 struct AiwShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: CheckNowIntent(), phrases: ["Controlla adesso con \(.applicationName)"], shortTitle: "Controlla adesso", systemImageName: "arrow.clockwise")

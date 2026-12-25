@@ -43,12 +43,14 @@ describe("errors", () => {
     try {
       const egressErr = new ApiError(403, "server fallback", "cloud_egress_blocked", { runtime_id: "remote-openai" });
       const rateLimitErr = new ApiError(429, "server fallback", "pair.rate_limited", { retry_after_s: 45 });
-      const coercedErr = new ApiError(403, "server fallback", "cloud_egress_blocked", { runtime_id: true });
+      const coercedErr = new ApiError(400, "server fallback", "request.invalid_json", { detail: true });
+
       forceLocale("en");
       expect(errorMessage(egressErr)).toContain("Remote cloud models are blocked");
       expect(errorMessage(egressErr)).toContain("remote-openai");
       expect(errorMessage(rateLimitErr)).toBe("Too many failed pairing attempts: try again in 45 seconds.");
-      expect(errorMessage(coercedErr)).toContain("true");
+      expect(errorMessage(coercedErr)).toBe("Invalid JSON: true");
+
       forceLocale("it");
       expect(errorMessage(egressErr)).toContain("I modelli remoti/cloud sono bloccati");
       expect(errorMessage(egressErr)).toContain("remote-openai");

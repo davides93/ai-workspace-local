@@ -66,8 +66,9 @@ registrazione di app (App Registration) con il ruolo «Trusted Signing Certifica
 | `AZURE_SIGNING_ACCOUNT` | il nome dell'account di firma | portale Azure |
 | `AZURE_SIGNING_PROFILE` | il nome del profilo di certificato | dentro l'account di firma |
 
-Il flusso installa `artifact-signing-cli` (`cargo install artifact-signing-cli --locked`, senza versione fissata) e passa
-a Tauri `bundle.windows.signCommand` con `-e`, `-a`, `-c` e `-d`.
+Il flusso installa `artifact-signing-cli` alla versione fissata in `scripts/ci/release-tools.json`
+(`cargo install artifact-signing-cli --version <versione> --locked`) e passa a Tauri `bundle.windows.signCommand` con
+`-e`, `-a`, `-c` e `-d`.
 
 ## Come verificare una build firmata
 

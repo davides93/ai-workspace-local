@@ -22,6 +22,8 @@ fn device(os: &str, arch: &str, tier: &str, mem_gb: u64, accel: Vec<(&str, Optio
                 name: kind.into(),
                 vendor: None,
                 memory_mb: gb.map(|g| g * 1024),
+                memory_used_mb: None,
+                memory_free_mb: None,
                 driver: None,
                 details: None,
             })

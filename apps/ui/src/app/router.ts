@@ -85,28 +85,6 @@ export function resolveRoute<T extends RoutePattern>(routes: readonly T[], hash:
   return null;
 }
 
-/** Builds a concrete path from a pattern: `/chat/:sessionId?` + `{sessionId: "a b"}` → `/chat/a%20b`. */
-export function buildPath(pattern: string, params: Params = {}, query: Query = {}): string {
-  const out: string[] = [];
-  for (const seg of pattern.split("/").filter(Boolean)) {
-    if (!seg.startsWith(":")) {
-      out.push(seg);
-      continue;
-    }
-    const optional = seg.endsWith("?");
-    const value = params[seg.slice(1, optional ? -1 : undefined)];
-    if (value === undefined || value === "") {
-      if (optional) continue;
-      throw new Error(`Parametro mancante per ${pattern}`);
-    }
-    out.push(encodeURIComponent(value));
-  }
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(query)) if (v !== "") q.set(k, v);
-  const qs = q.toString();
-  return `/${out.join("/")}${qs ? `?${qs}` : ""}`;
-}
-
 /** Old section hashes (`#chat`, `#tools`, `#preferences`…) and where they live now. */
 const LEGACY: Record<string, string> = {
   chat: "/chat",
@@ -235,7 +213,7 @@ interface RouteState {
 const RouteContext = createContext<RouteState>({ params: {}, query: {} });
 
 /** Wraps the rendered view so it can read the params and query of its own route. */
-export const RouteProvider = RouteContext.Provider;
+export const RouteProvider = RouteContext;
 
 /** `:param` values of the current route (`sessionId` of `/chat/:sessionId?`). */
 export const useParams = (): Params => useContext(RouteContext).params;

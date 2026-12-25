@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../../shared/api/mock";
-import type { Session } from "../../../shared/api/types";
+import type { ChatExportFile, Session } from "../../../shared/api/types";
 import { setLanguageSetting, t } from "../../../shared/i18n";
 import { renderIn, screen, waitFor } from "../../../test-utils/render";
 import { SessionItem } from "./SessionItem";
@@ -119,6 +119,86 @@ describe("SessionItem", () => {
 
     expect(screen.queryByRole("textbox", { name: t("chat.nuovo_titolo_della_sessione") })).not.toBeInTheDocument();
     expect(outsideButton).toHaveFocus();
+  });
+
+  it("supports keyboard navigation and focus restoration in ExportChatMenu in Developer sidebar actions", async () => {
+    setLanguageSetting("en");
+    let resolveExport!: (file: ChatExportFile) => void;
+    const api = new MockTransport();
+    api.exportSession = vi.fn(
+      () =>
+        new Promise<ChatExportFile>((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+
+    const { user } = renderIn(<SessionItemHarness />, api);
+
+    const exportBtn = screen.getByRole("button", { name: t("chat.esporta_la_sessione") });
+    expect(exportBtn).toHaveAttribute("aria-expanded", "false");
+    expect(exportBtn).not.toHaveAttribute("aria-controls");
+
+    // ArrowDown opens and focuses the first item; End/Home/ArrowUp/ArrowDown navigate with wrapping.
+    exportBtn.focus();
+    await user.keyboard("{ArrowDown}");
+    const menu = screen.getByRole("menu", { name: t("chat.esporta_la_sessione") });
+    expect(exportBtn).toHaveAttribute("aria-controls", menu.id);
+    const items = screen.getAllByRole("menuitem");
+    expect(items[0]).toHaveFocus();
+
+    await user.keyboard("{ArrowUp}");
+    expect(items[3]).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(items[0]).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(items[3]).toHaveFocus();
+
+    // Tab closes the menu and returns focus to the export trigger.
+    await user.keyboard("{Tab}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(exportBtn).toHaveFocus();
+
+    // ArrowUp opens and focuses the last item; Escape restores focus to the trigger.
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getAllByRole("menuitem")[3]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(exportBtn).toHaveFocus();
+
+    // Clicking an outside control closes the menu without stealing focus back.
+    await user.keyboard(" ");
+    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+    const outsideButton = screen.getByRole("button", { name: "Outside control" });
+    await user.click(outsideButton);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(outsideButton).toHaveFocus();
+
+    // Activating an export item via Enter closes the menu and keeps focus on the busy trigger.
+    exportBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByRole("menuitem")[0]).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    await waitFor(() => expect(exportBtn).toHaveAttribute("aria-busy", "true"));
+    expect(exportBtn).toHaveAttribute("aria-disabled", "true");
+    expect(exportBtn).not.toBeDisabled();
+    expect(exportBtn).toHaveFocus();
+
+    // Guards prevent opening while busy.
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    resolveExport({
+      format: "json",
+      session_count: 1,
+      file_name: "chat.json",
+      content: "{}",
+      mime_type: "application/json",
+    });
+    await waitFor(() => expect(exportBtn).not.toHaveAttribute("aria-busy"));
+    expect(exportBtn).not.toHaveAttribute("aria-disabled");
   });
 });
 
