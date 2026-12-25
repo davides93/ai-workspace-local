@@ -126,6 +126,7 @@ import type {
   SpeakRequest,
   Speech,
   SystemInfo,
+  SystemTelemetry,
   TaskCreate,
   TaskQuery,
   TaskResume,
@@ -196,6 +197,7 @@ export interface Transport {
   removeFolder?(id: string): Promise<FoldersInfo>;
 
   system(): Promise<SystemInfo>;
+  telemetry(): Promise<SystemTelemetry>;
   /** Docker/Podman on the computer: installed, running, with compose (read-only: GET /api/containers). */
   containers(): Promise<ContainerStatus>;
   /** The folders of the computer handed to the agents besides the workspace (read-only: GET /api/folders). */

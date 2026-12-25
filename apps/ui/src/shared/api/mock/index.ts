@@ -110,6 +110,7 @@ import type {
   SessionImage,
   SpeakRequest,
   Speech,
+  SystemTelemetry,
   TaskCreate,
   TaskQuery,
   TaskResume,
@@ -339,6 +340,21 @@ export class MockTransport implements Transport {
 
   async system() {
     return structuredClone(system);
+  }
+  async telemetry(): Promise<SystemTelemetry> {
+    return {
+      memory_mb: system.device.memory_mb,
+      available_memory_mb: system.device.available_memory_mb,
+      accelerators: system.device.accelerators
+        .filter((a) => a.kind !== "cpu")
+        .map((a) => ({
+          kind: a.kind,
+          name: a.name,
+          memory_mb: a.memory_mb,
+          memory_used_mb: a.memory_used_mb,
+          memory_free_mb: a.memory_free_mb,
+        })),
+    };
   }
   /** Demo: Docker installed but not running, the case the guided setup is for. */
   async containers(): Promise<ContainerStatus> {

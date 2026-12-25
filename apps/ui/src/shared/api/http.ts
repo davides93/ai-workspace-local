@@ -123,6 +123,7 @@ import type {
   SpeakRequest,
   Speech,
   SystemInfo,
+  SystemTelemetry,
   TaskCreate,
   TaskQuery,
   TaskResume,
@@ -314,6 +315,7 @@ export class HttpTransport implements Transport {
   }
 
   system = () => this.req<SystemInfo>("GET", "/system");
+  telemetry = () => this.req<SystemTelemetry>("GET", "/system/telemetry");
   containers = () => this.req<ContainerStatus>("GET", "/containers");
   folders = () => this.req<FoldersInfo>("GET", "/folders");
   kill = () => this.req<KillResult>("POST", "/kill");

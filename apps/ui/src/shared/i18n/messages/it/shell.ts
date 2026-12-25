@@ -17,6 +17,10 @@ export const shellIt = {
   "shell.dispositivo_corrente_2": "Dispositivo corrente: {p}",
   "shell.rilevamento": "Rilevamento…",
   "shell.ram": "{accel} · RAM {mem}",
+  "shell.vram": "VRAM",
+  "shell.ram_label": "RAM",
+  "shell.vram_usage": "Uso VRAM",
+  "shell.ram_usage": "Uso RAM",
   "shell.questa_pagina_non_si_e": "Questa pagina non si è caricata",
   "shell.interrompe_run_addestramenti_runtime_gestiti":
     "Interrompe run, workflow, addestramenti, conferme in attesa, canali collegati, automazione proattiva, runtime gestiti e browser",

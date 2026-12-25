@@ -12,8 +12,24 @@ export interface Accelerator {
   name: string;
   vendor?: string;
   memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
   driver?: string;
   details?: string;
+}
+
+export interface AcceleratorMemory {
+  kind: AcceleratorKind;
+  name: string;
+  memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
+}
+
+export interface SystemTelemetry {
+  memory_mb: number;
+  available_memory_mb: number;
+  accelerators: AcceleratorMemory[];
 }
 
 export type DeviceTier = "xs" | "s" | "m" | "l" | "xl";

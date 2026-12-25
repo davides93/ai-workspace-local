@@ -19,6 +19,10 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.dispositivo_corrente_2": "Current device: {p}",
   "shell.rilevamento": "Detecting…",
   "shell.ram": "{accel} · RAM {mem}",
+  "shell.vram": "VRAM",
+  "shell.ram_label": "RAM",
+  "shell.vram_usage": "VRAM usage",
+  "shell.ram_usage": "RAM usage",
   "shell.questa_pagina_non_si_e": "This page didn't load",
   "shell.interrompe_run_addestramenti_runtime_gestiti":
     "Stops runs, workflows, training jobs, pending approvals, connected channels, proactive automation, managed runtimes and the browser",

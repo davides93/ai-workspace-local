@@ -16,9 +16,36 @@ pub struct Accelerator {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_used_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_free_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
+}
+
+/// Live memory sample for one accelerator (`GET /api/system/telemetry`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AcceleratorMemory {
+    /// Matches [`Accelerator::kind`] (`cuda` | `rocm` | `metal` | `vulkan`…).
+    pub kind: String,
+    /// Matches [`Accelerator::name`].
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_used_mb: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_free_mb: Option<u64>,
+}
+
+/// Lightweight live host RAM and GPU VRAM snapshot (`GET /api/system/telemetry`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SystemTelemetry {
+    pub memory_mb: u64,
+    pub available_memory_mb: u64,
+    pub accelerators: Vec<AcceleratorMemory>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
