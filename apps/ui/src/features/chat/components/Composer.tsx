@@ -133,7 +133,7 @@ export const Composer = memo(function Composer({
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
-  const anchorRef = useRef<HTMLDivElement>(null);
+  const kbPopoverRef = useRef<HTMLDivElement>(null);
   const kbBtnRef = useRef<HTMLButtonElement>(null);
   const kbListRef = useRef<HTMLUListElement>(null);
   const kbManageRef = useRef<HTMLButtonElement>(null);
@@ -234,6 +234,10 @@ export const Composer = memo(function Composer({
         : kbPopoverId
       : undefined;
   const comboboxActiveDescendant = slashOpen ? activeSlashOptionId : isHashCombobox ? activeOptionId : undefined;
+  const kbDialogOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    kbDialogOpenRef.current = kbOpen && !isHashCombobox;
+  }, [kbOpen, isHashCombobox]);
 
   useEffect(() => {
     setKbActiveIndex(0);
@@ -241,11 +245,12 @@ export const Composer = memo(function Composer({
 
   useEffect(() => {
     if (kbOpen && !wasKbOpen.current) {
-      if (kbOpenerRef.current === "button") {
+      if (kbOpenerRef.current === null) {
+        kbOpenerRef.current = "external";
+      }
+      if (kbOpenerRef.current !== "hash") {
         if (filteredCollections.length > 0) kbListRef.current?.focus({ preventScroll: true });
         else kbManageRef.current?.focus({ preventScroll: true });
-      } else if (kbOpenerRef.current === null) {
-        kbOpenerRef.current = "external";
       }
     }
     wasKbOpen.current = kbOpen;
@@ -286,7 +291,7 @@ export const Composer = memo(function Composer({
   }, [value]);
 
   useEffect(() => {
-    if (!disabled && finePointer()) ref.current?.focus({ preventScroll: true });
+    if (!disabled && !kbDialogOpenRef.current && finePointer()) ref.current?.focus({ preventScroll: true });
   }, [focusKey, disabled]);
 
   // The Stop button disappears when the run ends: do not leave the focus nowhere.
@@ -360,14 +365,22 @@ export const Composer = memo(function Composer({
         />
       )}
       <div
-        ref={anchorRef}
         className="ws-composer-anchor"
         onBlur={(e) => {
           if (!kbOpen && !slashOpen) return;
           const next = e.relatedTarget as Node | null;
-          if (!next || !anchorRef.current?.contains(next)) {
-            if (kbOpen) setKbOpen(false);
-            if (slashOpen && slashTrigger) setDismissedAt(slashTrigger.start);
+          if (kbOpen) {
+            const insidePopover = !!next && !!kbPopoverRef.current?.contains(next);
+            if (isHashCombobox) {
+              if (!insidePopover && next !== ref.current) {
+                setKbOpen(false);
+              }
+            } else if (!insidePopover) {
+              setKbOpen(false);
+            }
+          }
+          if (slashOpen && slashTrigger && (!next || !e.currentTarget.contains(next))) {
+            setDismissedAt(slashTrigger.start);
           }
         }}
       >
@@ -419,6 +432,9 @@ export const Composer = memo(function Composer({
               aria-expanded={kbOpen}
               aria-controls={kbOpen ? kbPopoverId : undefined}
               disabled={disabled}
+              onMouseDown={(e) => {
+                if (kbOpen) e.preventDefault();
+              }}
               onClick={() => {
                 if (kbOpen) {
                   setKbOpen(false);
@@ -585,7 +601,11 @@ export const Composer = memo(function Composer({
                   return;
                 }
                 if (
-                  ((e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) || e.key === "Tab") &&
+                  (e.key === "Enter" || e.key === "Tab") &&
+                  !e.shiftKey &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.altKey &&
                   filteredCollections.length > 0
                 ) {
                   e.preventDefault();
@@ -678,6 +698,7 @@ export const Composer = memo(function Composer({
         </div>
         {kbOpen && knowledge && (
           <div
+            ref={kbPopoverRef}
             id={kbPopoverId}
             className="ws-kb-popover"
             role="dialog"

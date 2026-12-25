@@ -5,7 +5,7 @@ import { useUpdateStatus } from "../../features/settings/updateApi";
 import { t } from "../../shared/i18n";
 import { useSystem } from "../../shared/query/system";
 import { Icon } from "../../shared/ui";
-import { hasNavigation, navGroups, routeLabel } from "../navigation";
+import { navGroups, routeLabel } from "../navigation";
 import { Link } from "../router";
 import { GROUPS, type GroupId, ROUTES, type RouteId, routeHref } from "../routes";
 import { useUiMode } from "../useUiMode";
@@ -74,7 +74,7 @@ export function Rail({
   const [mode] = useUiMode();
   const [updating, setUpdating] = useState(false);
   const simple = mode === "simple";
-  const showNav = hasNavigation(ROUTES, mode);
+  const [groupTooltip, setGroupTooltip] = useState<{ id: GroupId; label: string; top: number } | null>(null);
   const openProposals = useOpenProposalCount();
   const proposalCountLabel =
     openProposals > 0
@@ -97,6 +97,15 @@ export function Rail({
     setExpanded((prev) => (prev[activeGroup] ? prev : { ...prev, [activeGroup]: true }));
   }, [current]);
 
+  useEffect(() => {
+    if (!groupTooltip) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setGroupTooltip(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [groupTooltip]);
+
   const toggleGroup = (id: GroupId) => {
     setExpanded((prev) => {
       const next = { ...prev, [id]: !prev[id] };
@@ -104,6 +113,16 @@ export function Rail({
       return next;
     });
   };
+
+  const showGroupTooltip = (id: GroupId, label: string, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    setGroupTooltip({ id, label, top: rect.top + rect.height / 2 });
+  };
+
+  const hideGroupTooltip = (id: GroupId) => {
+    setGroupTooltip((prev) => (prev?.id === id ? null : prev));
+  };
+
   return (
     <nav className="rail" aria-label={t("shell.sezioni")}>
       <div className="rail-top">
@@ -139,7 +158,7 @@ export function Rail({
           <span className="nav-text">{t("shell.cerca")}</span>
           <kbd className="nav-text">Ctrl K</kbd>
         </button>
-        {!showNav && (
+        {simple && (
           <div className="rail-menu-wrap">
             <button
               type="button"
@@ -162,57 +181,72 @@ export function Rail({
         )}
       </div>
 
-      <div className="rail-nav">
-        {showNav &&
-          navGroups(GROUPS, ROUTES, mode).map(({ group, label, routes }) => {
-            const collapsible = !simple && !!label;
-            const isExpanded = !collapsible || expanded[group.id];
-            const panelId = `rail-group-${group.id}`;
-            const hasInbox = routes.some((r) => r.id === "inbox");
-            return (
-              <div className="nav-group" key={group.id}>
-                {collapsible ? (
-                  <button
-                    type="button"
-                    className="nav-group-toggle"
-                    aria-expanded={isExpanded}
-                    aria-controls={isExpanded ? panelId : undefined}
-                    title={label}
-                    onClick={() => toggleGroup(group.id)}
-                  >
-                    <span className="nav-group-title eyebrow">{label}</span>
-                    <span className="nav-group-meta">
-                      {!isExpanded && hasInbox && <InboxBadge />}
-                      {!isExpanded && <span className="nav-group-count">{routes.length}</span>}
-                      <Icon name="forward" size={14} className="nav-group-chevron" />
-                    </span>
-                  </button>
-                ) : label ? (
-                  <div className="nav-label eyebrow">{label}</div>
-                ) : (
-                  <div className="nav-label-spacer" />
-                )}
-                {isExpanded && (
-                  <div className="nav-group-items" id={collapsible ? panelId : undefined}>
-                    {routes.map((r) => (
-                      <Link
-                        key={r.id}
-                        to={routeHref(r)}
-                        className="nav-item"
-                        aria-current={current === r.id ? "page" : undefined}
-                        title={routeLabel(r, mode)}
-                      >
-                        <Icon name={r.icon} />
-                        <span className="nav-text">{routeLabel(r, mode)}</span>
-                        {r.id === "inbox" && <InboxBadge />}
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      <div className="rail-nav" onScroll={() => setGroupTooltip(null)}>
+        {navGroups(GROUPS, ROUTES, mode).map(({ group, label, routes }) => {
+          const collapsible = !simple && !!label;
+          const isExpanded = !collapsible || expanded[group.id];
+          const panelId = `rail-group-${group.id}`;
+          const hasInbox = routes.some((r) => r.id === "inbox");
+          return (
+            <div className="nav-group" key={group.id}>
+              {collapsible ? (
+                <button
+                  type="button"
+                  className="nav-group-toggle"
+                  aria-expanded={isExpanded}
+                  aria-controls={isExpanded ? panelId : undefined}
+                  title={label}
+                  onClick={() => toggleGroup(group.id)}
+                  onMouseEnter={(e) => showGroupTooltip(group.id, label, e.currentTarget)}
+                  onMouseLeave={() => hideGroupTooltip(group.id)}
+                  onFocus={(e) => showGroupTooltip(group.id, label, e.currentTarget)}
+                  onBlur={() => hideGroupTooltip(group.id)}
+                >
+                  <Icon name={group.icon} size={15} className="nav-group-icon" />
+                  <span className="nav-group-title eyebrow">{label}</span>
+                  <span className="nav-group-meta">
+                    {!isExpanded && hasInbox && <InboxBadge />}
+                    {!isExpanded && <span className="nav-group-count">{routes.length}</span>}
+                    <Icon name="forward" size={14} className="nav-group-chevron" />
+                  </span>
+                </button>
+              ) : label ? (
+                <div className="nav-label eyebrow">{label}</div>
+              ) : (
+                <div className="nav-label-spacer" />
+              )}
+              {isExpanded && (
+                <div className="nav-group-items" id={collapsible ? panelId : undefined}>
+                  {routes.map((r) => (
+                    <Link
+                      key={r.id}
+                      to={routeHref(r)}
+                      className="nav-item"
+                      aria-current={current === r.id ? "page" : undefined}
+                      title={routeLabel(r, mode)}
+                    >
+                      <Icon name={r.icon} />
+                      <span className="nav-text">{routeLabel(r, mode)}</span>
+                      {r.id === "inbox" && <InboxBadge />}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
+
+      {!simple && groupTooltip && (
+        <div
+          className="rail-group-tooltip"
+          aria-hidden="true"
+          style={{ top: `${groupTooltip.top}px` }}
+          data-group={groupTooltip.id}
+        >
+          {groupTooltip.label}
+        </div>
+      )}
 
       <div className="rail-foot">
         <KillSwitch onTrigger={onKill} />
