@@ -79,6 +79,43 @@ describe("groupSessions", () => {
     const loopIds = groupSessions([loopA, loopB], now).flatMap((g) => g.sessions.map((s) => s.id));
     expect(loopIds.sort()).toEqual(["a", "b"]);
   });
+
+  it("handles 500 sessions with pinned, archived, nested branches, and cycles", () => {
+    const many: Session[] = [];
+    for (let i = 0; i < 500; i++) {
+      const dayOffset = i < 20 ? 0 : i < 40 ? -1 : i < 80 ? -3 : -(10 + (i % 90));
+      const base = session(`s_${i}`, `Session ${i}`, at(dayOffset, i % 24));
+      if (i < 5) {
+        many.push({ ...base, pinned_at: at(0, 10 + i) });
+      } else if (i >= 480) {
+        many.push({ ...base, archived_at: at(-1, 10) });
+      } else if (i === 100) {
+        many.push({ ...base, parent_id: "s_101" });
+      } else if (i === 101) {
+        many.push({ ...base, parent_id: "s_100" });
+      } else if (i % 10 === 0 && i > 10) {
+        many.push({ ...base, parent_id: `s_${i - 1}` });
+      } else {
+        many.push(base);
+      }
+    }
+    const groups = groupSessions(many, now);
+    const allIds = groups.flatMap((g) => g.sessions.map((s) => s.id));
+    expect(allIds).toHaveLength(500);
+    expect(new Set(allIds).size).toBe(500);
+    expect(groups[0].id).toBe("pinned");
+    expect(groups[0].sessions.map((s) => s.id)).toEqual(["s_4", "s_3", "s_2", "s_1", "s_0"]);
+    expect(groups[groups.length - 1].id).toBe("archived");
+    expect(groups[groups.length - 1].sessions).toHaveLength(20);
+    const nestedEntries = groups.flatMap((g) => g.entries).filter((e) => e.nested);
+    expect(nestedEntries.length).toBeGreaterThan(30);
+    // Cycle participants stay visible as non-nested roots.
+    const cycleEntries = groups
+      .flatMap((g) => g.entries)
+      .filter((e) => e.session.id === "s_100" || e.session.id === "s_101");
+    expect(cycleEntries).toHaveLength(2);
+    expect(cycleEntries.every((e) => !e.nested)).toBe(true);
+  });
 });
 
 describe("resolveOpenSession", () => {

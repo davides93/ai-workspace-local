@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PeerDevice } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
-import { Button, Chip, Chips, Dialog, Icon, IconButton, Panel, StatusPill } from "../../../shared/ui";
+import { Chip, Chips, DecisionDialog, Icon, IconButton, Panel, StatusPill } from "../../../shared/ui";
 import { useRemovePeer } from "../api";
 import { OS_LABEL } from "../model/mesh";
 
@@ -43,26 +43,19 @@ export function PeersPanel({ peers }: { peers: PeerDevice[] }) {
         )}
       </ul>
       {removing && (
-        <Dialog
+        <DecisionDialog
           title={t("devices.rimuovi_il_dispositivo")}
-          size="sm"
-          onClose={() => setRemoving(null)}
-          footer={
-            <>
-              <Button onClick={() => setRemoving(null)}>{t("devices.annulla")}</Button>
-              <Button
-                variant="danger"
-                icon="trash"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(removing, { onSettled: () => setRemoving(null) })}
-              >
-                {t("devices.rimuovi_2")}
-              </Button>
-            </>
-          }
+          confirmLabel={t("devices.rimuovi_2")}
+          cancelLabel={t("devices.annulla")}
+          icon="trash"
+          onCancel={() => setRemoving(null)}
+          onConfirm={async () => {
+            await remove.mutateAsync(removing);
+            setRemoving(null);
+          }}
         >
           <p>{tNode("devices.vuoi_rimuovere_il_dispositivo", { name: <b>{removing.name}</b> })}</p>
-        </Dialog>
+        </DecisionDialog>
       )}
     </Panel>
   );

@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { SavedPrompt } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { toast } from "../../../shared/lib/toast";
 import { Button, Dialog, Drawer, Field, FieldError, Icon, IconButton, Input, Textarea } from "../../../shared/ui";
 import { useCreatePrompt, useDeletePrompt, useUpdatePrompt } from "../api";
 import { extractPromptVariables, slugifyPromptTitle } from "../model/prompts";
-import type { InspectorMode } from "../useLayout";
+import { type InspectorMode, useDraft } from "../useLayout";
 
 /** Id of the Prompt Library panel/drawer: referenced by `aria-controls` on the composer Prompts button. */
 export const PROMPTS_PANEL_ID = "ws-prompts-panel";
@@ -198,19 +198,23 @@ function PromptEditorDialog({ initial, onClose }: { initial: EditorState; onClos
  * Right-side Prompt Library panel: docked inline on wide desktop viewports (matching the Stitch mockup)
  * and rendered in a slide-over Drawer on narrow screens.
  */
-export function PromptLibraryDrawer({
+export const PromptLibraryDrawer = memo(function PromptLibraryDrawer({
   mode,
   prompts,
-  draftText,
+  draftText: draftTextProp,
+  draftKey = null,
   onInsert,
   onClose,
 }: {
   mode: InspectorMode;
   prompts: SavedPrompt[];
-  draftText: string;
+  draftText?: string;
+  draftKey?: string | null;
   onInsert: (prompt: SavedPrompt) => void;
   onClose: () => void;
 }) {
+  const [storeDraft] = useDraft(draftTextProp === undefined ? draftKey : null);
+  const draftText = draftTextProp ?? storeDraft;
   const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<EditorState | null>(null);
   const createPrompt = useCreatePrompt();
@@ -423,4 +427,4 @@ export function PromptLibraryDrawer({
       {content}
     </Drawer>
   );
-}
+});

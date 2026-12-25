@@ -53,8 +53,11 @@ describe("chat, simple interface", () => {
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(screen.getByRole("navigation", { name: "Elenco delle sessioni" })).toBeInTheDocument();
-    // Nothing technical to choose: no agent, no engine, no «Prompt MCP».
-    expect(screen.queryByLabelText("Agente della nuova sessione")).toBeNull();
+    // Simple mode lets users choose an assistant, while hiding developer-only controls (teams, worktree, Prompt MCP).
+    const assistantPicker = screen.getByLabelText("Assistente della nuova chat");
+    expect(assistantPicker).toBeInTheDocument();
+    expect(within(assistantPicker).queryByText("Squadre")).toBeNull();
+    expect(screen.queryByText("Isola in un worktree git")).toBeNull();
     expect(screen.queryByRole("button", { name: "Prompt MCP" })).toBeNull();
     // Every link of the page stays within the 5 allowed simple sections.
     const hrefs = [...document.querySelectorAll("a[href]")]
@@ -179,7 +182,7 @@ describe("chat, simple interface", () => {
     await user.click(within(strip).getByRole("button", { name: "Rivedi" }));
     const drawer = await screen.findByRole("dialog", { name: "Dal tuo assistente" });
     expect(within(drawer).getByRole("button", { name: "Controlla adesso" })).toBeInTheDocument();
-    expect(within(drawer).getByRole("status", { name: "Sicurezza in background" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("region", { name: "Sicurezza in background" })).toBeInTheDocument();
     expect(within(drawer).getByRole("region", { name: "Routine programmate" })).toBeInTheDocument();
     expect(within(drawer).getByText("Il riepilogo di oggi")).toBeInTheDocument();
     expect(within(drawer).getByText("Riordinare le fatture in Scaricati")).toBeInTheDocument();
@@ -647,4 +650,71 @@ describe("chat, Developer interface", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Ferma" })).toBeNull(), { timeout: SLOW });
     await waitFor(() => expect(within(log()).getByText("3 / 3")).toBeInTheDocument(), { timeout: SLOW });
   }, 60_000);
+
+  it("lets simple-mode users pick a custom assistant for new and temporary chats", async () => {
+    const { user, api } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
+    const picker = screen.getByLabelText("Assistente della nuova chat");
+    await user.selectOptions(picker, "coder");
+    await user.click(screen.getByRole("button", { name: "Nuova" }));
+    await waitFor(async () => {
+      const list = await api.sessions();
+      expect(list[0]?.agent_id).toBe("coder");
+    });
+
+    // Temporary chat also honors the selected assistant.
+    await user.click(screen.getByRole("button", { name: "Temporanea" }));
+    await waitFor(() => expect(location.hash).toBe("#/chat?temporary-chat=true"));
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toBeEnabled();
+  });
+
+  it("keeps Simple-mode options pill and model switcher accessible when auto:agent resolves to null with one stored profile", async () => {
+    class NoLocalModelMock extends MockTransport {
+      override async agents() {
+        const list = await super.agents();
+        return list.map((a) => (a.id === "assistant" ? { ...a, inference_profile: "auto:agent" } : a));
+      }
+      override async profiles() {
+        const list = await super.profiles();
+        return list.slice(0, 1);
+      }
+      override async recommend() {
+        const rec = await super.recommend();
+        return {
+          ...rec,
+          agent: { ...rec.agent, installed: null },
+        };
+      }
+    }
+    const api = new NoLocalModelMock();
+    const [onlyProfile] = await api.profiles();
+    const ses = await api.createSession({ agent_id: "assistant", title: "Cloud-first chat" });
+    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "simple", api });
+
+    const meta = await screen.findByRole("list", { name: "Come lavora questa sessione" });
+    const optionsBtn = within(meta).getByRole("button", { name: /^Opzioni della conversazione/ });
+    expect(optionsBtn).toHaveClass("ws-model-btn");
+    expect(optionsBtn).toHaveTextContent("Nessun modello");
+
+    await user.click(optionsBtn);
+    const dialog = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+    expect(within(dialog).getByTestId("conv-model-section")).toHaveTextContent("Nessun modello attivo");
+    expect(within(dialog).getByTestId("conv-model-unresolved")).toHaveTextContent(/Nessun modello/i);
+
+    const modelSelect = within(dialog).getByLabelText("Cambia modello");
+    expect(modelSelect).toHaveValue("");
+    await user.selectOptions(modelSelect, onlyProfile.id);
+
+    await waitFor(async () => {
+      const updated = await api.getSession(ses.id);
+      expect(updated.profile).toBe(onlyProfile.id);
+    });
+    expect(within(dialog).getByLabelText("Cambia modello")).toHaveValue(onlyProfile.id);
+
+    // Reverting to the assistant default clears the session profile override while keeping the selector accessible.
+    await user.selectOptions(within(dialog).getByLabelText("Cambia modello"), "");
+    await waitFor(async () => {
+      const reverted = await api.getSession(ses.id);
+      expect(reverted.profile).toBeUndefined();
+    });
+  });
 });

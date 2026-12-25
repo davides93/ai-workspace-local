@@ -9,18 +9,26 @@ export function Dialog({
   children,
   footer,
   size = "md",
+  dismissible = true,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
   size?: "sm" | "md" | "lg";
+  /** Allow closing via the header close button, Escape key, or backdrop click (default: true). */
+  dismissible?: boolean;
 }) {
   return (
-    <ModalShell variant="dialog" title={title} onClose={onClose} className={`dialog-${size}`}>
+    <ModalShell variant="dialog" title={title} onClose={onClose} className={`dialog-${size}`} dismissible={dismissible}>
       <div className="overlay-head">
         <h2 className="grow">{title}</h2>
-        <IconButton aria-label={t("ui.chiudi")} icon="close" onClick={onClose} />
+        <IconButton
+          aria-label={t("ui.chiudi")}
+          icon="close"
+          onClick={dismissible ? onClose : undefined}
+          disabled={!dismissible}
+        />
       </div>
       <div className="overlay-body">{children}</div>
       {footer && <div className="overlay-foot">{footer}</div>}

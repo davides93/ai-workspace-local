@@ -71,39 +71,78 @@ describe("ToastHost", () => {
 
     expect(polite).toHaveAttribute("aria-live", "polite");
     expect(polite).toHaveAttribute("aria-atomic", "true");
+    expect(polite).toHaveClass("sr-only");
     expect(assertive).toHaveAttribute("aria-live", "assertive");
     expect(assertive).toHaveAttribute("aria-atomic", "true");
+    expect(assertive).toHaveClass("sr-only");
   });
 
-  it("renders non-clickable toast containers with focusable localized close buttons", async () => {
+  it("keeps interactive toast cards outside live regions and announces only plain toast text", async () => {
     const user = userEvent.setup();
     render(<ToastHost />);
+
+    const polite = screen.getByRole("status");
+    const assertive = screen.getByRole("alert");
 
     act(() => {
       toast("Operazione completata");
       toast("Connessione rifiutata", "crit");
     });
 
-    const polite = screen.getByRole("status");
-    const assertive = screen.getByRole("alert");
+    // Live regions announce only the plain toast text and contain zero focusable controls.
+    expect(polite).toHaveTextContent("Operazione completata");
+    expect(assertive).toHaveTextContent("Connessione rifiutata");
+    expect(within(polite).queryByRole("button")).toBeNull();
+    expect(within(assertive).queryByRole("button")).toBeNull();
+
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".toast"));
+    expect(cards).toHaveLength(2);
+    const politeCard = cards.find((el) => !el.classList.contains("crit")) as HTMLElement;
+    const critCard = cards.find((el) => el.classList.contains("crit")) as HTMLElement;
+    expect(polite.contains(politeCard)).toBe(false);
+    expect(assertive.contains(critCard)).toBe(false);
 
     // Clicking the toast text/container itself does not dismiss it.
-    await user.click(within(polite).getByText("Operazione completata"));
-    expect(within(polite).getByText("Operazione completata")).toBeInTheDocument();
+    await user.click(within(politeCard).getByText("Operazione completata"));
+    expect(within(politeCard).getByText("Operazione completata")).toBeInTheDocument();
 
     // Every toast has a focusable close button with localized accessible name.
-    const politeClose = within(polite).getByRole("button", { name: "Chiudi" });
-    const critClose = within(assertive).getByRole("button", { name: "Chiudi" });
+    const politeClose = within(politeCard).getByRole("button", { name: "Chiudi" });
+    const critClose = within(critCard).getByRole("button", { name: "Chiudi" });
 
     // Dismiss polite toast with Enter on close button.
     politeClose.focus();
     await user.keyboard("{Enter}");
-    expect(within(polite).queryByText("Operazione completata")).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".toast:not(.crit)")).toHaveLength(0);
+    expect(polite).toHaveTextContent("");
 
     // Dismiss critical toast with Space on close button.
     critClose.focus();
     await user.keyboard(" ");
-    expect(within(assertive).queryByText("Connessione rifiutata")).not.toBeInTheDocument();
+    expect(document.querySelectorAll(".toast.crit")).toHaveLength(0);
+    expect(assertive).toHaveTextContent("");
+  });
+
+  it("announces each new toast without re-reading older sibling toasts when one is dismissed", async () => {
+    const user = userEvent.setup();
+    render(<ToastHost />);
+    const polite = screen.getByRole("status");
+
+    act(() => toast("Prima notifica"));
+    expect(polite).toHaveTextContent("Prima notifica");
+
+    act(() => toast("Seconda notifica"));
+    expect(polite).toHaveTextContent("Seconda notifica");
+
+    // Dismiss the second toast while the first remains visible: the live region must NOT re-read "Prima notifica".
+    const secondCard = Array.from(document.querySelectorAll<HTMLElement>(".toast")).find((el) =>
+      el.textContent?.includes("Seconda notifica"),
+    ) as HTMLElement;
+    await user.click(within(secondCard).getByRole("button", { name: "Chiudi" }));
+
+    expect(document.querySelectorAll(".toast")).toHaveLength(1);
+    expect(polite).not.toHaveTextContent("Prima notifica");
+    expect(within(polite).queryByRole("button")).toBeNull();
   });
 
   it("dismisses a toast on Escape when focus is inside it and localizes the close button in English", async () => {
@@ -114,11 +153,14 @@ describe("ToastHost", () => {
     act(() => toast("Critical failure", "crit"));
 
     const assertive = screen.getByRole("alert");
-    const closeBtn = within(assertive).getByRole("button", { name: "Close" });
+    expect(assertive).toHaveTextContent("Critical failure");
+    const critCard = document.querySelector(".toast.crit") as HTMLElement;
+    const closeBtn = within(critCard).getByRole("button", { name: "Close" });
     closeBtn.focus();
     await user.keyboard("{Escape}");
 
-    expect(within(assertive).queryByText("Critical failure")).not.toBeInTheDocument();
+    expect(document.querySelector(".toast.crit")).toBeNull();
+    expect(assertive).toHaveTextContent("");
   });
 
   it("pauses auto-dismiss on hover or keyboard focus and resumes only when both end", () => {
@@ -126,29 +168,28 @@ describe("ToastHost", () => {
     render(<ToastHost />);
 
     act(() => toast("Messaggio temporaneo"));
-    const polite = screen.getByRole("status");
-    const toastEl = within(polite).getByText("Messaggio temporaneo").closest(".toast") as HTMLElement;
-    const closeBtn = within(polite).getByRole("button", { name: "Chiudi" });
+    const toastEl = document.querySelector(".toast") as HTMLElement;
+    const closeBtn = within(toastEl).getByRole("button", { name: "Chiudi" });
 
     // Advance 2000ms, then hover to pause.
     act(() => vi.advanceTimersByTime(2000));
     fireEvent.mouseEnter(toastEl);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(within(polite).getByText("Messaggio temporaneo")).toBeInTheDocument();
+    expect(document.querySelector(".toast")).toBeInTheDocument();
 
     // Focus close button while hovered, then mouseLeave: should stay paused because focus is still inside.
     fireEvent.focus(closeBtn);
     fireEvent.mouseLeave(toastEl);
     act(() => vi.advanceTimersByTime(10_000));
-    expect(within(polite).getByText("Messaggio temporaneo")).toBeInTheDocument();
+    expect(document.querySelector(".toast")).toBeInTheDocument();
 
     // Blur out of the toast: remaining ~1800ms resumes and dismisses the toast.
     fireEvent.blur(closeBtn, { relatedTarget: document.body });
     act(() => vi.advanceTimersByTime(1700));
-    expect(within(polite).getByText("Messaggio temporaneo")).toBeInTheDocument();
+    expect(document.querySelector(".toast")).toBeInTheDocument();
 
     act(() => vi.advanceTimersByTime(150));
-    expect(within(polite).queryByText("Messaggio temporaneo")).not.toBeInTheDocument();
+    expect(document.querySelector(".toast")).toBeNull();
   });
 
   it("portals into document.body outside #root and stays reachable while a Dialog is open", async () => {
@@ -182,14 +223,46 @@ describe("ToastHost", () => {
       expect(toastsContainer).not.toHaveAttribute("aria-hidden");
 
       const assertive = screen.getByRole("alert");
-      const closeBtn = within(assertive).getByRole("button", { name: "Chiudi" });
+      expect(assertive).toHaveTextContent("Errore durante il salvataggio");
+      const critCard = toastsContainer.querySelector(".toast.crit") as HTMLElement;
+      const closeBtn = within(critCard).getByRole("button", { name: "Chiudi" });
       closeBtn.focus();
       await user.keyboard("{Escape}");
 
-      expect(within(assertive).queryByText("Errore durante il salvataggio")).not.toBeInTheDocument();
+      expect(toastsContainer.querySelector(".toast.crit")).toBeNull();
       expect(onClose).not.toHaveBeenCalled();
     } finally {
       rootEl.remove();
     }
+  });
+
+  it("restores focus to the previously focused element when a focused toast is dismissed via Escape or close button", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <button type="button">Origine</button>
+        <ToastHost />
+      </>,
+    );
+
+    const origin = screen.getByRole("button", { name: "Origine" });
+
+    // Dismiss via Escape restores focus to Origine
+    act(() => toast("Notifica uno", "crit"));
+    origin.focus();
+    const closeOne = screen.getByRole("button", { name: "Chiudi" });
+    closeOne.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("Notifica uno")).toBeNull();
+    expect(document.activeElement).toBe(origin);
+
+    // Dismiss via close button restores focus to Origine
+    act(() => toast("Notifica due", "crit"));
+    origin.focus();
+    const closeTwo = screen.getByRole("button", { name: "Chiudi" });
+    closeTwo.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByText("Notifica due")).toBeNull();
+    expect(document.activeElement).toBe(origin);
   });
 });

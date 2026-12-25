@@ -11,7 +11,7 @@ import "../documents.css";
  * upload and remove files, track indexing progress, and try a search without leaving `/chat`.
  */
 export function DocumentsDrawer({ onClose }: { onClose: () => void }) {
-  const { collections, jobs, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
+  const { collections, jobs, local, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
 
   const askForEmbeddingModel = () => {
     seedComposer(t("documents.scarica_modello_embedding_prompt"));
@@ -33,8 +33,14 @@ export function DocumentsDrawer({ onClose }: { onClose: () => void }) {
           <div className="kb-drawer-stack">
             <CollectionList collections={list} selected={selectedId} onSelect={setWanted} />
             {selected && (
-              <section className="kb-drawer-main" aria-label={selected.name}>
-                <CollectionDetailPanel collection={selected} jobs={jobs} developer={false} showHeading={false} />
+              <section key={selected.id} className="kb-drawer-main" aria-label={selected.name}>
+                <CollectionDetailPanel
+                  collection={selected}
+                  jobs={jobs}
+                  local={local}
+                  developer={false}
+                  showHeading={false}
+                />
               </section>
             )}
           </div>
