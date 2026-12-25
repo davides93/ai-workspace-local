@@ -1,33 +1,24 @@
 import { useState } from "react";
 import { Link } from "../../app/router";
 import { useUiMode } from "../../app/useUiMode";
+import { t } from "../../shared/i18n";
 import { Button, Icon, QueryState } from "../../shared/ui";
-import { useKbCollections, useKbStatus, useKbSync } from "./api";
-import { AddDocuments } from "./components/AddDocuments";
+import { CollectionDetailPanel } from "./components/CollectionDetailPanel";
 import { CollectionList } from "./components/CollectionList";
-import { DocumentList } from "./components/DocumentList";
 import { RagSettingsDrawer } from "./components/RagSettingsDrawer";
-import { SearchBox } from "./components/SearchBox";
-import { coverageText, isRunning, keywordsOnlyBanner, pickCollection, runningJobs } from "./model/kb";
+import { isRunning, keywordsOnlyBanner } from "./model/kb";
+import { useDocumentsWorkspace } from "./useDocumentsWorkspace";
 import "./documents.css";
 
-import { t } from "../../shared/i18n";
 /**
  * `#/documents` — "Documenti": the local knowledge base. Collections of files the assistant can search, with
  * what is indexed, a box to try the search and (developer mode) a folder added by path.
  */
 export function DocumentsView() {
-  const collections = useKbCollections();
-  const status = useKbStatus();
+  const { collections, jobs, selectedId, selected, setWanted, keywordsOnly } = useDocumentsWorkspace();
   const [uiMode] = useUiMode();
-  const [wanted, setWanted] = useState<string | null>(null);
   const [ragOpen, setRagOpen] = useState(false);
-  useKbSync(runningJobs(status.data).length);
-  const selectedId = pickCollection(collections.data, wanted);
-  const selected = collections.data?.find((c) => c.id === selectedId);
-  const selectedRunning =
-    selected !== undefined && (status.data?.jobs ?? []).some((j) => j.collection_id === selected.id && isRunning(j));
-  const keywordsOnly = status.data !== undefined && !status.data.embedding_model;
+  const selectedRunning = selected !== undefined && jobs.some((j) => j.collection_id === selected.id && isRunning(j));
 
   return (
     <div className="kb">
@@ -55,23 +46,17 @@ export function DocumentsView() {
             <section className="kb-main">
               {selected ? (
                 <>
-                  <div className="kb-title">
-                    <div className="kb-title-row">
-                      <h2>{selected.name}</h2>
+                  <CollectionDetailPanel
+                    collection={selected}
+                    jobs={jobs}
+                    developer={uiMode === "developer"}
+                    showHeading
+                    headingAction={
                       <Button icon="sliders" size="sm" onClick={() => setRagOpen(true)}>
                         {t("documents.rag_settings")}
                       </Button>
-                    </div>
-                    {selected.description && <p className="muted text-sm">{selected.description}</p>}
-                    {coverageText(selected) && <p className="faint text-xs">{coverageText(selected)}</p>}
-                  </div>
-                  <AddDocuments
-                    collectionId={selected.id}
-                    jobs={status.data?.jobs ?? []}
-                    developer={uiMode === "developer"}
+                    }
                   />
-                  <DocumentList collectionId={selected.id} />
-                  <SearchBox collectionName={selected.name} topK={selected.top_k} />
                   {ragOpen && (
                     <RagSettingsDrawer
                       key={selected.id}

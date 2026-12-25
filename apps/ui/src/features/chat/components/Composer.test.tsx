@@ -264,6 +264,44 @@ function KnowledgeHarness({
   );
 }
 
+function ExternalOpenHarness({ collections = sampleCollections }: { collections?: KbCollection[] }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          setFocusTick((n) => n + 1);
+          setPickerOpen(true);
+        }}
+      >
+        Apri esterno
+      </button>
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder="Scrivi…"
+        focusKey={`session:${focusTick}`}
+        simple
+        knowledge={{
+          collections,
+          selected: [],
+          onToggle: () => {},
+          onRemove: () => {},
+          onManage: () => {},
+          pickerOpen,
+          onPickerOpenChange: setPickerOpen,
+        }}
+      />
+    </div>
+  );
+}
+
 describe("Composer knowledge picker accessibility", () => {
   it("moves focus to listbox when opened via folder button, places popover after composer box, and avoids nested buttons in options", async () => {
     const user = userEvent.setup();
@@ -409,6 +447,75 @@ describe("Composer knowledge picker accessibility", () => {
 
     await user.tab();
     expect(screen.getByRole("button", { name: "Fuori" })).toHaveFocus();
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+  });
+
+  it("moves focus into the listbox when pickerOpen turns true externally and ignores focusKey changes while open", async () => {
+    const user = userEvent.setup();
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(pointer: fine)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      const { unmount } = render(<ExternalOpenHarness />);
+      await user.click(screen.getByRole("button", { name: "Apri esterno" }));
+      const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+      expect(within(popover).getByRole("listbox", { name: "Scegli una raccolta" })).toHaveFocus();
+      unmount();
+
+      render(<ExternalOpenHarness collections={[]} />);
+      await user.click(screen.getByRole("button", { name: "Apri esterno" }));
+      const emptyPopover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+      expect(within(emptyPopover).getByRole("button", { name: "Gestisci documenti" })).toHaveFocus();
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("closes the popover on Shift+Tab from the listbox into the composer box", async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHarness />);
+
+    await user.click(screen.getByRole("button", { name: "Allega documenti" }));
+    const popover = screen.getByRole("dialog", { name: "Scegli una raccolta" });
+    const listbox = within(popover).getByRole("listbox", { name: "Scegli una raccolta" });
+    expect(listbox).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Messaggio" })).toHaveFocus();
+  });
+
+  it("closes the popover when clicking the folder button while already open", async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHarness />);
+
+    const folderBtn = screen.getByRole("button", { name: "Allega documenti" });
+    await user.click(folderBtn);
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+
+    await user.click(folderBtn);
+    expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
+  });
+
+  it("closes the # combobox popover when focus leaves textarea to another composer control", async () => {
+    const user = userEvent.setup();
+    render(<KnowledgeHarness />);
+
+    const textarea = screen.getByRole("textbox", { name: "Messaggio" });
+    await user.type(textarea, "#");
+    expect(screen.getByRole("dialog", { name: "Scegli una raccolta" })).toBeInTheDocument();
+
+    await user.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Allega documenti" })).toHaveFocus();
     expect(screen.queryByRole("dialog", { name: "Scegli una raccolta" })).toBeNull();
   });
 });
