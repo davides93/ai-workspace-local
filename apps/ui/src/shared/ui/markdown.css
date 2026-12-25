@@ -109,12 +109,15 @@
 .md .codeblock {
   background: var(--code-bg);
 }
+.md .codeblock .codeblock-scroll {
+  max-height: 28rem;
+}
 .md .codeblock pre {
   border: 0;
   border-radius: 0;
   background: transparent;
   padding: var(--space-3);
-  max-height: 28rem;
+  overflow: visible;
 }
 .md .codeblock-head {
   padding-block: var(--space-1);

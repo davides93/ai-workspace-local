@@ -557,4 +557,70 @@ describe("ConversationOptions", () => {
     expect(screen.getByTestId("conv-model-section")).toBeInTheDocument();
     expect(document.getElementById("ws-opt-model")).toBeNull();
   });
+
+  it("links all Select controls and the voice toggle button to their helper hints via aria-describedby", () => {
+    setLanguageSetting("en");
+    const secondProfile: InferenceProfile = {
+      ...PROFILE,
+      id: "fast",
+      name: "Fast model",
+    };
+
+    renderIn(
+      <ConversationOptions
+        session={SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        models={[PROFILE, secondProfile]}
+        onChooseProfile={vi.fn()}
+        onChooseMode={vi.fn()}
+        routing={{
+          workspaceDefault: "local_only",
+          ceiling: null,
+          onChange: vi.fn(),
+        }}
+        thinking={{ value: "auto", onChange: vi.fn() }}
+        webSearch={{ value: "auto", onChange: vi.fn() }}
+        voice={{
+          status: undefined,
+          supported: true,
+          available: true,
+          dictation: "off",
+          convo: "off",
+          level: 0,
+          waitingApproval: false,
+          toggleDictation: () => undefined,
+          toggleConvo: vi.fn(),
+          stopConvo: vi.fn(),
+        }}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const selectIds = [
+      "ws-opt-model",
+      "ws-opt-routing",
+      "ws-opt-mode",
+      "ws-opt-thinking",
+      "ws-opt-web-search",
+    ] as const;
+
+    for (const id of selectIds) {
+      const select = document.getElementById(id) as HTMLSelectElement;
+      expect(select).not.toBeNull();
+      const field = select.closest(".field");
+      expect(field).not.toBeNull();
+      const label = field?.querySelector(`label[for="${id}"]`);
+      expect(label).toHaveClass("eyebrow");
+      const hint = field?.querySelector(".hint");
+      expect(hint?.id).toBeTruthy();
+      expect(select).toHaveAttribute("aria-describedby", hint!.id);
+    }
+
+    const voiceBtn = screen.getByRole("button", { name: t("chat.opz_voce_avvia") });
+    const voiceHint = screen.getByText(t("chat.opz_voce_hint"));
+    expect(voiceHint.id).toBeTruthy();
+    expect(voiceBtn).toHaveAttribute("aria-describedby", voiceHint.id);
+  });
 });

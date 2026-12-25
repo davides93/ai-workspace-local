@@ -1334,7 +1334,7 @@ table.data td.table-empty {
   padding: 0;
   margin-bottom: var(--space-1);
 }
-.field label,
+.field label:not(.eyebrow),
 .field-label {
   font-size: var(--fs-sm);
   font-weight: 600;
@@ -1736,14 +1736,20 @@ textarea.input {
   flex: none;
   margin-top: 1px;
 }
+.codeblock-scroll {
+  overflow: auto;
+}
 .codeblock pre {
   margin: 0;
   padding: 10px 12px;
-  overflow-x: auto;
   font-size: 0.78rem;
   line-height: 1.5;
 }
-.codeblock pre:focus-visible {
+/* A <pre> placed straight in a code block, without ScrollRegion (tool arguments and results), scrolls by itself. */
+.codeblock > pre {
+  overflow: auto;
+}
+.codeblock > pre:focus-visible {
   outline: var(--focus-width) solid var(--accent);
   outline-offset: var(--focus-offset-inset);
   box-shadow: var(--focus-ring-inset);
