@@ -140,4 +140,5 @@ export const shellIt = {
   "shell.palette_hint_open_message": "Apri al messaggio",
   "shell.palette_hint_close": "Chiudi",
   "shell.cerca_chat_sezioni_comandi": "Cerca chat, sezioni o comandi…",
+  "shell.parte_non_caricata": "Parte dell'app non caricata.",
 } as const;

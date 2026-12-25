@@ -437,6 +437,18 @@ button.rail-update {
   margin-left: auto;
   flex: none;
 }
+.overlay-failed {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  left: 12px;
+  right: 12px;
+  margin-inline: auto;
+  max-width: 560px;
+  z-index: var(--z-toast);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow);
+}
 
 /* Phone: rail → bottom tab bar */
 .tabbar {

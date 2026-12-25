@@ -141,4 +141,5 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
   "shell.palette_hint_open_message": "Open at message",
   "shell.palette_hint_close": "Close",
   "shell.cerca_chat_sezioni_comandi": "Search chats, sections, or commands…",
+  "shell.parte_non_caricata": "Part of the app didn't load.",
 } as const;
