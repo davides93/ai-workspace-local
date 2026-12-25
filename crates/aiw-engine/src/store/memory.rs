@@ -245,6 +245,22 @@ impl Store {
         Ok(())
     }
 
+    /// Stores embedding vectors for multiple memories in a single transaction.
+    pub fn memory_set_embeddings(&self, model: &str, items: &[(String, Vec<f32>)]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(db)?;
+        {
+            let mut st = tx.prepare("UPDATE memories SET embedding = ?2, embedding_model = ?3 WHERE id = ?1").map_err(db)?;
+            for (id, vector) in items {
+                st.execute(params![id, f32_to_blob(vector), model]).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
     /// `(id, text)` of what still needs a vector for `model`: no vector, or one of another model.
     pub fn memory_missing_embeddings(&self, model: &str, limit: usize) -> Result<Vec<(String, String)>> {
         let conn = self.conn.lock().unwrap();
@@ -255,6 +271,21 @@ impl Store {
             )
             .map_err(db)?;
         let rows = st.query_map(params![model, limit as i64], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
+    }
+
+    /// Keyset-paginated `(seq, id, text)` of memories after `after_seq` that still need a vector for
+    /// `model`, ordered by primary key `seq` so SQLite seeks directly without a temp B-tree sort.
+    pub fn memory_missing_embeddings_after(&self, model: &str, after_seq: i64, limit: usize) -> Result<Vec<(i64, String, String)>> {
+        let conn = self.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT seq, id, text FROM memories
+                 WHERE status != 'forgotten' AND (embedding IS NULL OR embedding_model IS NOT ?1) AND seq > ?2
+                 ORDER BY seq LIMIT ?3",
+            )
+            .map_err(db)?;
+        let rows = st.query_map(params![model, after_seq, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(db)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db)
     }
 
@@ -593,5 +624,68 @@ mod tests {
         let plan: Vec<String> = st.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect();
         assert!(plan.iter().any(|l| l.contains("INTEGER PRIMARY KEY")), "expected INTEGER PRIMARY KEY seek, got: {plan:?}");
         assert!(!plan.iter().any(|l| l.contains("TEMP B-TREE")), "unexpected TEMP B-TREE sort in keyset scan: {plan:?}");
+    }
+
+    #[test]
+    fn memory_set_embeddings_batches_in_one_tx_and_missing_after_advances_monotonically() {
+        use std::sync::{Arc, Mutex};
+        let s = Store::in_memory().unwrap();
+        for i in 0..5usize {
+            let mut m = mem(&format!("k_{i}"), &format!("nota {i}"));
+            if i == 2 {
+                m.status = "forgotten".into();
+            }
+            s.memory_insert(&m).unwrap();
+        }
+        // Row k_3 already embedded for m1, row k_4 embedded for another model m0.
+        s.memory_set_embedding("k_3", "m1", &[9.0, 9.0]).unwrap();
+        s.memory_set_embedding("k_4", "m0", &[8.0, 8.0]).unwrap();
+
+        // Keyset pagination advances monotonically by seq and skips forgotten + already-embedded rows.
+        let page1 = s.memory_missing_embeddings_after("m1", 0, 2).unwrap();
+        assert_eq!(page1.len(), 2);
+        assert_eq!(page1.iter().map(|(_, id, _)| id.as_str()).collect::<Vec<_>>(), ["k_0", "k_1"]);
+        assert!(page1[0].0 < page1[1].0);
+
+        let page2 = s.memory_missing_embeddings_after("m1", page1.last().unwrap().0, 2).unwrap();
+        assert_eq!(page2.len(), 1);
+        assert_eq!(page2[0].1, "k_4");
+        assert!(page2[0].0 > page1[1].0);
+
+        let page3 = s.memory_missing_embeddings_after("m1", page2.last().unwrap().0, 2).unwrap();
+        assert!(page3.is_empty());
+
+        // Empty batch is a no-op; non-empty batch writes atomically in one COMMIT.
+        let log = Arc::new(Mutex::new(Vec::new()));
+        s.trace_sql(Some(log.clone()));
+        s.memory_set_embeddings("m1", &[]).unwrap();
+        assert!(log.lock().unwrap().is_empty(), "empty batch should execute zero SQL statements");
+
+        let batch = vec![("k_0".to_string(), vec![1.0, 0.0]), ("k_1".to_string(), vec![0.0, 1.0]), ("k_4".to_string(), vec![0.5, 0.5])];
+        s.memory_set_embeddings("m1", &batch).unwrap();
+        {
+            let stmts = log.lock().unwrap();
+            let commits = stmts.iter().filter(|q| q.eq_ignore_ascii_case("COMMIT")).count();
+            assert_eq!(commits, 1, "expected a single COMMIT for the batch, got: {stmts:?}");
+        }
+        s.trace_sql(None);
+
+        assert!(s.memory_missing_embeddings_after("m1", 0, 10).unwrap().is_empty());
+        let mut stored = 0;
+        s.memory_scan_embeddings(&MemoryFilter::default(), "m1", |_, _| stored += 1).unwrap();
+        assert_eq!(stored, 4);
+
+        // Verify EXPLAIN QUERY PLAN uses INTEGER PRIMARY KEY and has no TEMP B-TREE sort.
+        let conn = s.conn.lock().unwrap();
+        let mut st = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT seq, id, text FROM memories
+                 WHERE status != 'forgotten' AND (embedding IS NULL OR embedding_model IS NOT 'm1') AND seq > 0
+                 ORDER BY seq LIMIT 16",
+            )
+            .unwrap();
+        let plan: Vec<String> = st.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect();
+        assert!(plan.iter().any(|l| l.contains("INTEGER PRIMARY KEY")), "expected INTEGER PRIMARY KEY seek, got: {plan:?}");
+        assert!(!plan.iter().any(|l| l.contains("TEMP B-TREE")), "unexpected TEMP B-TREE sort: {plan:?}");
     }
 }

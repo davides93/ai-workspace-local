@@ -56,5 +56,8 @@ export function useAttachments() {
   /** Puts back the files of a message that could not be sent, before anything chosen since. */
   const restore = useCallback((back: PendingFile[]) => setFiles(addWithLimits(back, latest.current).files), [setFiles]);
 
-  return { files, add, addWebpage, remove, clear, restore };
+  /** The files as they are now, also before the next render. */
+  const peek = useCallback(() => latest.current, []);
+
+  return { files, add, addWebpage, remove, clear, restore, peek };
 }

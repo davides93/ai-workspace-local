@@ -73,6 +73,51 @@ describe("App shell: simple interface", () => {
     expect(within(nav).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "false");
     expect(location.hash).toMatch(/^#\/chat/);
   });
+
+  it("shows the Menu button with proposal badge in the left rail on every Simple route and opens MoreSheet from Home and Settings", async () => {
+    const api = new MockTransport();
+    vi.spyOn(api, "proposals").mockResolvedValue([
+      {
+        id: "p1",
+        kind: "proposal",
+        source: "heartbeat",
+        title: "Proposta 1",
+        noticed: "Nota 1",
+        instruction: "Azione 1",
+        agent_id: "operator",
+        status: "open",
+        created_at: "2026-12-14T12:00:00.000Z",
+        expires_at: "2026-12-15T12:00:00.000Z",
+      },
+      {
+        id: "p2",
+        kind: "proposal",
+        source: "heartbeat",
+        title: "Proposta 2",
+        noticed: "Nota 2",
+        instruction: "Azione 2",
+        agent_id: "operator",
+        status: "open",
+        created_at: "2026-12-14T12:00:00.000Z",
+        expires_at: "2026-12-15T12:00:00.000Z",
+      },
+    ]);
+
+    for (const route of ["/", "/chat", "/agents", "/models/explore", "/settings"]) {
+      const { user, unmount } = await renderApp({ route, mode: "simple", api });
+      const nav = screen.getByRole("navigation", { name: "Sezioni" });
+      const menuBtn = await within(nav).findByRole("button", { name: "Altro 2 proposte in attesa" });
+      expect(menuBtn).toHaveAttribute("aria-haspopup", "dialog");
+      expect(nav.querySelector(".rail-menu-wrap .nav-badge")).toHaveTextContent("2");
+      if (route === "/" || route === "/settings") {
+        await user.click(menuBtn);
+        expect(await screen.findByRole("dialog", { name: "Altro" })).toBeInTheDocument();
+        await user.keyboard("{Escape}");
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      }
+      unmount();
+    }
+  });
 });
 
 describe("App shell: Developer interface", () => {
@@ -103,6 +148,46 @@ describe("App shell: Developer interface", () => {
     const nav2 = screen.getByRole("navigation", { name: "Sezioni" });
     expect(within(nav2).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "true");
     localStorage.removeItem("aiw.rail.groups");
+  });
+
+  it("renders distinct group icons, route counts, and a hover/focus flyout tooltip on Developer group toggles without showing the Simple Menu button", async () => {
+    localStorage.removeItem("aiw.rail.groups");
+    const { user } = await renderApp({ route: "/", mode: "developer" });
+    const nav = screen.getByRole("navigation", { name: "Sezioni" });
+
+    // Developer mode does not render the Simple-mode Menu button in the rail.
+    expect(nav.querySelector(".rail-menu-wrap")).toBeNull();
+
+    const workToggle = within(nav).getByRole("button", { name: /^Lavoro/ });
+    const capToggle = within(nav).getByRole("button", { name: /^Capacità/ });
+    const infToggle = within(nav).getByRole("button", { name: /^Inferenza/ });
+    const ctrlToggle = within(nav).getByRole("button", { name: /^Controllo/ });
+
+    // Every group toggle has a distinct SVG icon path, and collapsed groups show their route count.
+    const toggles = [workToggle, capToggle, infToggle, ctrlToggle];
+    const iconPaths = toggles.map((btn) => btn.querySelector(".nav-group-icon path")?.getAttribute("d"));
+    expect(iconPaths.every((d) => typeof d === "string" && d.length > 0)).toBe(true);
+    expect(new Set(iconPaths).size).toBe(toggles.length);
+    expect(workToggle.querySelector(".nav-group-count")?.textContent).toBe("9");
+    expect(capToggle.querySelector(".nav-group-count")?.textContent).toBe("2");
+    expect(infToggle.querySelector(".nav-group-count")?.textContent).toBe("4");
+
+    // Hovering or focusing a group toggle shows the flyout tooltip label and Escape dismisses it.
+    act(() => {
+      infToggle.focus();
+    });
+    const tooltip = nav.querySelector(".rail-group-tooltip");
+    expect(tooltip).not.toBeNull();
+    expect(tooltip).toHaveTextContent("Inferenza");
+    expect(tooltip).toHaveAttribute("aria-hidden", "true");
+
+    await user.keyboard("{Escape}");
+    expect(nav.querySelector(".rail-group-tooltip")).toBeNull();
+
+    await user.hover(capToggle);
+    expect(nav.querySelector(".rail-group-tooltip")).toHaveTextContent("Capacità");
+    await user.unhover(capToggle);
+    expect(nav.querySelector(".rail-group-tooltip")).toBeNull();
   });
 
   it("auto-expands the parent group when navigating directly to /runtimes or /workflows", async () => {

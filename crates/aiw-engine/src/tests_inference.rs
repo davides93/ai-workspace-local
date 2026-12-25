@@ -22,6 +22,8 @@ fn phone(os: &str) -> DeviceProfile {
             name: "SoC".into(),
             vendor: None,
             memory_mb: None,
+            memory_used_mb: None,
+            memory_free_mb: None,
             driver: None,
             details: None,
         }],

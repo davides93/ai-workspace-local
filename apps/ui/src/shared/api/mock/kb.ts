@@ -10,6 +10,10 @@ import type {
   KbSearchBody,
   KbSearchResult,
   KbStatus,
+  KbWatchedFolder,
+  KbWatchedFolderAddResult,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
 } from "../types";
 import { tokenize } from "./memories";
 
@@ -111,6 +115,24 @@ const docs: Doc[] = [
 
 export const jobs: KbJob[] = [];
 
+const watchedFolders: KbWatchedFolder[] = [
+  {
+    id: "kbf_demo_casa",
+    collection_id: "kbk_demo_casa",
+    path: "/home/name/Documents/Casa",
+    auto_sync: true,
+    interval_secs: 300,
+    last_synced_at: iso(2),
+    last_status: "ok",
+    file_count: 3,
+    created_at: iso(3900),
+  },
+];
+
+const WATCH_MIN_SECS = 60;
+const WATCH_MAX_SECS = 86_400;
+const WATCH_DEFAULT_SECS = 300;
+
 const clone = <T>(v: T): T => structuredClone(v);
 
 function counts(colId: string): Pick<KbCollection, "documents" | "chunks" | "embedded_chunks"> {
@@ -179,6 +201,8 @@ export function deleteCollection(key: string) {
   const c = find(key);
   collections.splice(collections.indexOf(c), 1);
   for (let i = docs.length - 1; i >= 0; i--) if (docs[i].collection_id === c.id) docs.splice(i, 1);
+  for (let i = watchedFolders.length - 1; i >= 0; i--)
+    if (watchedFolders[i].collection_id === c.id) watchedFolders.splice(i, 1);
   for (const j of jobs) if (j.collection_id === c.id && j.state === "running") j.state = "cancelled";
 }
 
@@ -439,7 +463,130 @@ export function cancelJob(jobId: string) {
 }
 
 export function status(): KbStatus {
-  return clone({ jobs: jobs.slice(0, 10) });
+  return clone({ jobs: jobs.slice(0, 10), local: true });
+}
+
+function validateWatchInterval(secs: number): number {
+  if (!Number.isFinite(secs) || secs < WATCH_MIN_SECS || secs > WATCH_MAX_SECS) {
+    throw new ApiError(
+      400,
+      `L'intervallo di sincronizzazione deve essere compreso tra ${WATCH_MIN_SECS} e ${WATCH_MAX_SECS} secondi.`,
+    );
+  }
+  return Math.round(secs);
+}
+
+function validateAbsPath(raw: string): string {
+  const path = raw.trim();
+  if (!path) throw new ApiError(400, "Indica il percorso di una cartella.");
+  if (!path.startsWith("/") && !path.startsWith("~") && !/^[A-Za-z]:[\\/]/.test(path)) {
+    throw new ApiError(
+      400,
+      `«${path}» non è un percorso assoluto: scrivilo per intero, ad esempio /home/nome/Documenti.`,
+    );
+  }
+  const trimmed = path.replace(/[\\/]+$/, "");
+  return trimmed || path;
+}
+
+export function listWatchedFolders(key: string): KbWatchedFolder[] {
+  const c = find(key);
+  return clone(watchedFolders.filter((f) => f.collection_id === c.id));
+}
+
+export function addWatchedFolder(key: string, body: KbWatchedFolderCreate): KbWatchedFolderAddResult {
+  const c = find(key);
+  const root = validateAbsPath(body.path);
+  const auto_sync = body.auto_sync ?? true;
+  const interval_secs = validateWatchInterval(body.interval_secs ?? WATCH_DEFAULT_SECS);
+  const existing = watchedFolders.find((f) => f.collection_id === c.id && f.path === root);
+  let folder: KbWatchedFolder;
+  if (existing) {
+    existing.auto_sync = auto_sync;
+    existing.interval_secs = interval_secs;
+    folder = existing;
+  } else {
+    folder = {
+      id: id("kbf"),
+      collection_id: c.id,
+      path: root,
+      auto_sync,
+      interval_secs,
+      file_count: 0,
+      created_at: new Date().toISOString(),
+    };
+    watchedFolders.push(folder);
+  }
+  const { job } = syncWatchedFolder(folder.id);
+  return { folder: clone(folder), job };
+}
+
+export function updateWatchedFolder(folderId: string, patch: KbWatchedFolderPatch): KbWatchedFolder {
+  const f = watchedFolders.find((x) => x.id === folderId);
+  if (!f) throw new ApiError(404, `La cartella collegata ${folderId} non esiste.`);
+  if (patch.auto_sync !== undefined) f.auto_sync = patch.auto_sync;
+  if (patch.interval_secs !== undefined) f.interval_secs = validateWatchInterval(patch.interval_secs);
+  return clone(f);
+}
+
+export function deleteWatchedFolder(folderId: string) {
+  const i = watchedFolders.findIndex((x) => x.id === folderId);
+  if (i < 0) throw new ApiError(404, `La cartella collegata ${folderId} non esiste.`);
+  watchedFolders.splice(i, 1);
+}
+
+export function syncWatchedFolder(folderId: string): { job: KbJob } {
+  const f = watchedFolders.find((x) => x.id === folderId);
+  if (!f) throw new ApiError(404, `La cartella collegata ${folderId} non esiste.`);
+  const base = f.path.replace(/[\\/]+$/, "");
+  const items: Item[] = [
+    {
+      name: "appunti.md",
+      source: `${base}/appunti.md`,
+      mime: "text/markdown",
+      size: 900,
+      text: "# Appunti\n\nIdee per il progetto: raccogliere i documenti in una cartella e chiedere all'assistente di cercare tra le note.",
+    },
+    {
+      name: "elenco.txt",
+      source: `${base}/elenco.txt`,
+      mime: "text/plain",
+      size: 400,
+      text: "Elenco della spesa e delle cose da fare questa settimana: pane, latte, chiamare l'idraulico.",
+    },
+  ];
+  const job = newJob(f.collection_id, items.length);
+  job.folder_id = f.id;
+  jobs.unshift(job);
+  f.last_error = undefined;
+  setTimeout(() => {
+    if (job.state !== "running") return;
+    for (const it of items) {
+      const hash = sha(it.text ?? it.name);
+      const same = docs.find((d) => d.collection_id === f.collection_id && d.sha256 === hash);
+      if (same) {
+        job.unchanged++;
+      } else {
+        const old = docs.find((d) => d.collection_id === f.collection_id && d.source === it.source);
+        if (old) {
+          docs.splice(docs.indexOf(old), 1);
+          job.replaced++;
+        } else job.added++;
+        const texts = chunk(it.text ?? "");
+        const d = doc(f.collection_id, it.name, it.source, it.size, 0, texts);
+        d.sha256 = hash;
+        docs.unshift(d);
+      }
+      job.done++;
+    }
+    job.current = undefined;
+    job.state = "done";
+    f.last_status = "ok";
+    f.last_error = undefined;
+    f.last_synced_at = new Date().toISOString();
+    f.file_count = Math.max(f.file_count, items.length);
+  }, 700);
+  return { job: clone(job) };
 }
 
 export function search(body: KbSearchBody): KbSearchResult {

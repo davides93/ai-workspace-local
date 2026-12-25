@@ -17,6 +17,10 @@ export const shellIt = {
   "shell.dispositivo_corrente_2": "Dispositivo corrente: {p}",
   "shell.rilevamento": "Rilevamento…",
   "shell.ram": "{accel} · RAM {mem}",
+  "shell.vram": "VRAM",
+  "shell.ram_label": "RAM",
+  "shell.vram_usage": "Uso VRAM",
+  "shell.ram_usage": "Uso RAM",
   "shell.questa_pagina_non_si_e": "Questa pagina non si è caricata",
   "shell.interrompe_run_addestramenti_runtime_gestiti":
     "Interrompe run, workflow, addestramenti, conferme in attesa, canali collegati, automazione proattiva, runtime gestiti e browser",
@@ -113,6 +117,9 @@ export const shellIt = {
     "La modalità effettiva limita il routing a «{mode}»: le opzioni più permissive sono disattivate.",
   "shell.routing_privacy_locked":
     "La modalità privacy «Solo locale» è attiva: il routing verso il cloud è bloccato su Solo locale in chat, gateway, controlli proattivi e workflow. {link}",
+  "shell.routing_cloud_disabled_notice":
+    "I modelli cloud sono disattivati nelle impostazioni di privacy, quindi il routing cloud è bloccato su Solo sul dispositivo.",
+  "shell.routing_allow_cloud_models": "Consenti modelli cloud",
   "shell.routing_remote_unconfigured":
     "Nessun modello cloud è collegato. Aggiungine uno in modalità Sviluppatore per usare l'escalation verso il cloud.",
   "shell.cmd_new_temporary_session": "Nuova chat temporanea",
@@ -126,4 +133,11 @@ export const shellIt = {
   "shell.backend_non_raggiungibile": "Backend non raggiungibile",
   "shell.errore_inatteso_workspace": "Si è verificato un errore nel workspace",
   "shell.ricarica": "Ricarica",
+  "shell.palette_chats": "Chat",
+  "shell.palette_matches_count": "{n} corrispondenze",
+  "shell.palette_hint_navigate": "Naviga",
+  "shell.palette_hint_open": "Apri",
+  "shell.palette_hint_open_message": "Apri al messaggio",
+  "shell.palette_hint_close": "Chiudi",
+  "shell.cerca_chat_sezioni_comandi": "Cerca chat, sezioni o comandi…",
 } as const;

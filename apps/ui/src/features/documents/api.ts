@@ -1,7 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useApi } from "../../shared/api/context";
-import type { KbCollectionCreate, KbJob, KbSearchBody } from "../../shared/api/types";
+import type {
+  KbCollectionCreate,
+  KbJob,
+  KbSearchBody,
+  KbWatchedFolderCreate,
+  KbWatchedFolderPatch,
+} from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { blobToBase64 } from "../../shared/lib/base64";
 import { toast } from "../../shared/lib/toast";
@@ -134,4 +140,57 @@ export function useCancelJob() {
 export function useKbSearch() {
   const api = useApi();
   return useMutation({ mutationFn: (b: KbSearchBody) => api.kbSearch(b) });
+}
+
+export function useKbWatchedFolders(collectionId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: qk.kb.folders(collectionId ?? ""),
+    queryFn: () => api.kbWatchedFolders(collectionId!),
+    enabled: collectionId !== null,
+  });
+}
+
+export function useAddWatchedFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { collectionId: string; body: KbWatchedFolderCreate }) =>
+      api.addKbWatchedFolder(v.collectionId, v.body),
+    onSuccess: () => void refresh(qc),
+    onSettled: () => void qc.invalidateQueries({ queryKey: qk.kb.status() }),
+  });
+}
+
+export function useUpdateWatchedFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; patch: KbWatchedFolderPatch }) => api.updateKbWatchedFolder(v.id, v.patch),
+    onSuccess: () => void refresh(qc),
+  });
+}
+
+export function useDeleteWatchedFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteKbWatchedFolder(id),
+    onSuccess: () => {
+      toast(t("documents.cartella_scollegata"));
+      void refresh(qc);
+    },
+  });
+}
+
+export function useSyncWatchedFolder() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.syncKbWatchedFolder(id),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: qk.kb.status() });
+      void refresh(qc);
+    },
+  });
 }
