@@ -485,16 +485,6 @@ impl Store {
         self.documents_where("d.collection_id = ?", &[collection_id])
     }
 
-    /// The document of a collection with this content, if any.
-    pub fn kb_document_by_hash(&self, collection_id: &str, sha256: &str) -> Result<Option<KbDocument>> {
-        self.document_where_one("d.collection_id = ? AND d.sha256 = ?", &[collection_id, sha256])
-    }
-
-    /// The document of a collection that came from this path, if any.
-    pub fn kb_document_by_source(&self, collection_id: &str, source: &str) -> Result<Option<KbDocument>> {
-        self.document_where_one("d.collection_id = ? AND d.source = ?", &[collection_id, source])
-    }
-
     /// Commits a batch of prepared documents in a single SQLite transaction.
     ///
     /// Deduplication by `(collection_id, sha256)` and replacement by `(collection_id, source)`
