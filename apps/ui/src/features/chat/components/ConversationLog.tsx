@@ -1,4 +1,4 @@
-import { forwardRef, type ReactNode, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { isUnauthorized } from "../../../shared/lib/errors";
@@ -51,6 +51,7 @@ interface Props {
   onSwitchVersion?: (messageId: string, versionId: string) => void;
   /** Something that belongs to the conversation after its last row (a proposal waiting for an answer). */
   footer?: ReactNode;
+  ref?: Ref<ConversationLogHandle>;
 }
 
 /**
@@ -58,30 +59,28 @@ interface Props {
  * there; otherwise a "Nuovi messaggi" pill appears. Announces nothing token by token: the live
  * region of the view tells when a reply starts and ends.
  */
-export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function ConversationLog(
-  {
-    items,
-    state,
-    onRetry,
-    busy,
-    respondingId,
-    onRespond,
-    onAction,
-    notice,
-    empty,
-    sessionKey,
-    targetMessageId,
-    feedback,
-    onBranch,
-    onSelectCitation,
-    onEdit,
-    onRegenerate,
-    versions,
-    onSwitchVersion,
-    footer,
-  },
+export function ConversationLog({
+  items,
+  state,
+  onRetry,
+  busy,
+  respondingId,
+  onRespond,
+  onAction,
+  notice,
+  empty,
+  sessionKey,
+  targetMessageId,
+  feedback,
+  onBranch,
+  onSelectCitation,
+  onEdit,
+  onRegenerate,
+  versions,
+  onSwitchVersion,
+  footer,
   ref,
-) {
+}: Props) {
   const { lost } = useConnection();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -199,4 +198,4 @@ export const ConversationLog = forwardRef<ConversationLogHandle, Props>(function
       )}
     </div>
   );
-});
+}
