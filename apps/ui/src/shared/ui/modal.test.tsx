@@ -157,6 +157,36 @@ function InlineModal({
   );
 }
 
+function StackedPopupDemo({ onSheetClose }: { onSheetClose: () => void }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useModal(menuRef, () => setMenuOpen(false), {
+    enabled: menuOpen,
+    isolateBackground: false,
+    autoFocus: false,
+    trapFocus: false,
+    fallbackFocus: () => triggerRef.current,
+  });
+  return (
+    <Sheet title="Opzioni" onClose={onSheetClose}>
+      <button ref={triggerRef} type="button" onClick={() => setMenuOpen(true)}>
+        Esporta
+      </button>
+      {menuOpen && (
+        <div ref={menuRef} role="menu">
+          <button type="button" role="menuitem" tabIndex={-1}>
+            JSON
+          </button>
+          <button type="button" role="menuitem" tabIndex={-1}>
+            Markdown
+          </button>
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
 describe("ModalShell and useModal", () => {
   let rootEl: HTMLDivElement;
 
@@ -363,5 +393,38 @@ describe("ModalShell and useModal", () => {
     fireEvent.click(shellOpener);
     fireEvent.keyDown(document, { key: "Escape" });
     expect(document.activeElement).not.toBe(shellOpener);
+  });
+
+  it("lets a stacked non-isolating, non-trapping popup consume Escape without closing Sheet and skips Tab trapping", () => {
+    const onSheetClose = vi.fn();
+
+    render(<StackedPopupDemo onSheetClose={onSheetClose} />, { container: rootEl });
+    const sheetOverlay = document.querySelector(".overlay-sheet") as HTMLElement;
+    const trigger = screen.getByRole("button", { name: "Esporta" });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const firstItem = screen.getByRole("menuitem", { name: "JSON" });
+    firstItem.focus();
+
+    // The non-isolating popup keeps the underlying Sheet interactive.
+    expect(sheetOverlay.inert).toBe(false);
+    expect(sheetOverlay).not.toHaveAttribute("aria-hidden");
+
+    // Tab is NOT trapped or prevented by useModal when trapFocus is false.
+    const tabEvent = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    firstItem.dispatchEvent(tabEvent);
+    expect(tabEvent.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(firstItem);
+
+    // First Escape closes only the popup and restores focus to the trigger.
+    fireEvent.keyDown(firstItem, { key: "Escape", bubbles: true });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(onSheetClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+
+    // Second Escape closes the Sheet.
+    fireEvent.keyDown(trigger, { key: "Escape", bubbles: true });
+    expect(onSheetClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -51,7 +51,6 @@ function applyToDocument(l: Locale): void {
 
 /** The language the interface is shown in right now. */
 export const getLocale = (): Locale => current;
-export const getLanguageSetting = (): LanguageSetting => setting;
 
 let switchSeq = 0;
 

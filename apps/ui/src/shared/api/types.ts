@@ -12,8 +12,24 @@ export interface Accelerator {
   name: string;
   vendor?: string;
   memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
   driver?: string;
   details?: string;
+}
+
+export interface AcceleratorMemory {
+  kind: AcceleratorKind;
+  name: string;
+  memory_mb?: number;
+  memory_used_mb?: number;
+  memory_free_mb?: number;
+}
+
+export interface SystemTelemetry {
+  memory_mb: number;
+  available_memory_mb: number;
+  accelerators: AcceleratorMemory[];
 }
 
 export type DeviceTier = "xs" | "s" | "m" | "l" | "xl";
@@ -221,6 +237,8 @@ export interface TtsStatus {
   engine: "system" | "piper" | "openai";
   /** A neural engine can speak. */
   neural: boolean;
+  /** True when the resolved active neural TTS backend targets a non-loopback (remote) host. */
+  remote: boolean;
   backend: string | null;
   /** Why a neural engine is not available, or what to do to enable it. */
   detail: string | null;
@@ -1849,6 +1867,7 @@ export interface ConfigView {
   layers: ConfigLayer[];
   effective: Record<string, unknown>;
   schema: SettingsSchema;
+  ignored_workspace_keys?: string[];
 }
 
 export interface AuditEntry {

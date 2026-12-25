@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { groupLabel, hasNavigation, navGroups, routeLabel, visibleRoutes, visibleTabRoutes } from "./navigation";
 import { resolveRoute } from "./router";
-import { GROUPS, ROUTES, routeById } from "./routes";
+import { type AppRoute, GROUPS, ROUTES, type RouteId } from "./routes";
 
 const ids = (rs: { id: string }[]) => rs.map((r) => r.id);
+const routeById = (id: RouteId): AppRoute => ROUTES.find((r) => r.id === id)!;
 
 describe("visibleRoutes", () => {
   it("shows the five simple sections in simple mode", () => {
@@ -68,6 +69,11 @@ describe("navGroups", () => {
   });
   it("gives the first group no label", () => {
     expect(navGroups(GROUPS, ROUTES, "developer")[0].label).toBeUndefined();
+  });
+  it("defines a distinct icon for every group in GROUPS", () => {
+    const icons = GROUPS.map((g) => g.icon);
+    expect(icons.every((icon) => typeof icon === "string" && icon.length > 0)).toBe(true);
+    expect(new Set(icons).size).toBe(GROUPS.length);
   });
 });
 
