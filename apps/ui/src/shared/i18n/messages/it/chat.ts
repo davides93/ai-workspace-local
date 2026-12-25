@@ -609,4 +609,5 @@ export const chatIt = {
     "In questa chat usi {chat}, più permissiva: non diventa la predefinita. Puoi cambiarla dopo, da Agenti.",
   "chat.salva_come_assistente_solo_proprietario":
     "Solo il proprietario di questo dispositivo può salvare nuovi assistenti.",
+  "chat.corrispondenze_ricerca": "{n} corrispondenze",
 } as const;

@@ -391,6 +391,7 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/policy/analyze", post(analyze_policy_command))
         .route("/api/hooks", get(get_hooks).put(put_hooks))
         .route("/api/sessions", get(sessions).post(create_session))
+        .route("/api/sessions/search", get(search_sessions))
         .route("/api/sessions/route", post(route_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/export", get(export_all_sessions))
         .route("/api/sessions/import", post(import_sessions).layer(DefaultBodyLimit::max(CHAT_IMPORT_BODY_LIMIT)))
@@ -1025,6 +1026,16 @@ struct SessionsQuery {
 }
 async fn sessions(State(s): State<AppState>, Query(q): Query<SessionsQuery>) -> ApiResult<Vec<Session>> {
     ok(s.engine.sessions_filtered(q.q.as_deref(), q.include_archived.unwrap_or(false))?)
+}
+#[derive(Deserialize, Default)]
+struct SessionSearchQuery {
+    q: Option<String>,
+    limit: Option<usize>,
+    include_archived: Option<bool>,
+}
+async fn search_sessions(State(s): State<AppState>, Query(q): Query<SessionSearchQuery>) -> ApiResult<Vec<SessionSearchHit>> {
+    let query = q.q.as_deref().unwrap_or("");
+    ok(s.engine.search_messages(query, q.limit, q.include_archived.unwrap_or(false))?)
 }
 #[derive(Deserialize)]
 struct NewSession {

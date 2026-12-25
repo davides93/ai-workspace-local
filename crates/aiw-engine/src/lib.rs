@@ -2064,6 +2064,15 @@ impl Engine {
         }
         Ok(list)
     }
+    pub fn search_messages(
+        &self,
+        query: &str,
+        limit: Option<usize>,
+        include_archived: bool,
+    ) -> Result<Vec<aiw_core::api::SessionSearchHit>> {
+        let capped = limit.unwrap_or(20).clamp(1, 100);
+        self.0.store.search_messages(query, capped, include_archived, false)
+    }
     pub fn session(&self, id: &str) -> Result<Session> {
         self.evict_expired_temporary_sessions();
         if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(id) {

@@ -880,6 +880,22 @@ export interface JsonSchemaFormat {
 export type ResponseFormat =
   { type: "text" } | { type: "json_object" } | { type: "json_schema"; json_schema: JsonSchemaFormat };
 
+export interface SessionSearchQuery {
+  q: string;
+  limit?: number;
+  include_archived?: boolean;
+}
+
+export interface SessionSearchHit {
+  session_id: string;
+  session_title: string;
+  agent_id: string;
+  message_id: string;
+  snippet: string;
+  updated_at: string;
+  match_count: number;
+}
+
 export interface InferenceOverrides {
   temperature?: number;
   top_p?: number;

@@ -1,4 +1,4 @@
-import { type ReactNode, type Ref, useImperativeHandle, useRef } from "react";
+import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { ApprovalRequest, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { isUnauthorized } from "../../../shared/lib/errors";
@@ -16,6 +16,8 @@ export interface ConversationLogHandle {
   scrollToBottom: () => void;
 }
 
+const JUMP_HIGHLIGHT_MS = 2_400;
+
 interface Props {
   items: Item[];
   /** `loading` while the history is fetched, `error` when that failed. */
@@ -31,6 +33,8 @@ interface Props {
   empty: ReactNode;
   /** A different conversation: the view starts at its end. */
   sessionKey: string | null;
+  /** Deep-linked message ID (`?message=<id>`) to scroll into view and highlight. */
+  targetMessageId?: string | null;
   /** Thumbs up/down on the final answers. */
   feedback?: FeedbackController;
   /** Fork a new thread starting at this message. */
@@ -66,7 +70,8 @@ export function ConversationLog({
   notice,
   empty,
   sessionKey,
-  feedback,
+  targetMessageId,
+    feedback,
   onBranch,
   onSelectCitation,
   onEdit,
@@ -79,19 +84,51 @@ export function ConversationLog({
   const { lost } = useConnection();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const jumpedRef = useRef<string | null>(null);
   // The rows that are far from the end when the conversation opens (see `coldBefore`); the boundary stays where it was while rows arrive.
   const opened = useRef<{ key: string | null; count: number } | null>(null);
   if (state.status !== "ready") opened.current = null;
   else if (!opened.current || opened.current.key !== sessionKey)
     opened.current = { key: sessionKey, count: items.length };
   const cold = opened.current ? coldBefore(opened.current.count) : 0;
-  const { unseen, scrollToBottom } = useStickToBottom(
+  const { unseen, scrollToBottom, pauseStick } = useStickToBottom(
     scrollRef,
     contentRef,
     sessionKey,
     tailSignature(items, { notice: !!notice, footer: !!footer }),
+    !!targetMessageId,
   );
   useImperativeHandle(ref, () => ({ scrollToBottom }), [scrollToBottom]);
+
+  useEffect(() => {
+    if (!targetMessageId) {
+      jumpedRef.current = null;
+      setHighlightedId(null);
+      return;
+    }
+    if (state.status !== "ready") return;
+    const jumpKey = `${sessionKey ?? ""}::${targetMessageId}`;
+    if (jumpedRef.current === jumpKey) return;
+    const container = scrollRef.current;
+    if (!container) return;
+    const selector = `[data-message-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(targetMessageId) : targetMessageId.replace(/"/g, '\\"')}"]`;
+    const target = container.querySelector<HTMLElement>(selector);
+    if (!target) return;
+
+    jumpedRef.current = jumpKey;
+    pauseStick();
+    const reduceMotion =
+      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+    }
+    setHighlightedId(targetMessageId);
+    const timer = setTimeout(() => {
+      setHighlightedId((cur) => (cur === targetMessageId ? null : cur));
+    }, JUMP_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [sessionKey, targetMessageId, state.status, items.length, pauseStick]);
 
   return (
     <div className="ws-log-wrap">
@@ -117,33 +154,39 @@ export function ConversationLog({
             ))}
           {state.status === "ready" && items.length === 0 && empty}
           {state.status === "ready" &&
-            items.map((it, i) => (
-              <ItemView
-                key={itemKey(it, i)}
-                it={it}
-                cold={i < cold}
-                sessionId={sessionKey ?? undefined}
-                onRespond={onRespond}
-                onAction={onAction}
-                busy={busy}
-                respondingId={respondingId}
-                onBranch={onBranch}
-                onSelectCitation={onSelectCitation}
-                onEdit={onEdit}
-                onRegenerate={onRegenerate}
-                versions={it.kind === "text" ? versions?.[it.id] : undefined}
-                onSwitchVersion={onSwitchVersion}
-                {...(it.kind === "text" && feedback
-                  ? {
-                      rateable: feedback.rateable.has(it.id),
-                      rating: feedback.ratings.get(it.id),
-                      ratePending: feedback.pendingId === it.id,
-                      onRate: feedback.onRate,
-                      onClear: feedback.onClear,
-                    }
-                  : {})}
-              />
-            ))}
+            items.map((it, i) => {
+              const rowId = it.kind === "user" || it.kind === "text" ? it.id : undefined;
+              const isTarget = !!targetMessageId && rowId === targetMessageId;
+              const isHighlighted = !!highlightedId && rowId === highlightedId;
+              return (
+                <ItemView
+                  key={itemKey(it, i)}
+                  it={it}
+                  cold={i < cold && !isTarget}
+                  highlighted={isHighlighted}
+                  sessionId={sessionKey ?? undefined}
+                  onRespond={onRespond}
+                  onAction={onAction}
+                  busy={busy}
+                  respondingId={respondingId}
+                  onBranch={onBranch}
+                  onSelectCitation={onSelectCitation}
+                  onEdit={onEdit}
+                  onRegenerate={onRegenerate}
+                  versions={it.kind === "text" ? versions?.[it.id] : undefined}
+                  onSwitchVersion={onSwitchVersion}
+                  {...(it.kind === "text" && feedback
+                    ? {
+                        rateable: feedback.rateable.has(it.id),
+                        rating: feedback.ratings.get(it.id),
+                        ratePending: feedback.pendingId === it.id,
+                        onRate: feedback.onRate,
+                        onClear: feedback.onClear,
+                      }
+                    : {})}
+                />
+              );
+            })}
           {state.status === "ready" && notice && <RunNote info={notice} busy={busy} />}
           {state.status === "ready" && footer}
         </div>

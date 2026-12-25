@@ -85,6 +85,11 @@ export function resolveRoute<T extends RoutePattern>(routes: readonly T[], hash:
   return null;
 }
 
+/** Builds a chat route path, optionally deep-linking to a specific message (`#/chat/:sessionId?message=<messageId>`). */
+export function chatSessionPath(sessionId: string, messageId?: string | null): string {
+  return buildPath("/chat/:sessionId?", { sessionId }, messageId ? { message: messageId } : {});
+}
+
 /** Old section hashes (`#chat`, `#tools`, `#preferences`…) and where they live now. */
 const LEGACY: Record<string, string> = {
   chat: "/chat",

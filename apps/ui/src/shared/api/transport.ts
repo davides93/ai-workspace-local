@@ -127,6 +127,8 @@ import type {
   Session,
   SessionImage,
   SessionPatchInput,
+  SessionSearchHit,
+  SessionSearchQuery,
   SessionsQuery,
   SpeakRequest,
   Speech,
@@ -288,6 +290,7 @@ export interface Transport {
   deleteTeam(id: string): Promise<void>;
 
   sessions(query?: SessionsQuery): Promise<Session[]>;
+  searchSessions(query: SessionSearchQuery, options?: { signal?: AbortSignal }): Promise<SessionSearchHit[]>;
   getSession(id: string): Promise<Session>;
   createSession(input: {
     agent_id: string;
