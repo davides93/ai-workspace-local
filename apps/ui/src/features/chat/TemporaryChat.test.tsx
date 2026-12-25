@@ -94,7 +94,11 @@ describe("Temporary Chat UI flows", () => {
     // Click the Temporary button in the sidebar.
     await user.click(screen.getByRole("button", { name: "Temporanea" }));
     expect(await screen.findByRole("heading", { name: "Chat temporanea", level: 2 })).toBeInTheDocument();
-    expect(screen.getByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
     // Lazy creation: no backend session created yet.
     expect(createSpy).not.toHaveBeenCalled();
 
@@ -131,22 +135,38 @@ describe("Temporary Chat UI flows", () => {
     const box = screen.getByRole("textbox", { name: "Messaggio" });
     await user.type(box, "/temporary");
     await user.click(screen.getByRole("button", { name: "Invia" }));
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
 
     // Close temporary mode.
     await user.click(screen.getByRole("button", { name: "Chiudi chat temporanea" }));
     await waitFor(() =>
-      expect(screen.queryByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeNull(),
+      expect(
+        screen.queryByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+          selector: ".ws-temp-banner span",
+        }),
+      ).toBeNull(),
     );
 
     // Re-enter via Ctrl+Shift+' keyboard shortcut.
     fireEvent.keyDown(window, { key: "'", code: "Quote", ctrlKey: true, shiftKey: true });
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
     unmount();
 
     // Deep-link via ?temporary-chat=true.
     await renderApp({ route: "/chat?temporary-chat=true", mode: "simple" });
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
   }, 15_000);
 
   it("asks confirmation before navigating away from an active temporary chat and evicts on discard", async () => {
@@ -154,7 +174,11 @@ describe("Temporary Chat UI flows", () => {
     const deleteSpy = vi.spyOn(api, "deleteSession");
     const { user } = await renderApp({ api, route: "/chat?temporary-chat=true", mode: "simple" });
 
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
     const box = screen.getByRole("textbox", { name: "Messaggio" });
     await user.type(box, "Messaggio effimero da scartare");
     await user.click(screen.getByRole("button", { name: "Invia" }));
@@ -181,7 +205,11 @@ describe("Temporary Chat UI flows", () => {
     const saveSpy = vi.spyOn(api, "saveSession");
     const { user, unmount } = await renderApp({ api, route: "/chat?temporary-chat=true", mode: "simple" });
 
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
     const box = screen.getByRole("textbox", { name: "Messaggio" });
     await user.type(box, "Conversazione temporanea da chiudere");
     await user.click(screen.getByRole("button", { name: "Invia" }));
@@ -214,7 +242,11 @@ describe("Temporary Chat UI flows", () => {
     const deleteSpy2 = vi.spyOn(api2, "deleteSession");
     const createSpy2 = vi.spyOn(api2, "createSession");
     const { user: user2 } = await renderApp({ api: api2, route: "/chat?temporary-chat=true", mode: "simple" });
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
     await user2.type(screen.getByRole("textbox", { name: "Messaggio" }), "Messaggio da scartare con chiusura");
     await user2.click(screen.getByRole("button", { name: "Invia" }));
 
@@ -240,7 +272,11 @@ describe("Temporary Chat UI flows", () => {
     const saveSpy = vi.spyOn(api, "saveSession");
     const { user } = await renderApp({ api, route: "/chat?temporary-chat=true", mode: "simple" });
 
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
     await user.type(screen.getByRole("textbox", { name: "Messaggio" }), "Resta e poi salva");
     await user.click(screen.getByRole("button", { name: "Invia" }));
 
@@ -257,7 +293,11 @@ describe("Temporary Chat UI flows", () => {
     await user.click(screen.getByRole("button", { name: "Salva nella cronologia" }));
     await waitFor(() => expect(saveSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Salva nella cronologia" })).toBeNull());
-    expect(screen.queryByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeNull();
+    expect(
+      screen.queryByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Elenco delle sessioni" });
     expect(await within(nav).findByText(/Resta e poi salva/)).toBeInTheDocument();
   }, 20_000);
@@ -274,7 +314,11 @@ describe("Temporary Chat UI flows", () => {
       return s;
     });
     const { user } = await renderApp({ api, route: "/chat?temporary-chat=true", mode: "simple" });
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
 
     // Send a message so there is an active ephemeral session with an assistant reply.
     const box = screen.getByRole("textbox", { name: "Messaggio" });
@@ -315,7 +359,11 @@ describe("Temporary Chat UI flows", () => {
 
     // Enter temporary draft and send first message.
     await user.click(screen.getByRole("button", { name: "Temporanea" }));
-    expect(await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Questa chat temporanea non viene salvata nella cronologia/, {
+        selector: ".ws-temp-banner span",
+      }),
+    ).toBeInTheDocument();
 
     const box = screen.getByRole("textbox", { name: "Messaggio" });
     await user.type(box, "Domanda per coder temporaneo");

@@ -58,6 +58,6 @@ test.describe("settings", () => {
     await page.getByRole("button", { name: "Crea e scarica il backup" }).click();
     const file = await download;
     expect(file.suggestedFilename()).toBe("aiw-backup-demo.tar.gz");
-    await expect(page.getByText(/Backup creato/)).toBeVisible();
+    await expect(page.locator(".toast-text", { hasText: /Backup creato/ })).toBeVisible();
   });
 });

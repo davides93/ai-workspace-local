@@ -15,6 +15,7 @@ import type {
 } from "../../shared/api/types";
 import { newSessionAgentId } from "../../shared/lib/agents";
 import { errorMessage } from "../../shared/lib/errors";
+import { useLiveAnnouncement } from "../../shared/lib/liveStatus";
 import { profileRoleLabel } from "../../shared/lib/modelRole";
 import { lastChatSession, rememberChatSession } from "../../shared/lib/navMemory";
 import { chatRoutingCeiling, effectiveRoutingMode, isCloudModelsBlocked } from "../../shared/lib/routing";
@@ -26,7 +27,17 @@ import { useMediaQuery } from "../../shared/lib/useMediaQuery";
 import { useUnsavedGuard } from "../../shared/lib/useUnsavedGuard";
 import { qk } from "../../shared/query/keys";
 import { useSystem } from "../../shared/query/system";
-import { Button, Dialog, Drawer, Icon, IconButton, ModalShell, Sheet, SkeletonLines } from "../../shared/ui";
+import {
+  Button,
+  Dialog,
+  Drawer,
+  Icon,
+  IconButton,
+  LiveStatus,
+  ModalShell,
+  Sheet,
+  SkeletonLines,
+} from "../../shared/ui";
 import { useAgents, useProfiles } from "../agents/api";
 import { canRequestSecret } from "../ask/model";
 import { useBrowserState } from "../browser/api";
@@ -541,6 +552,35 @@ export function ChatView() {
     }
     wasRunning.current = conv.running;
   }, [conv.running]);
+
+  const bannerLive = useLiveAnnouncement();
+  const tempBannerText = isTemporary ? tr("chat.chat_temporanea_avviso") : "";
+  const lessonBannerText = lessonToReview
+    ? `${tr("chat.ho_proposto_una_lezione_da")} ${tr("chat.non_viene_scritta_finche_non", { title: lessonToReview.title })}`
+    : "";
+  const topicBannerText =
+    openId && active?.topic_suggestion
+      ? `${tr("chat.cambio_argomento_rilevato")}${active.topic_suggestion.topic ? ` · ${active.topic_suggestion.topic}` : ""}`
+      : "";
+  const prevBannersRef = useRef({
+    temp: tempBannerText,
+    lesson: lessonBannerText,
+    topic: topicBannerText,
+  });
+  useEffect(() => {
+    const prev = prevBannersRef.current;
+    const newlyShown = [
+      tempBannerText && tempBannerText !== prev.temp ? tempBannerText : "",
+      lessonBannerText && lessonBannerText !== prev.lesson ? lessonBannerText : "",
+      topicBannerText && topicBannerText !== prev.topic ? topicBannerText : "",
+    ].filter(Boolean);
+    prevBannersRef.current = { temp: tempBannerText, lesson: lessonBannerText, topic: topicBannerText };
+    if (newlyShown.length > 0) {
+      bannerLive.announce(newlyShown.join(". "));
+    } else if (!tempBannerText && !lessonBannerText && !topicBannerText) {
+      bannerLive.clear();
+    }
+  }, [tempBannerText, lessonBannerText, topicBannerText, bannerLive.announce, bannerLive.clear]);
 
   const attachments = useAttachments();
   // Files and selected Knowledge Base collections belong to the conversation they were chosen in.
@@ -1420,7 +1460,7 @@ export function ChatView() {
               browserLive={headerBrowserLive}
             />
             {isTemporary && (
-              <div className="ws-temp-banner" role="status">
+              <div className="ws-temp-banner">
                 <Icon name="clock" size={15} />
                 <span>{tr("chat.chat_temporanea_avviso")}</span>
               </div>
@@ -1543,7 +1583,7 @@ export function ChatView() {
               />
             )}
             {lessonToReview && (
-              <div className="ws-note ws-lesson" role="status">
+              <div className="ws-note ws-lesson">
                 <Icon name="sparkle" size={18} />
                 <div className="ws-note-body">
                   <b>{tr("chat.ho_proposto_una_lezione_da")}</b>
@@ -1588,7 +1628,7 @@ export function ChatView() {
               }
             />
             {openId && !isTemporary && active?.topic_suggestion && (
-              <div className="ws-topic-bar" role="status">
+              <div className="ws-topic-bar">
                 <Icon name="sparkle" size={14} className="ws-topic-bar-icon" />
                 <span className="ws-topic-bar-text">
                   {tr("chat.cambio_argomento_rilevato")}
@@ -1687,9 +1727,8 @@ export function ChatView() {
                 }}
               />
             )}
-            <p className="sr-only" role="status" aria-live="polite">
-              {announce}
-            </p>
+            <LiveStatus message={announce} />
+            <LiveStatus message={bannerLive.message} />
           </section>
 
           {mode === "inline" && inspectorVisible && (
