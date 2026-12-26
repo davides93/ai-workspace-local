@@ -159,7 +159,9 @@ async fn oauth_sign_in_with_pkce_state_refresh_and_masking() {
     assert!(ok.text().await.unwrap().contains("Accesso completato"));
     assert_eq!(f.token_calls.lock().unwrap().last().unwrap()["resource"], format!("{base}/mcp"));
     for _ in 0..100 {
-        if server_info(&engine).await.status == "connected" {
+        // The tools reach the registry just after the state turns to connected: wait for both.
+        let info = server_info(&engine).await;
+        if info.status == "connected" && !info.tools.is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
