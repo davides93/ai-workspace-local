@@ -8,6 +8,7 @@ mod anthropic;
 mod backup_api;
 mod extract;
 mod gateway;
+pub mod gateway_logs;
 mod harness_api;
 mod kb_api;
 mod mcp_server;
@@ -123,6 +124,8 @@ pub struct AppState {
     pub engine: Engine,
     /// What the AG-UI endpoint keeps in memory: its lookups and the runs paused on an interrupt (see `agui`).
     pub(crate) agui: agui::Threads,
+    /// In-memory bounded ring buffer and live broadcast stream for `/v1/*` gateway requests.
+    pub(crate) gateway_logs: gateway_logs::GatewayLogStore,
 }
 
 /// What the authentication middleware decided about a request, for the handlers that need to know.
@@ -177,6 +180,8 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
     if !security::is_guarded(&path) {
         return next.run(req).await;
     }
+    let started = std::time::Instant::now();
+    let method = req.method().as_str().to_string();
     let peer = security::peer(&req);
     let ip = client_ip(&req);
     let presented = security::presented_tokens(&req);
@@ -186,12 +191,17 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
     if !presented.is_empty() && peer == security::Peer::Remote {
         if let Some(wait) = ip.as_deref().and_then(|ip| st.engine.token_lockout(ip)) {
             let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-            let mut res = rejection(
-                StatusCode::TOO_MANY_REQUESTS,
-                &format!("troppi token non validi da questo indirizzo: riprova tra {}", human_wait(secs)),
-                Some("auth.token_rate_limited"),
-                Some(json!({ "retry_after_s": secs })),
+            let msg = format!("troppi token non validi da questo indirizzo: riprova tra {}", human_wait(secs));
+            st.gateway_logs.record_rejection(
+                &method,
+                &path,
+                req.headers(),
+                StatusCode::TOO_MANY_REQUESTS.as_u16(),
+                &msg,
+                started.elapsed().as_millis() as u64,
             );
+            let mut res =
+                rejection(StatusCode::TOO_MANY_REQUESTS, &msg, Some("auth.token_rate_limited"), Some(json!({ "retry_after_s": secs })));
             res.headers_mut().insert(axum::http::header::RETRY_AFTER, secs.into());
             return res;
         }
@@ -218,16 +228,20 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 if expired { "usato dopo la scadenza" } else { "usato dopo la revoca" },
                 ip.as_deref(),
             );
-            return rejection(
-                StatusCode::UNAUTHORIZED,
-                if expired {
-                    "il token è scaduto: ne serve uno nuovo"
-                } else {
-                    "il token è stato revocato: accoppia di nuovo il dispositivo o crea un nuovo token"
-                },
-                Some(if expired { "auth.token_expired" } else { "auth.token_revoked" }),
-                None,
+            let msg = if expired {
+                "il token è scaduto: ne serve uno nuovo"
+            } else {
+                "il token è stato revocato: accoppia di nuovo il dispositivo o crea un nuovo token"
+            };
+            st.gateway_logs.record_rejection(
+                &method,
+                &path,
+                req.headers(),
+                StatusCode::UNAUTHORIZED.as_u16(),
+                msg,
+                started.elapsed().as_millis() as u64,
             );
+            return rejection(StatusCode::UNAUTHORIZED, msg, Some(if expired { "auth.token_expired" } else { "auth.token_revoked" }), None);
         }
         if !presented.is_empty() && peer == security::Peer::Remote {
             if let Some(ip) = ip.as_deref() {
@@ -259,15 +273,36 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 // Pairing is how a LAN device gets its token; a web page must still not be able to try codes.
                 security::Peer::Remote if path == "/api/pair" => security::check_origin(&req, &st),
                 security::Peer::Remote => {
-                    return rejection(
-                        StatusCode::UNAUTHORIZED,
-                        "serve il token di pairing per l'accesso dalla rete",
-                        Some("auth.pairing_token_required"),
-                        None,
+                    let msg = "serve il token di pairing per l'accesso dalla rete";
+                    st.gateway_logs.record_rejection(
+                        &method,
+                        &path,
+                        req.headers(),
+                        StatusCode::UNAUTHORIZED.as_u16(),
+                        msg,
+                        started.elapsed().as_millis() as u64,
                     );
+                    return rejection(StatusCode::UNAUTHORIZED, msg, Some("auth.pairing_token_required"), None);
                 }
             };
             if let Some(refusal) = refusal {
+                if gateway_logs::is_gateway_path(&path) {
+                    let reason = if req.headers().contains_key(axum::http::header::ORIGIN) {
+                        "origine non consentita"
+                    } else if req.headers().contains_key("sec-fetch-site") {
+                        "richiesta cross-site non consentita"
+                    } else {
+                        "host non consentito"
+                    };
+                    st.gateway_logs.record_rejection(
+                        &method,
+                        &path,
+                        req.headers(),
+                        refusal.status().as_u16(),
+                        reason,
+                        started.elapsed().as_millis() as u64,
+                    );
+                }
                 return refusal;
             }
             (AuthContext { token: None, full: peer != security::Peer::Remote }, false)
@@ -297,6 +332,14 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
             ),
             _ => ("questo token non ha il permesso per questa funzione: serve l'accesso completo di questo computer", "auth.insufficient_scope"),
         };
+        st.gateway_logs.record_rejection(
+            &method,
+            &path,
+            req.headers(),
+            StatusCode::FORBIDDEN.as_u16(),
+            msg,
+            started.elapsed().as_millis() as u64,
+        );
         return rejection(StatusCode::FORBIDDEN, msg, Some(code), None);
     }
 
@@ -316,11 +359,14 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
 
 /// Builds the full API router. `ui_dir` serves the web UI (`apps/ui/dist`) when present.
 pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
-    let st = AppState { engine, agui: Default::default() };
+    let st = AppState { engine, agui: Default::default(), gateway_logs: Default::default() };
     let api = Router::new()
         .route("/api/system", get(system))
         .route("/api/system/telemetry", get(system_telemetry))
         .route("/api/events", get(workspace_events_sse))
+        .route("/api/gateway/logs", get(gateway_logs_snapshot).delete(gateway_logs_clear))
+        .route("/api/gateway/logs/stream", get(gateway_logs_sse))
+        .route("/api/gateway/logs/capture", put(gateway_logs_set_capture))
         .route("/api/containers", get(containers))
         .route("/api/containers/computers/{agent}", get(agent_computer))
         .route("/api/containers/computers/{agent}/up", post(agent_computer_up))
@@ -1768,6 +1814,43 @@ async fn workspace_events_sse(State(s): State<AppState>, IsOwner(owner): IsOwner
     Sse::new(initial.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
+#[derive(Deserialize)]
+struct GatewayCaptureBody {
+    enabled: bool,
+}
+
+async fn gateway_logs_snapshot(State(s): State<AppState>) -> ApiResult<gateway_logs::GatewayLogSnapshot> {
+    ok(s.gateway_logs.snapshot())
+}
+
+async fn gateway_logs_clear(State(s): State<AppState>) -> ApiResult<Value> {
+    s.gateway_logs.clear();
+    ok(json!({ "cleared": true }))
+}
+
+async fn gateway_logs_set_capture(State(s): State<AppState>, Json(body): Json<GatewayCaptureBody>) -> ApiResult<Value> {
+    let capture_payloads = s.gateway_logs.set_capture_payloads(body.enabled);
+    ok(json!({ "capture_payloads": capture_payloads }))
+}
+
+/// Live gateway request log stream (`GET /api/gateway/logs/stream`, owner-only `FULL` scope).
+async fn gateway_logs_sse(State(s): State<AppState>) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let rx = s.gateway_logs.subscribe();
+    let initial = stream::once(async { Ok::<Event, Infallible>(Event::default().comment("connected")) });
+    let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|item| async move {
+        match item {
+            Ok(entry) => {
+                let data = serde_json::to_string(&entry).unwrap_or_default();
+                Some(Ok(Event::default().data(data)))
+            }
+            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(skipped)) => {
+                Some(Ok(Event::default().event("lagged").data(json!({ "skipped": skipped }).to_string())))
+            }
+        }
+    });
+    Sse::new(initial.chain(live)).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
 /// Trajectories as NDJSON, one session per line. Query: `agent`, `since`, `until`, `status`,
 /// `limit`, `rated` (up | down | any), `redact=false` (secrets are masked by default), `exclude_path` (repeatable glob).
 async fn traces_export(State(s): State<AppState>, axum::extract::RawQuery(q): axum::extract::RawQuery) -> Result<Response, ApiError> {
@@ -2132,16 +2215,147 @@ async fn voice_speak(State(s): State<AppState>, Json(body): Json<SpeakBody>) -> 
 /// `POST /v1/audio/speech` (OpenAI JSON: `model`, `input`, `voice`, `response_format`, `speed`):
 /// other apps and paired devices read text aloud with this device's voice. The answer is a WAV
 /// (`response_format` absent or `wav`). Nothing is forwarded to another device.
-async fn audio_speech(State(s): State<AppState>, Json(body): Json<SpeakBody>) -> Response {
+async fn audio_speech(
+    State(s): State<AppState>,
+    headers: axum::http::HeaderMap,
+    raw: Result<Json<Value>, extract::ApiRejection>,
+) -> Response {
+    let started = std::time::Instant::now();
+    let clean_headers = gateway_logs::sanitize_headers(&headers);
+    let raw_val = match raw {
+        Ok(Json(v)) => v,
+        Err(e) => {
+            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: gateway_logs::GatewayProtocol::Audio,
+                method: "POST".into(),
+                path: "/v1/audio/speech".into(),
+                status: e.status().as_u16(),
+                requested_model: None,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(e.message().to_string()),
+                headers: clean_headers,
+                request_body: None,
+                response_body: None,
+                truncated: false,
+            });
+            return e.into_response();
+        }
+    };
+    let req_preview = gateway_logs::capture_if_enabled(&s.gateway_logs, &raw_val);
+    let requested_model = raw_val["model"].as_str().filter(|m| !m.is_empty()).map(String::from);
+    let body: SpeakBody = match serde_json::from_value(raw_val) {
+        Ok(b) => b,
+        Err(e) => {
+            let err = ApiError::new(Error::Invalid(e.to_string()));
+            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: gateway_logs::GatewayProtocol::Audio,
+                method: "POST".into(),
+                path: "/v1/audio/speech".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return err.into_response();
+        }
+    };
     if body.response_format.as_deref().is_some_and(|f| !f.eq_ignore_ascii_case("wav")) {
-        return ApiError::new(Error::Invalid(
-            "formato non supportato: questo dispositivo produce solo audio WAV (response_format: \"wav\")".into(),
-        ))
-        .into_response();
+        let msg = "formato non supportato: questo dispositivo produce solo audio WAV (response_format: \"wav\")";
+        let err = ApiError::new(Error::Invalid(msg.into()));
+        s.gateway_logs.push(gateway_logs::GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: gateway_logs::GatewayProtocol::Audio,
+            method: "POST".into(),
+            path: "/v1/audio/speech".into(),
+            status: err.error.status(),
+            requested_model,
+            resolved_model: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            ttft_ms: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            tokens_per_sec: None,
+            stream: false,
+            error: Some(msg.into()),
+            headers: clean_headers,
+            request_body: req_preview,
+            response_body: None,
+            truncated: false,
+        });
+        return err.into_response();
     }
     match s.engine.speak(body.request(), &tokio_util::sync::CancellationToken::new()).await {
-        Ok(out) => ([(axum::http::header::CONTENT_TYPE, "audio/wav")], out.wav).into_response(),
-        Err(e) => ApiError::new(e).into_response(),
+        Ok(out) => {
+            let wav_len = out.wav.len();
+            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: gateway_logs::GatewayProtocol::Audio,
+                method: "POST".into(),
+                path: "/v1/audio/speech".into(),
+                status: StatusCode::OK.as_u16(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: None,
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: s.gateway_logs.capture_payloads().then(|| format!("[audio/wav; {wav_len} bytes]")),
+                truncated: false,
+            });
+            ([(axum::http::header::CONTENT_TYPE, "audio/wav")], out.wav).into_response()
+        }
+        Err(e) => {
+            let err = ApiError::new(e);
+            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: gateway_logs::GatewayProtocol::Audio,
+                method: "POST".into(),
+                path: "/v1/audio/speech".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            err.into_response()
+        }
     }
 }
 
@@ -2166,18 +2380,50 @@ fn multipart_error(e: axum::extract::multipart::MultipartError) -> Response {
 /// device's speech recognition. Such requests are never forwarded to another device.
 async fn audio_transcriptions(
     State(s): State<AppState>,
+    headers: axum::http::HeaderMap,
     form: Result<axum::extract::Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Response {
+    let started = std::time::Instant::now();
+    let clean_headers = gateway_logs::sanitize_headers(&headers);
+    let record = |status: u16, model: Option<String>, err: Option<String>, resp_body: Option<String>| {
+        s.gateway_logs.push(gateway_logs::GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: gateway_logs::GatewayProtocol::Audio,
+            method: "POST".into(),
+            path: "/v1/audio/transcriptions".into(),
+            status,
+            requested_model: model,
+            resolved_model: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            ttft_ms: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            tokens_per_sec: None,
+            stream: false,
+            error: err,
+            headers: clean_headers.clone(),
+            request_body: s.gateway_logs.capture_payloads().then(|| "[multipart/form-data; audio]".into()),
+            response_body: resp_body,
+            truncated: false,
+        });
+    };
     let Ok(mut form) = form else {
-        return ApiError::new(Error::Invalid("serve una richiesta multipart/form-data con il campo file".into())).into_response();
+        let msg = "serve una richiesta multipart/form-data con il campo file";
+        record(StatusCode::BAD_REQUEST.as_u16(), None, Some(msg.into()), None);
+        return ApiError::new(Error::Invalid(msg.into())).into_response();
     };
     let invalid = |m: &str| ApiError::new(Error::Invalid(m.into())).into_response();
-    let (mut audio, mut mime, mut language, mut format) = (None, String::from("audio/wav"), None, String::from("json"));
+    let (mut audio, mut mime, mut language, mut format, mut model) = (None, String::from("audio/wav"), None, String::from("json"), None);
     loop {
         let field = match form.next_field().await {
             Ok(Some(f)) => f,
             Ok(None) => break,
-            Err(e) => return multipart_error(e),
+            Err(e) => {
+                let res = multipart_error(e);
+                record(res.status().as_u16(), model, Some("richiesta multipart non valida".into()), None);
+                return res;
+            }
         };
         match field.name().unwrap_or_default() {
             "file" => {
@@ -2186,38 +2432,74 @@ async fn audio_transcriptions(
                 }
                 match field.bytes().await {
                     Ok(b) => audio = Some(b),
-                    Err(e) => return multipart_error(e),
+                    Err(e) => {
+                        let res = multipart_error(e);
+                        record(res.status().as_u16(), model, Some("richiesta multipart non valida".into()), None);
+                        return res;
+                    }
+                }
+            }
+            "model" => {
+                if let Ok(t) = field.text().await {
+                    if !t.is_empty() {
+                        model = Some(t);
+                    }
                 }
             }
             "language" => match field.text().await {
                 Ok(t) => language = Some(t),
-                Err(e) => return multipart_error(e),
+                Err(e) => {
+                    let res = multipart_error(e);
+                    record(res.status().as_u16(), model, Some("richiesta multipart non valida".into()), None);
+                    return res;
+                }
             },
             "response_format" => match field.text().await {
                 Ok(t) => format = t,
-                Err(e) => return multipart_error(e),
+                Err(e) => {
+                    let res = multipart_error(e);
+                    record(res.status().as_u16(), model, Some("richiesta multipart non valida".into()), None);
+                    return res;
+                }
             },
             _ => {}
         }
     }
-    let Some(audio) = audio else { return invalid("manca il campo file") };
+    let Some(audio) = audio else {
+        record(StatusCode::BAD_REQUEST.as_u16(), model, Some("manca il campo file".into()), None);
+        return invalid("manca il campo file");
+    };
     if aiw_runtimes::stt::wav_info(&audio).is_some() {
         mime = "audio/wav".into();
     }
     let t = match s.engine.transcribe_for_peer(&audio, &mime, language.as_deref()).await {
         Ok(t) => t,
-        Err(e) => return ApiError::new(e).into_response(),
+        Err(e) => {
+            let err = ApiError::new(e);
+            record(err.error.status(), model, Some(err.error.to_string()), None);
+            return err.into_response();
+        }
     };
     match format.as_str() {
-        "text" => t.text.into_response(),
-        "verbose_json" => Json(json!({
-            "task": "transcribe",
-            "language": t.language,
-            "duration": t.duration_ms.map(|d| d as f64 / 1000.0),
-            "text": t.text
-        }))
-        .into_response(),
-        _ => Json(json!({ "text": t.text })).into_response(),
+        "text" => {
+            record(StatusCode::OK.as_u16(), model, None, s.gateway_logs.capture_payloads().then(|| t.text.clone()));
+            t.text.into_response()
+        }
+        "verbose_json" => {
+            let v = json!({
+                "task": "transcribe",
+                "language": t.language,
+                "duration": t.duration_ms.map(|d| d as f64 / 1000.0),
+                "text": t.text
+            });
+            record(StatusCode::OK.as_u16(), model, None, gateway_logs::capture_if_enabled(&s.gateway_logs, &v));
+            Json(v).into_response()
+        }
+        _ => {
+            let v = json!({ "text": t.text });
+            record(StatusCode::OK.as_u16(), model, None, gateway_logs::capture_if_enabled(&s.gateway_logs, &v));
+            Json(v).into_response()
+        }
     }
 }
 
@@ -2713,6 +2995,8 @@ mod tests_compare;
 mod tests_errors;
 #[cfg(test)]
 mod tests_eval;
+#[cfg(test)]
+mod tests_gateway_logs;
 #[cfg(test)]
 mod tests_harness;
 #[cfg(test)]

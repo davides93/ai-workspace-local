@@ -468,7 +468,7 @@ mod tests {
     use http_body_util::BodyExt;
 
     fn test_state(engine: aiw_engine::Engine) -> AppState {
-        AppState { engine, agui: Default::default() }
+        AppState { engine, agui: Default::default(), gateway_logs: Default::default() }
     }
 
     fn bus_msg(run_id: &str, seq: u64, event: AgEvent) -> RunEventMsg {

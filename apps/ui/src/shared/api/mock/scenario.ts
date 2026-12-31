@@ -228,6 +228,18 @@ export function transportForScenario(demo: Transport, name: MockScenario | null)
           return () => {};
         };
       }
+      if (prop === "subscribeGatewayLogs") {
+        return (
+          onEntry: Parameters<NonNullable<Transport["subscribeGatewayLogs"]>>[0],
+          onStatus?: Parameters<NonNullable<Transport["subscribeGatewayLogs"]>>[1],
+        ) => {
+          if (paired && name === "unpaired") {
+            return target.subscribeGatewayLogs?.(onEntry, onStatus) ?? (() => {});
+          }
+          onStatus?.(false);
+          return () => {};
+        };
+      }
       const value = Reflect.get(target, prop, target) as unknown;
       if (typeof value !== "function" || prop === "subscribeRun")
         return typeof value === "function" ? value.bind(target) : value;

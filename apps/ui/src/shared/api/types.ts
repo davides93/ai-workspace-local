@@ -2692,3 +2692,35 @@ export interface HarnessVersionFiles {
   n: number;
   files: Record<string, string>;
 }
+
+// ---- Gateway live request logs (crates/aiw-server/src/gateway_logs.rs)
+
+export type GatewayProtocol = "openai" | "anthropic" | "audio";
+
+export interface GatewayLogEntry {
+  id: string;
+  timestamp: string;
+  protocol: GatewayProtocol;
+  method: string;
+  path: string;
+  status: number;
+  requested_model?: string | null;
+  resolved_model?: string | null;
+  latency_ms: number;
+  ttft_ms?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  tokens_per_sec?: number | null;
+  stream: boolean;
+  error?: string | null;
+  headers: Record<string, string>;
+  request_body?: string | null;
+  response_body?: string | null;
+  truncated?: boolean;
+}
+
+export interface GatewayLogSnapshot {
+  entries: GatewayLogEntry[];
+  capture_payloads: boolean;
+  capacity: number;
+}

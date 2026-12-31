@@ -62,6 +62,8 @@ import type {
   EvalSuite,
   Feedback,
   FoldersInfo,
+  GatewayLogEntry,
+  GatewayLogSnapshot,
   HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
@@ -1038,6 +1040,97 @@ export class HttpTransport implements Transport {
   setConfig = (layer: "global" | "device" | "workspace", key: string, value: unknown) =>
     this.req<ConfigView>("PUT", "/config", { layer, key, value });
   audit = () => this.req<AuditEntry[]>("GET", "/audit");
+
+  gatewayLogs = () => this.req<GatewayLogSnapshot>("GET", "/gateway/logs");
+  clearGatewayLogs = () => this.req<{ cleared: number }>("DELETE", "/gateway/logs");
+  setGatewayLogCapture = (enabled: boolean) =>
+    this.req<{ capture_payloads: boolean }>("PUT", "/gateway/logs/capture", { enabled });
+
+  /**
+   * Opens a native `EventSource` to `/api/gateway/logs/stream` for live `/v1/*` gateway request logs.
+   * Reconnects with exponential backoff on transient failures; stops permanently on 403/404/405/501.
+   */
+  subscribeGatewayLogs(onEntry: (entry: GatewayLogEntry) => void, onStatus?: (connected: boolean) => void): () => void {
+    if (typeof EventSource === "undefined") {
+      onStatus?.(false);
+      return () => {};
+    }
+    let es: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    let everOpened = false;
+    let attempt = 0;
+
+    const scheduleReconnect = () => {
+      if (closed) return;
+      const delay = Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5));
+      attempt++;
+      timer = setTimeout(connect, delay);
+    };
+
+    const connect = () => {
+      if (closed) return;
+      const q = queryString({ token: this.token });
+      const url = `${this.base}/api/gateway/logs/stream${q}`;
+      es = new EventSource(url);
+      es.onopen = () => {
+        if (closed) return;
+        everOpened = true;
+        attempt = 0;
+        onStatus?.(true);
+      };
+      const handleFrame = (m: MessageEvent) => {
+        if (closed) return;
+        let entry: GatewayLogEntry;
+        try {
+          entry = JSON.parse(String(m.data)) as GatewayLogEntry;
+        } catch {
+          return;
+        }
+        if (entry && typeof entry.id === "string") onEntry(entry);
+      };
+      es.onmessage = handleFrame;
+      es.addEventListener("gateway_log", handleFrame as EventListener);
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        onStatus?.(false);
+        if (closed) return;
+        if (!everOpened && typeof fetch === "function") {
+          const headers: Record<string, string> = {};
+          if (this.token) headers.Authorization = `Bearer ${this.token}`;
+          void fetch(url, { method: "HEAD", headers })
+            .then((res) => {
+              if (closed) return;
+              if (
+                res.status === 401 ||
+                res.status === 403 ||
+                res.status === 404 ||
+                res.status === 405 ||
+                res.status === 501
+              ) {
+                closed = true;
+                onStatus?.(false);
+                return;
+              }
+              scheduleReconnect();
+            })
+            .catch(() => scheduleReconnect());
+          return;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      es?.close();
+      es = null;
+      onStatus?.(false);
+    };
+  }
 
   /** Exchanges the 6-digit pairing code shown on the host device for the API token. */
   async pair(code: string): Promise<void> {

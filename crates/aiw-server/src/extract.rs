@@ -27,6 +27,14 @@ impl ApiRejection {
     fn bad_request(message: String, code: &'static str, params: Option<serde_json::Value>) -> Self {
         Self { status: StatusCode::BAD_REQUEST, message, code: Some(code), params }
     }
+
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
 }
 
 impl IntoResponse for ApiRejection {
