@@ -440,6 +440,15 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/sessions/{id}/images", get(session_images))
         .route("/api/sessions/{id}/runs", post(start_run).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}/runs/retry", post(retry_run))
+        .route(
+            "/api/sessions/{id}/queue",
+            get(list_session_queue).post(enqueue_session_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)),
+        )
+        .route(
+            "/api/sessions/{id}/queue/{item_id}",
+            patch(update_session_queued_message).delete(delete_session_queued_message).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)),
+        )
+        .route("/api/sessions/{id}/queue/{item_id}/send-now", post(send_session_queued_message_now))
         .route("/api/sessions/{id}/compare", get(session_compares).post(start_compare).layer(DefaultBodyLimit::max(RUN_BODY_LIMIT)))
         .route("/api/sessions/{id}/compare/{group_id}/select", post(select_compare_candidate))
         .route("/api/sessions/{id}/compare/{group_id}/merge", post(merge_compare_responses))
@@ -1635,6 +1644,96 @@ async fn start_run(State(s): State<AppState>, Path(id): Path<String>, IsOwner(ow
         "run_id": s.engine.start_run_with_overrides(&id, b.input, b.kind.as_deref(), b.thinking, b.web_search, b.attachments, Some(origin), None, b.knowledge_collections, overrides).await?
     }))
 }
+
+#[derive(Deserialize)]
+struct QueueMessageBody {
+    #[serde(default)]
+    input: String,
+    #[serde(default)]
+    attachments: Vec<aiw_core::api::AttachmentUpload>,
+    #[serde(default)]
+    knowledge_collections: Vec<String>,
+    #[serde(default)]
+    thinking: Option<aiw_core::api::ThinkingMode>,
+    #[serde(default)]
+    web_search: Option<aiw_core::api::WebSearchMode>,
+}
+
+#[derive(Deserialize)]
+struct UpdateQueueMessageBody {
+    #[serde(default)]
+    input: String,
+    #[serde(default)]
+    attachments: Option<Vec<aiw_core::api::AttachmentUpload>>,
+    #[serde(default)]
+    knowledge_collections: Option<Vec<String>>,
+    #[serde(default)]
+    thinking: Option<Option<aiw_core::api::ThinkingMode>>,
+    #[serde(default)]
+    web_search: Option<Option<aiw_core::api::WebSearchMode>>,
+}
+
+async fn list_session_queue(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Vec<aiw_core::api::QueuedMessage>> {
+    ok(s.engine.list_queued_messages(&id)?)
+}
+
+async fn enqueue_session_message(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    IsOwner(owner): IsOwner,
+    Json(b): Json<QueueMessageBody>,
+) -> ApiResult<aiw_core::api::QueuedMessage> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(s.engine
+        .enqueue_message(
+            &id,
+            aiw_engine::EnqueueMessageInput {
+                input: b.input,
+                uploads: b.attachments,
+                knowledge_collections: b.knowledge_collections,
+                thinking: b.thinking,
+                web_search: b.web_search,
+                origin: Some(origin),
+            },
+        )
+        .await?)
+}
+
+async fn update_session_queued_message(
+    State(s): State<AppState>,
+    Path((id, item_id)): Path<(String, String)>,
+    Json(b): Json<UpdateQueueMessageBody>,
+) -> ApiResult<aiw_core::api::QueuedMessage> {
+    ok(s.engine
+        .update_queued_message(
+            &id,
+            &item_id,
+            aiw_engine::UpdateQueuedMessageInput {
+                input: b.input,
+                uploads: b.attachments,
+                knowledge_collections: b.knowledge_collections,
+                thinking: b.thinking,
+                web_search: b.web_search,
+            },
+        )
+        .await?)
+}
+
+async fn delete_session_queued_message(State(s): State<AppState>, Path((id, item_id)): Path<(String, String)>) -> ApiResult<Value> {
+    s.engine.delete_queued_message(&id, &item_id)?;
+    ok(json!({"ok": true}))
+}
+
+async fn send_session_queued_message_now(
+    State(s): State<AppState>,
+    Path((id, item_id)): Path<(String, String)>,
+    IsOwner(owner): IsOwner,
+) -> ApiResult<Value> {
+    let origin = aiw_engine::RunOrigin { owner, questions: true, secrets: owner };
+    ok(json!({
+        "run_id": s.engine.send_queued_message_now(&id, &item_id, Some(origin)).await?
+    }))
+}
 #[derive(Deserialize)]
 struct CompareBody {
     #[serde(default)]
@@ -2735,6 +2834,8 @@ mod tests_optimize;
 mod tests_proactive;
 #[cfg(test)]
 mod tests_prompts;
+#[cfg(test)]
+mod tests_queue;
 #[cfg(test)]
 mod tests_recommend;
 #[cfg(test)]

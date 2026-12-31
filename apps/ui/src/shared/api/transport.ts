@@ -57,6 +57,7 @@ import type {
   EmailDraftCreate,
   EmailDraftPatch,
   EmailDraftSend,
+  EnqueueMessageBody,
   EvalComparison,
   EvalReport,
   EvalRunRequest,
@@ -116,6 +117,7 @@ import type {
   PullRequest,
   Question,
   QuestionReply,
+  QueuedMessage,
   Recommendations,
   RemoteAgent,
   RemoteModelDetail,
@@ -155,6 +157,7 @@ import type {
   TrainJobRequest,
   Transcript,
   TurnVersionsResponse,
+  UpdateQueuedMessageBody,
   UpdateStatus,
   VoiceStatus,
   WebSearchMode,
@@ -522,6 +525,16 @@ export interface Transport {
     onStatus?: (connected: boolean) => void,
   ): () => void;
   activeRun(sessionId: string): Promise<string | null>;
+  /** Lists queued follow-up messages for a session in FIFO order. */
+  sessionQueue?(sessionId: string): Promise<QueuedMessage[]>;
+  /** Appends a follow-up message to the session queue. */
+  enqueueMessage?(sessionId: string, body: EnqueueMessageBody): Promise<QueuedMessage>;
+  /** Updates an existing queued message. */
+  updateQueuedMessage?(sessionId: string, itemId: string, body: UpdateQueuedMessageBody): Promise<QueuedMessage>;
+  /** Removes a queued message without disturbing any active run. */
+  deleteQueuedMessage?(sessionId: string, itemId: string): Promise<void>;
+  /** Cancels any active run on the session and starts the selected queued message immediately. */
+  sendQueuedMessageNow?(sessionId: string, itemId: string): Promise<{ run_id: string }>;
   /** The screenshots tools took in a session's runs (oldest first), to show them again after a reload. 404 when the session is gone. */
   sessionImages(sessionId: string): Promise<SessionImage[]>;
   /** The events of a run so far (a sub-agent's run included), in order: the trace of a card. */

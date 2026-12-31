@@ -232,6 +232,27 @@ pub struct RunOrigin {
     pub secrets: bool,
 }
 
+/// Input payload for enqueueing a follow-up message on a session.
+#[derive(Debug, Clone, Default)]
+pub struct EnqueueMessageInput {
+    pub input: String,
+    pub uploads: Vec<aiw_core::api::AttachmentUpload>,
+    pub knowledge_collections: Vec<String>,
+    pub thinking: Option<ThinkingMode>,
+    pub web_search: Option<WebSearchMode>,
+    pub origin: Option<RunOrigin>,
+}
+
+/// Partial update payload for an existing queued message.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateQueuedMessageInput {
+    pub input: String,
+    pub uploads: Option<Vec<aiw_core::api::AttachmentUpload>>,
+    pub knowledge_collections: Option<Vec<String>>,
+    pub thinking: Option<Option<ThinkingMode>>,
+    pub web_search: Option<Option<WebSearchMode>>,
+}
+
 /// What a caller that is not the owner is told when it answers the request of a management or browser tool.
 const NOT_OWNER_MESSAGE: &str =
     "Questa richiesta può essere decisa solo dal proprietario, dall'app su questo computer: da qui non è consentito.";
@@ -443,6 +464,8 @@ pub(crate) struct Inner {
     pub(crate) active_compares: Mutex<HashMap<String, compare::ActiveCompare>>,
     /// Runs (`run_id` -> `session_id`) still saving what they produced (see [`SavingGuard`]).
     pub(crate) saving_runs: Mutex<HashMap<String, String>>,
+    /// Sessions currently executing a `send_queued_message_now` transition (blocks auto-drain from racing).
+    pub(crate) queue_send_now: Mutex<HashSet<String>>,
     /// Per-local-runtime concurrency semaphores used by compare turns to avoid GPU OOM.
     pub(crate) runtime_gates: Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>,
     /// Thinking mode chosen for a user message, reused on regenerate/retry when not overridden.
@@ -790,6 +813,7 @@ impl Engine {
             runs: Default::default(),
             active_compares: Default::default(),
             saving_runs: Default::default(),
+            queue_send_now: Default::default(),
             runtime_gates: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
@@ -2704,6 +2728,7 @@ impl Engine {
             &entry.run_events,
             &entry.feedback,
             &entry.turn_versions,
+            &entry.queued_messages,
         ) {
             for p in &written_attachments {
                 let _ = std::fs::remove_file(p);
@@ -4945,9 +4970,285 @@ impl Engine {
                 engine.task_segment_ended(ctx, ended, &out.final_text).await;
             } else if let (Ok(()), Some((to, summary))) = (&res, out.handoff) {
                 engine.continue_handoff(&session.id, &from_name, &from_mode, &to, &summary, hops, thinking, web_search).await;
+            } else if status == "succeeded" {
+                engine.drain_next_queued_message(&session.id).await;
             }
         });
         Ok(run_id)
+    }
+
+    // ------------------------------------------------------------------ session message queue
+
+    /// Lists queued follow-up messages for a session in FIFO order.
+    pub fn list_queued_messages(&self, session_id: &str) -> Result<Vec<aiw_core::api::QueuedMessage>> {
+        self.evict_expired_temporary_sessions();
+        if let Some(entry) = self.0.temporary.lock().unwrap().get(session_id) {
+            return Ok(entry.list_queued_messages().into_iter().map(|m| m.to_public()).collect());
+        }
+        if !self.session_exists(session_id)? {
+            return Err(Error::NotFound(format!("sessione {session_id} non trovata")));
+        }
+        Ok(self.0.store.list_queued_messages(session_id)?.into_iter().map(|m| m.to_public()).collect())
+    }
+
+    /// Validates attachments for a queued message using the same limits as normal runs
+    /// (`MAX_ATTACHMENTS_PER_MESSAGE`, `MAX_ATTACHMENT_BYTES`, `MAX_ATTACHMENTS_TOTAL_BYTES`).
+    async fn validate_queued_attachments(
+        uploads: Vec<aiw_core::api::AttachmentUpload>,
+    ) -> Result<(Vec<aiw_core::api::AttachmentUpload>, Vec<aiw_core::api::QueuedAttachmentMeta>)> {
+        if uploads.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let cloned = uploads.clone();
+        let prepared = tokio::task::spawn_blocking(move || attachments::prepare(cloned)).await.map_err(Error::other)??;
+        let metas = prepared
+            .into_iter()
+            .map(|p| aiw_core::api::QueuedAttachmentMeta { name: p.name, mime: p.mime, size: p.bytes.len() as u64 })
+            .collect();
+        Ok((uploads, metas))
+    }
+
+    /// Appends a follow-up message to the session's FIFO queue.
+    pub async fn enqueue_message(&self, session_id: &str, req: EnqueueMessageInput) -> Result<aiw_core::api::QueuedMessage> {
+        self.evict_expired_temporary_sessions();
+        if req.input.trim().is_empty() && req.uploads.is_empty() {
+            return Err(Error::Invalid("messaggio vuoto".into()));
+        }
+        if self.0.active_compares.lock().unwrap().values().any(|c| c.session_id == session_id) {
+            return Err(Error::Conflict("non puoi accodare messaggi durante un confronto tra modelli".into()));
+        }
+        let is_temporary = self.is_temporary_session(session_id);
+        if !is_temporary && !self.session_exists(session_id)? {
+            return Err(Error::NotFound(format!("sessione {session_id} non trovata")));
+        }
+        let (attachments, attachment_metas) = Self::validate_queued_attachments(req.uploads).await?;
+        let now = now_rfc3339();
+        let record = store::StoredQueuedMessage {
+            id: new_id("qmsg"),
+            session_id: session_id.to_string(),
+            seq: 0,
+            input: req.input,
+            attachments,
+            attachment_metas,
+            knowledge_collections: req.knowledge_collections,
+            thinking: req.thinking,
+            web_search: req.web_search,
+            origin_owner: req.origin.is_some_and(|o| o.owner),
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        let saved = if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.enqueue_message(record)
+        } else {
+            self.0.store.enqueue_message(record)?
+        };
+        Ok(saved.to_public())
+    }
+
+    /// Updates an existing queued message's text (and optionally attachments/collections/thinking/web_search).
+    pub async fn update_queued_message(
+        &self,
+        session_id: &str,
+        id: &str,
+        req: UpdateQueuedMessageInput,
+    ) -> Result<aiw_core::api::QueuedMessage> {
+        self.evict_expired_temporary_sessions();
+        let is_temporary = self.is_temporary_session(session_id);
+        let mut record = if is_temporary {
+            let temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.get_queued_message(id).ok_or_else(|| Error::NotFound(format!("messaggio in coda {id} non trovato")))?
+        } else {
+            if !self.session_exists(session_id)? {
+                return Err(Error::NotFound(format!("sessione {session_id} non trovata")));
+            }
+            self.0
+                .store
+                .get_queued_message(session_id, id)?
+                .ok_or_else(|| Error::NotFound(format!("messaggio in coda {id} non trovato")))?
+        };
+        if let Some(new_uploads) = req.uploads {
+            let (attachments, attachment_metas) = Self::validate_queued_attachments(new_uploads).await?;
+            record.attachments = attachments;
+            record.attachment_metas = attachment_metas;
+        }
+        if req.input.trim().is_empty() && record.attachments.is_empty() {
+            return Err(Error::Invalid("messaggio vuoto".into()));
+        }
+        record.input = req.input;
+        if let Some(kc) = req.knowledge_collections {
+            record.knowledge_collections = kc;
+        }
+        if let Some(t) = req.thinking {
+            record.thinking = t;
+        }
+        if let Some(ws) = req.web_search {
+            record.web_search = ws;
+        }
+        record.updated_at = now_rfc3339();
+        let updated = if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get_mut(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.update_queued_message(&record)
+        } else {
+            self.0.store.update_queued_message(&record)?
+        };
+        if !updated {
+            return Err(Error::NotFound(format!("messaggio in coda {id} non trovato")));
+        }
+        Ok(record.to_public())
+    }
+
+    /// Removes a queued message without affecting any active run.
+    pub fn delete_queued_message(&self, session_id: &str, id: &str) -> Result<()> {
+        self.evict_expired_temporary_sessions();
+        if self.is_temporary_session(session_id) {
+            let removed = self.0.temporary.lock().unwrap().get_mut(session_id).is_some_and(|e| e.delete_queued_message(id));
+            if !removed {
+                return Err(Error::NotFound(format!("messaggio in coda {id} non trovato")));
+            }
+            return Ok(());
+        }
+        if !self.session_exists(session_id)? {
+            return Err(Error::NotFound(format!("sessione {session_id} non trovata")));
+        }
+        if !self.0.store.delete_queued_message(session_id, id)? {
+            return Err(Error::NotFound(format!("messaggio in coda {id} non trovato")));
+        }
+        Ok(())
+    }
+
+    /// Cancels any active run on `session_id`, waits for it to settle, removes the chosen queued
+    /// message, and starts it immediately.
+    pub async fn send_queued_message_now(&self, session_id: &str, id: &str, origin: Option<RunOrigin>) -> Result<String> {
+        self.evict_expired_temporary_sessions();
+        if self.0.active_compares.lock().unwrap().values().any(|c| c.session_id == session_id) {
+            return Err(Error::Conflict("attendi la fine del confronto tra modelli prima di inviare un messaggio in coda".into()));
+        }
+        let is_temporary = self.is_temporary_session(session_id);
+        let exists = if is_temporary {
+            let temp = self.0.temporary.lock().unwrap();
+            let entry = temp.get(session_id).ok_or_else(|| Error::NotFound(format!("sessione {session_id} non trovata")))?;
+            entry.get_queued_message(id).is_some()
+        } else {
+            if !self.session_exists(session_id)? {
+                return Err(Error::NotFound(format!("sessione {session_id} non trovata")));
+            }
+            self.0.store.get_queued_message(session_id, id)?.is_some()
+        };
+        if !exists {
+            return Err(Error::NotFound(format!("messaggio in coda {id} non trovato")));
+        }
+
+        struct SendNowGuard {
+            engine: Engine,
+            session_id: String,
+        }
+        impl Drop for SendNowGuard {
+            fn drop(&mut self) {
+                self.engine.0.queue_send_now.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.session_id);
+            }
+        }
+        {
+            let mut active = self.0.queue_send_now.lock().unwrap();
+            if !active.insert(session_id.to_string()) {
+                return Err(Error::Conflict("un altro messaggio in coda è già in fase di avvio".into()));
+            }
+        }
+        let _guard = SendNowGuard { engine: self.clone(), session_id: session_id.to_string() };
+
+        // Cancel any active run on this session and decline open interactions so it settles promptly.
+        let active = {
+            let runs = self.0.runs.lock().unwrap();
+            runs.iter()
+                .find(|(_, h)| !h.done && h.session_id.as_deref() == Some(session_id))
+                .map(|(rid, h)| (rid.clone(), h.cancel.clone()))
+        };
+        if let Some((active_rid, cancel)) = active {
+            if self.has_open_interaction(&active_rid) {
+                self.decline_interactions_for_run(&active_rid);
+            }
+            cancel.cancel();
+            for _ in 0..500 {
+                let run_busy = self.0.runs.lock().unwrap().values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id));
+                let saving_busy = self.0.saving_runs.lock().unwrap().values().any(|s| s == session_id);
+                if !run_busy && !saving_busy {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        let item = if is_temporary {
+            let mut temp = self.0.temporary.lock().unwrap();
+            temp.get_mut(session_id).and_then(|e| e.take_queued_message_by_id(id))
+        } else {
+            self.0.store.take_queued_message_by_id(session_id, id)?
+        };
+        let Some(item) = item else {
+            return Err(Error::NotFound(format!("messaggio in coda {id} non trovato")));
+        };
+        let effective_origin = origin.unwrap_or(RunOrigin { owner: item.origin_owner, questions: true, secrets: item.origin_owner });
+        self.start_run_with_overrides(
+            session_id,
+            item.input,
+            None,
+            item.thinking,
+            item.web_search,
+            item.attachments,
+            Some(effective_origin),
+            None,
+            item.knowledge_collections,
+            None,
+        )
+        .await
+    }
+
+    /// Pops and dispatches the head queued message for `session_id` after a normal run succeeds.
+    async fn drain_next_queued_message(&self, session_id: &str) {
+        if self.0.queue_send_now.lock().unwrap().contains(session_id) {
+            return;
+        }
+        if self.0.active_compares.lock().unwrap().values().any(|c| c.session_id == session_id)
+            || self.0.runs.lock().unwrap().values().any(|h| !h.done && h.session_id.as_deref() == Some(session_id))
+        {
+            return;
+        }
+        let next = if self.is_temporary_session(session_id) {
+            let mut temp = self.0.temporary.lock().unwrap();
+            temp.get_mut(session_id).and_then(|e| e.take_head_queued_message())
+        } else {
+            match self.0.store.take_head_queued_message(session_id) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!("impossibile leggere la coda messaggi per {session_id}: {e}");
+                    return;
+                }
+            }
+        };
+        let Some(item) = next else {
+            return;
+        };
+        let origin = RunOrigin { owner: item.origin_owner, questions: true, secrets: item.origin_owner };
+        if let Err(e) = self
+            .start_run_with_overrides(
+                session_id,
+                item.input,
+                None,
+                item.thinking,
+                item.web_search,
+                item.attachments,
+                Some(origin),
+                None,
+                item.knowledge_collections,
+                None,
+            )
+            .await
+        {
+            tracing::warn!("impossibile avviare il messaggio in coda {} per {session_id}: {e}", item.id);
+        }
     }
 
     /// Computes lightweight topic label and optional topic-shift suggestion in the background
@@ -6360,6 +6661,8 @@ mod tests_memory;
 mod tests_optimize;
 #[cfg(test)]
 mod tests_proactive;
+#[cfg(test)]
+mod tests_queue;
 #[cfg(test)]
 mod tests_roles;
 #[cfg(test)]

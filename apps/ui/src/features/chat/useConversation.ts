@@ -7,6 +7,7 @@ import type {
   AttachmentUpload,
   CompareGroup,
   CompareStats,
+  QueuedMessage,
   RunState,
   ThinkingMode,
   TurnVersionsResponse,
@@ -105,6 +106,8 @@ export function useConversation(
   const [runId, setRunId] = useState<string | null>(null);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("idle");
   const [runState, setRunState] = useState<RunState>({});
+  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
+  const [queueBusyId, setQueueBusyId] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryState>({ status: "loading" });
   const [readySessionId, setReadySessionId] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -123,6 +126,9 @@ export function useConversation(
   // The run asked to hand the conversation over: the engine starts the next agent's run once this one is stored.
   const handoffSeen = useRef(false);
   const follow = useRef<((forSession: string) => Promise<void>) | null>(null);
+  const queuedMessagesRef = useRef<QueuedMessage[]>([]);
+  queuedMessagesRef.current = queuedMessages;
+  const followQueuedRef = useRef<((forSession: string) => Promise<void>) | null>(null);
   const current = useRef(sessionId);
   current.current = sessionId;
   const onGone = useRef(opts.onGone);
@@ -239,13 +245,16 @@ export function useConversation(
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
         void qc.invalidateQueries({ queryKey: qk.approvals() });
         if (e.type === "RUN_FINISHED" && handoffSeen.current) void follow.current?.(forSession);
+        else if (e.type === "RUN_FINISHED" && queuedMessagesRef.current.length > 0)
+          void followQueuedRef.current?.(forSession);
         else {
           // Refresh persisted message IDs and turn version metadata once the backend finishes persisting,
           // preserving transient live tool-card approval badges on the current items list.
           void Promise.all([
             api.messages(forSession).catch(() => null),
             api.sessionVersions(forSession).catch(() => null),
-          ]).then(([msgs, vers]) => {
+            callSafely(() => api.sessionQueue?.(forSession) ?? Promise.resolve(null), null),
+          ]).then(([msgs, vers, q]) => {
             if (current.current !== forSession) return;
             if (msgs) {
               const userIds = msgs.filter((m) => m.role === "user").map((m) => m.id);
@@ -276,6 +285,7 @@ export function useConversation(
               });
             }
             if (vers) setVersions(vers);
+            if (q) setQueuedMessages(q);
           });
         }
       }
@@ -323,7 +333,7 @@ export function useConversation(
             void qc.invalidateQueries({ queryKey: qk.approvals() });
             void (async () => {
               try {
-                const [msgs, stored, vers] = await Promise.all([
+                const [msgs, stored, vers, q] = await Promise.all([
                   qc.fetchQuery({
                     queryKey: qk.sessions.messages(forSession),
                     queryFn: () => api.messages(forSession),
@@ -335,11 +345,13 @@ export function useConversation(
                   Promise.resolve()
                     .then(() => api.sessionVersions(forSession))
                     .catch(() => null),
+                  callSafely(() => api.sessionQueue?.(forSession) ?? Promise.resolve(null), null),
                 ]);
                 if (!mounted.current || current.current !== forSession || activeRunRef.current !== null) return;
                 rememberSessionImages(forSession, stored);
                 setItems(historyToItems(msgs, { images: imagesFor(forSession) }));
                 if (vers) setVersions(vers);
+                if (q) setQueuedMessages(q);
               } catch {
                 // Keep settled streaming rows visible if the background history refresh fails.
               }
@@ -431,6 +443,43 @@ export function useConversation(
   );
   follow.current = followHandoff;
 
+  /** After a normal run finishes while queued messages exist: polls briefly for the auto-drained run and attaches. */
+  const followQueued = useCallback(
+    async (forSession: string) => {
+      for (let i = 0; i < 20 && current.current === forSession; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, 80));
+        if (!mounted.current || current.current !== forSession) return;
+        const next = await api.activeRun(forSession).catch(() => null);
+        if (!mounted.current || current.current !== forSession) return;
+        if (next && next !== activeRunRef.current) {
+          const [msgs, q, vers] = await Promise.all([
+            api.messages(forSession).catch(() => null),
+            callSafely(() => api.sessionQueue?.(forSession) ?? Promise.resolve([]), []),
+            api.sessionVersions(forSession).catch(() => null),
+          ]);
+          if (!mounted.current || current.current !== forSession) return;
+          if (msgs) setItems(historyToItems(msgs, { images: imagesFor(forSession) }));
+          setQueuedMessages(q);
+          if (vers) setVersions(vers);
+          void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+          return attach(next, forSession);
+        }
+      }
+      const [msgs, q, vers] = await Promise.all([
+        api.messages(forSession).catch(() => null),
+        callSafely(() => api.sessionQueue?.(forSession) ?? Promise.resolve([]), []),
+        api.sessionVersions(forSession).catch(() => null),
+      ]);
+      if (!mounted.current || current.current !== forSession) return;
+      if (msgs) setItems(historyToItems(msgs, { images: imagesFor(forSession) }));
+      setQueuedMessages(q);
+      if (vers) setVersions(vers);
+      void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+    },
+    [api, qc, attach],
+  );
+  followQueuedRef.current = followQueued;
+
   const clearCompareUnsubs = useCallback(() => {
     for (const stopSub of compareUnsubs.current.values()) stopSub();
     compareUnsubs.current.clear();
@@ -521,6 +570,8 @@ export function useConversation(
     setRunId(null);
     setStreamStatus("idle");
     setRunState({});
+    setQueuedMessages([]);
+    setQueueBusyId(null);
     setItems([]);
     setVersions({});
     setCompares([]);
@@ -532,7 +583,7 @@ export function useConversation(
     }
     setHistory({ status: "loading" });
     let alive = true;
-    // Launch all five independent session-open fetches concurrently in the same turn.
+    // Launch all independent session-open fetches concurrently in the same turn.
     const messagesPromise = qc.fetchQuery({
       queryKey: qk.sessions.messages(sessionId),
       queryFn: () => api.messages(sessionId),
@@ -545,6 +596,12 @@ export function useConversation(
     const imagesPromise = callSafely(() => api.sessionImages(sessionId), []);
     const versionsPromise = callSafely(() => api.sessionVersions(sessionId), {});
     const comparesPromise = callSafely(() => api.sessionCompares(sessionId), []);
+    const queuePromise = callSafely(() => api.sessionQueue?.(sessionId) ?? Promise.resolve([]), []);
+
+    void queuePromise.then((storedQueue) => {
+      if (!alive || current.current !== sessionId) return;
+      setQueuedMessages(storedQueue);
+    });
 
     void versionsPromise.then((storedVersions) => {
       if (!alive || current.current !== sessionId) return;
@@ -1110,6 +1167,140 @@ export function useConversation(
     [api, qc],
   );
 
+  /** Enqueues a follow-up message in the current session's FIFO queue while a run is active. */
+  const enqueue = useCallback(
+    async (
+      text: string,
+      onRejected?: () => void,
+      files: PendingFile[] = [],
+      knowledgeCollections: string[] = [],
+    ): Promise<QueuedMessage | null> => {
+      const { sessionId: sid } = latest.current;
+      if (!sid || !api.enqueueMessage) {
+        onRejected?.();
+        return null;
+      }
+      let uploads: AttachmentUpload[] = [];
+      if (files.length > 0) {
+        try {
+          uploads = await toUploads(files);
+        } catch (e) {
+          onRejected?.();
+          toast(t("chat.non_riesco_a_leggere_gli", { error: errorMessage(e) }), "crit");
+          return null;
+        }
+        if (current.current !== sid) {
+          onRejected?.();
+          return null;
+        }
+      }
+      try {
+        const item = await api.enqueueMessage(sid, {
+          input: text,
+          thinking: thinking.current,
+          web_search: webSearch.current,
+          ...(uploads.length > 0 ? { attachments: uploads } : {}),
+          ...(knowledgeCollections.length > 0 ? { knowledge_collections: knowledgeCollections } : {}),
+        });
+        if (!mounted.current || current.current !== sid) return item;
+        setQueuedMessages((prev) => [...prev.filter((x) => x.id !== item.id), item]);
+        return item;
+      } catch (e) {
+        onRejected?.();
+        if (isNotFound(e) && mounted.current && onGone.current) {
+          onGone.current(sid);
+          return null;
+        }
+        toast(t("chat.coda_errore_accoda", { error: errorMessage(e) }), "crit");
+        return null;
+      }
+    },
+    [api],
+  );
+
+  /** Updates the text of a queued message in place. */
+  const updateQueued = useCallback(
+    async (itemId: string, input: string): Promise<boolean> => {
+      const { sessionId: sid } = latest.current;
+      if (!sid || !api.updateQueuedMessage) return false;
+      setQueueBusyId(itemId);
+      try {
+        const updated = await api.updateQueuedMessage(sid, itemId, { input });
+        if (!mounted.current || current.current !== sid) return true;
+        setQueuedMessages((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+        return true;
+      } catch (e) {
+        if (isNotFound(e) && mounted.current && onGone.current) {
+          const refreshed = await callSafely(() => api.sessionQueue?.(sid) ?? Promise.resolve(null), null);
+          if (refreshed && current.current === sid) setQueuedMessages(refreshed);
+        }
+        toast(t("chat.coda_errore_aggiorna", { error: errorMessage(e) }), "crit");
+        return false;
+      } finally {
+        setQueueBusyId((cur) => (cur === itemId ? null : cur));
+      }
+    },
+    [api],
+  );
+
+  /** Deletes a queued message from the session's FIFO queue. */
+  const deleteQueued = useCallback(
+    async (itemId: string): Promise<boolean> => {
+      const { sessionId: sid } = latest.current;
+      if (!sid || !api.deleteQueuedMessage) return false;
+      setQueueBusyId(itemId);
+      try {
+        await api.deleteQueuedMessage(sid, itemId);
+        if (!mounted.current || current.current !== sid) return true;
+        setQueuedMessages((prev) => prev.filter((x) => x.id !== itemId));
+        return true;
+      } catch (e) {
+        toast(t("chat.coda_errore_elimina", { error: errorMessage(e) }), "crit");
+        return false;
+      } finally {
+        setQueueBusyId((cur) => (cur === itemId ? null : cur));
+      }
+    },
+    [api],
+  );
+
+  /** Cancels any active run, pops the selected queued item, and starts it immediately. */
+  const sendQueuedNow = useCallback(
+    async (itemId: string): Promise<boolean> => {
+      const { sessionId: sid, attach: join } = latest.current;
+      if (!sid || !api.sendQueuedMessageNow) return false;
+      setQueueBusyId(itemId);
+      try {
+        const { run_id } = await api.sendQueuedMessageNow(sid, itemId);
+        if (!mounted.current || current.current !== sid) return true;
+        unsub.current?.();
+        unsub.current = null;
+        const [msgs, q, vers] = await Promise.all([
+          api.messages(sid).catch(() => null),
+          callSafely(() => api.sessionQueue?.(sid) ?? Promise.resolve([]), []),
+          api.sessionVersions(sid).catch(() => null),
+        ]);
+        if (!mounted.current || current.current !== sid) return true;
+        if (msgs) setItems(historyToItems(msgs, { images: imagesFor(sid) }));
+        setQueuedMessages(q);
+        if (vers) setVersions(vers);
+        void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        join(run_id, sid);
+        return true;
+      } catch (e) {
+        if (isNotFound(e) && mounted.current && onGone.current) {
+          const refreshed = await callSafely(() => api.sessionQueue?.(sid) ?? Promise.resolve(null), null);
+          if (refreshed && current.current === sid) setQueuedMessages(refreshed);
+        }
+        toast(t("chat.coda_errore_invia_ora", { error: errorMessage(e) }), "crit");
+        return false;
+      } finally {
+        setQueueBusyId((cur) => (cur === itemId ? null : cur));
+      }
+    },
+    [api, qc],
+  );
+
   const effectiveHistory: HistoryState =
     sessionId && history.status === "ready" && readySessionId !== sessionId ? { status: "loading" } : history;
 
@@ -1119,6 +1310,8 @@ export function useConversation(
     compares,
     compareRunning,
     compareResolving,
+    queuedMessages,
+    queueBusyId,
     runId,
     running: runId !== null,
     streamStatus,
@@ -1134,6 +1327,10 @@ export function useConversation(
     reload,
     retryStream,
     send,
+    enqueue,
+    updateQueued,
+    deleteQueued,
+    sendQueuedNow,
     sendCompare,
     attachRouted,
     sendAction,

@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Coda di messaggi per sessione durante la generazione (schema database v21).** Mentre un modello locale sta rispondendo in una chat singola, `Invio` semplice o il pulsante «Accoda» aggiungono il messaggio di follow-up (con allegati, raccolte `#`, ragionamento e ricerca web) in una coda FIFO salvata in SQLite (`queued_messages`, con pulizia `ON DELETE CASCADE` all'eliminazione della sessione) oppure in memoria per le chat temporanee (migrata in SQLite con «Salva nella cronologia»). I messaggi accodati compaiono in un pannello ancorato sopra il composer con azioni «Invia ora» (annulla il run attivo e avvia subito la voce scelta), «Modifica» in linea ed «Elimina»; al termine con successo del run corrente il motore avvia automaticamente il primo elemento in coda e l'interfaccia aggancia il nuovo stream, mentre in caso di errore o annullamento lo svuotamento resta in pausa. Restano invariati `Ctrl+Invio` («Chiedi in un nuovo branch»), `Esc` («Ferma») e la risposta ai prompt interattivi. Nuovi endpoint `GET/POST /api/sessions/{id}/queue`, `PATCH/DELETE /api/sessions/{id}/queue/{item_id}` e `POST /api/sessions/{id}/queue/{item_id}/send-now`. Provato con test automatici Rust/UI e demo interattiva; **non provato con un modello locale reale su dispositivo**.
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v20 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.

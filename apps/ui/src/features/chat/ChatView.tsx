@@ -866,6 +866,7 @@ export function ChatView() {
     compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    enqueueConv: conv.enqueue,
     sendCompare: conv.sendCompare,
     compareProfileIds,
     primaryProfileId,
@@ -891,6 +892,7 @@ export function ChatView() {
     compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
+    enqueueConv: conv.enqueue,
     sendCompare: conv.sendCompare,
     compareProfileIds,
     primaryProfileId,
@@ -1038,6 +1040,34 @@ export function ChatView() {
       return;
     }
     void sendConv(rawText, restore, files, pickedIds);
+  }, []);
+
+  const queueMessage = useCallback((submittedText?: string) => {
+    const {
+      draftKey: curDraftKey,
+      attachments: curAttachments,
+      openId: curOpenId,
+      lazySending: curLazySending,
+      running: curRunning,
+      compareRunning: curCompareRunning,
+      hasOpenPrompt: curHasOpenPrompt,
+      enqueueConv,
+      selectedCollections: curSelectedCollections,
+    } = latestSendRef.current;
+    const curInput = submittedText ?? getDraft(curDraftKey);
+    const rawText = curInput.trim();
+    const files = curAttachments.files;
+    if ((!rawText && files.length === 0) || !curOpenId || curLazySending || curCompareRunning) return;
+    if (!curRunning || curHasOpenPrompt) return;
+    const pickedIds = curSelectedCollections.map((c) => c.id);
+    setDraft(curDraftKey, "");
+    curAttachments.clear();
+    setSelectedCollectionIds([]);
+    setKnowledgePickerOpen(false);
+    const restore = () => giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
+    void enqueueConv(rawText, restore, files, pickedIds).then((queued) => {
+      if (queued) setAnnounce(tr("chat.coda_messaggio_aggiunto", { n: queued.seq }));
+    });
   }, []);
 
   const sendInNewBranch = useCallback((submittedText?: string) => {
@@ -1549,6 +1579,53 @@ export function ChatView() {
     }),
     [webSearch, setWebSearch, webSearchLocked, webSearchDisabledReason],
   );
+  const handleSendQueuedNow = useCallback(
+    (id: string) => {
+      log.current?.scrollToBottom();
+      void conv.sendQueuedNow(id).then((ok) => {
+        if (ok) setAnnounce(tr("chat.coda_messaggio_avviato"));
+      });
+    },
+    [conv.sendQueuedNow],
+  );
+  const handleEditQueued = useCallback(
+    async (id: string, input: string) => {
+      const ok = await conv.updateQueued(id, input);
+      if (ok) setAnnounce(tr("chat.coda_messaggio_aggiornato"));
+      return ok;
+    },
+    [conv.updateQueued],
+  );
+  const handleDeleteQueued = useCallback(
+    (id: string) => {
+      void conv.deleteQueued(id).then((ok) => {
+        if (ok) setAnnounce(tr("chat.coda_messaggio_eliminato"));
+      });
+    },
+    [conv.deleteQueued],
+  );
+  const composerQueue = useMemo(
+    () =>
+      openId && conv.queuedMessages.length > 0
+        ? {
+            items: conv.queuedMessages,
+            ephemeral: isTemporary,
+            busyId: conv.queueBusyId,
+            onSendNow: handleSendQueuedNow,
+            onEdit: handleEditQueued,
+            onDelete: handleDeleteQueued,
+          }
+        : undefined,
+    [
+      openId,
+      conv.queuedMessages,
+      isTemporary,
+      conv.queueBusyId,
+      handleSendQueuedNow,
+      handleEditQueued,
+      handleDeleteQueued,
+    ],
+  );
   const anyRunning = conv.running || conv.compareRunning;
   const headerCompare = useMemo(
     () =>
@@ -1781,8 +1858,10 @@ export function ChatView() {
             <Composer
               attachments={composerAttachments}
               knowledge={composerKnowledge}
+              queue={composerQueue}
               draftKey={draftKey}
               onSend={send}
+              onQueue={openId && conv.running && !conv.hasOpenPrompt && !conv.compareRunning ? queueMessage : undefined}
               onBranchSend={!simple && openId && !isTemporary ? sendInNewBranch : undefined}
               onStop={conv.compareRunning ? conv.stopAllCompares : conv.stop}
               running={anyRunning}

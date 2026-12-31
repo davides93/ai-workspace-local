@@ -319,9 +319,21 @@ CREATE INDEX documents_channel_session_id
     WHERE kind IN ('channel_conv', 'channel_context') AND json_valid(json);
 ";
 
-const STAGES: [&str; 20] = [
+const STAGE_21: &str = "
+CREATE TABLE queued_messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX queued_messages_session_seq ON queued_messages(session_id, seq);
+";
+
+const STAGES: [&str; 21] = [
     STAGE_1, STAGE_2, STAGE_3, STAGE_4, STAGE_5, STAGE_6, STAGE_7, STAGE_8, STAGE_9, STAGE_10, STAGE_11, STAGE_12, STAGE_13, STAGE_14,
-    STAGE_15, STAGE_16, STAGE_17, STAGE_18, STAGE_19, STAGE_20,
+    STAGE_15, STAGE_16, STAGE_17, STAGE_18, STAGE_19, STAGE_20, STAGE_21,
 ];
 
 /// Data an installation of stage `stage` could have had, as the app of that time wrote it.

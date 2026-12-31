@@ -2044,9 +2044,147 @@ export class MockTransport implements Transport {
   /** The run of the Assistente that is going on in a session (`assistant.ts`): a conversation opened again re-attaches to it, like the live one. */
   private assistantRuns = new Map<string, string>();
   async activeRun(sessionId?: string) {
-    if (sessionId !== undefined && !sessions.some((s) => s.id === sessionId))
+    if (sessionId !== undefined && !this.findSession(sessionId))
       throw new ApiError(404, `sessione ${sessionId} non trovata`);
-    return (sessionId !== undefined ? this.assistantRuns.get(sessionId) : undefined) ?? null;
+    if (sessionId === undefined) return null;
+    return this.drainedActiveRuns.get(sessionId) ?? this.assistantRuns.get(sessionId) ?? null;
+  }
+
+  private sessionActiveRuns = new Map<string, string>();
+  private drainedActiveRuns = new Map<string, string>();
+  private runToSession = new Map<string, string>();
+  private queueSendNowSessions = new Set<string>();
+  private queuedMessages = new Map<
+    string,
+    Array<{ item: import("../types").QueuedMessage; uploads: AttachmentUpload[] }>
+  >();
+  private nextQueueSeq = new Map<string, number>();
+
+  async sessionQueue(sessionId: string): Promise<import("../types").QueuedMessage[]> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    return structuredClone((this.queuedMessages.get(sessionId) ?? []).map((e) => e.item));
+  }
+
+  async enqueueMessage(
+    sessionId: string,
+    body: import("../types").EnqueueMessageBody,
+  ): Promise<import("../types").QueuedMessage> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const uploads = body.attachments ?? [];
+    if (!body.input.trim() && uploads.length === 0) throw new ApiError(400, "messaggio vuoto");
+    const metas = uploads.map((u) => ({
+      name: u.name,
+      mime: u.mime || "application/octet-stream",
+      size: Math.floor((u.data.replace(/=+$/, "").length * 3) / 4),
+    }));
+    const seq = (this.nextQueueSeq.get(sessionId) ?? 0) + 1;
+    this.nextQueueSeq.set(sessionId, seq);
+    const ts = now();
+    const item: import("../types").QueuedMessage = {
+      id: nid("qmsg"),
+      session_id: sessionId,
+      seq,
+      input: body.input,
+      ...(metas.length > 0 ? { attachments: metas } : {}),
+      ...(body.knowledge_collections?.length ? { knowledge_collections: [...body.knowledge_collections] } : {}),
+      ...(body.thinking ? { thinking: body.thinking } : {}),
+      ...(body.web_search ? { web_search: body.web_search } : {}),
+      created_at: ts,
+      updated_at: ts,
+    };
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    list.push({ item, uploads: [...uploads] });
+    this.queuedMessages.set(sessionId, list);
+    return structuredClone(item);
+  }
+
+  async updateQueuedMessage(
+    sessionId: string,
+    itemId: string,
+    body: import("../types").UpdateQueuedMessageBody,
+  ): Promise<import("../types").QueuedMessage> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    const entry = list.find((e) => e.item.id === itemId);
+    if (!entry) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+    const nextUploads = body.attachments !== undefined ? [...body.attachments] : entry.uploads;
+    if (!body.input.trim() && nextUploads.length === 0) throw new ApiError(400, "messaggio vuoto");
+    entry.uploads = nextUploads;
+    entry.item = {
+      ...entry.item,
+      input: body.input,
+      ...(nextUploads.length > 0
+        ? {
+            attachments: nextUploads.map((u) => ({
+              name: u.name,
+              mime: u.mime || "application/octet-stream",
+              size: Math.floor((u.data.replace(/=+$/, "").length * 3) / 4),
+            })),
+          }
+        : { attachments: undefined }),
+      ...(body.knowledge_collections !== undefined ? { knowledge_collections: [...body.knowledge_collections] } : {}),
+      ...(body.thinking !== undefined ? { thinking: body.thinking ?? undefined } : {}),
+      ...(body.web_search !== undefined ? { web_search: body.web_search ?? undefined } : {}),
+      updated_at: now(),
+    };
+    return structuredClone(entry.item);
+  }
+
+  async deleteQueuedMessage(sessionId: string, itemId: string): Promise<void> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    const idx = list.findIndex((e) => e.item.id === itemId);
+    if (idx < 0) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+    list.splice(idx, 1);
+  }
+
+  async sendQueuedMessageNow(sessionId: string, itemId: string): Promise<{ run_id: string }> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    const idx = list.findIndex((e) => e.item.id === itemId);
+    if (idx < 0) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+    this.queueSendNowSessions.add(sessionId);
+    try {
+      const active = this.sessionActiveRuns.get(sessionId);
+      if (active) await this.cancelRun(active);
+      const curList = this.queuedMessages.get(sessionId) ?? [];
+      const curIdx = curList.findIndex((e) => e.item.id === itemId);
+      if (curIdx < 0) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+      const [picked] = curList.splice(curIdx, 1);
+      return await this.startRun(
+        sessionId,
+        picked.item.input,
+        undefined,
+        picked.item.thinking,
+        picked.uploads,
+        picked.item.knowledge_collections ?? [],
+        picked.item.web_search,
+      );
+    } finally {
+      this.queueSendNowSessions.delete(sessionId);
+    }
+  }
+
+  private async drainMockQueue(sessionId: string) {
+    if (this.queueSendNowSessions.has(sessionId) || this.sessionActiveRuns.has(sessionId)) return;
+    const list = this.queuedMessages.get(sessionId);
+    if (!list || list.length === 0) return;
+    const picked = list.shift();
+    if (!picked) return;
+    try {
+      const { run_id } = await this.startRun(
+        sessionId,
+        picked.item.input,
+        undefined,
+        picked.item.thinking,
+        picked.uploads,
+        picked.item.knowledge_collections ?? [],
+        picked.item.web_search,
+      );
+      this.drainedActiveRuns.set(sessionId, run_id);
+    } catch {
+      // Best-effort demo drain.
+    }
   }
   /** The screenshots the demo emitted for the session's runs, in the order they were taken. */
   async sessionImages(sessionId: string): Promise<SessionImage[]> {
@@ -2445,8 +2583,16 @@ export class MockTransport implements Transport {
     const seq = list.length;
     list.push(ev);
     this.runLog.set(runId, list);
+    const sid = this.runToSession.get(runId);
+    if (sid && (e.type === "RUN_FINISHED" || e.type === "RUN_ERROR")) {
+      if (this.sessionActiveRuns.get(sid) === runId) this.sessionActiveRuns.delete(sid);
+      if (this.drainedActiveRuns.get(sid) === runId) this.drainedActiveRuns.delete(sid);
+    }
     for (const fn of this.runListeners.get(runId) ?? []) {
       fn(ev, seq);
+    }
+    if (sid && e.type === "RUN_FINISHED" && !this.cancelledRuns.has(runId) && !this.queueSendNowSessions.has(sid)) {
+      setTimeout(() => void this.drainMockQueue(sid), 30);
     }
   }
 
@@ -2894,6 +3040,8 @@ export class MockTransport implements Transport {
     }
     const stored = this.storeAttachments(sessionId, attachments);
     const runId = nid("run");
+    this.sessionActiveRuns.set(sessionId, runId);
+    this.runToSession.set(runId, sessionId);
     this.runThinking.push({ runId, thinking });
     this.runWebSearch.push({ runId, webSearch });
     if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];

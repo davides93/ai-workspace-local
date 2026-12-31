@@ -1,6 +1,11 @@
 # Stato dell'app e come procedere
 
-> Aggiornamento 24 dicembre 2026 · versione v0.5.0-beta.18, build store 5020 (le novità sono provate solo con test automatici). Le sezioni storiche v0.4 sotto restano riferimenti alla prima beta.
+> Aggiornamento 31 dicembre 2026 · versione v0.5.0-beta.18, build store 5020 (le novità sono provate solo con test automatici). Le sezioni storiche v0.4 sotto restano riferimenti alla prima beta.
+
+## Coda di messaggi per sessione (schema v21, provata con test automatici)
+
+- Implementata la coda FIFO per sessione in `aiw-engine` (`queued_messages` in SQLite v21 con `ON DELETE CASCADE`, in memoria dentro `TemporarySession` con promozione su «Salva nella cronologia»), gli endpoint REST `/api/sessions/{id}/queue` e il pannello ancorato sopra il composer (`QueuedMessagesTray`) con «Invia ora», «Modifica» in linea, «Elimina» e aggancio automatico allo stream del turno successivo.
+- **Provato**: test automatici Rust (migrazione v21, persistenza, cascata, chat temporanea, limiti allegati, auto-drain FIFO, pausa su annullamento/errore, `send_now` con preemption, REST), test unitari UI e demo interattiva. **Non provato**: con un modello locale reale o su dispositivo mobile.
 
 ## Catalogo: Inkling 2 Mini, Saluki e Poodle (scritto, non provato)
 

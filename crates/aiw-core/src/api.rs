@@ -1810,6 +1810,34 @@ pub struct AttachmentData {
     pub data: String,
 }
 
+/// Lightweight metadata of an attachment stored on a queued message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QueuedAttachmentMeta {
+    pub name: String,
+    pub mime: String,
+    /// Decoded size in bytes.
+    pub size: u64,
+}
+
+/// A follow-up user message queued for a session while a run is active.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QueuedMessage {
+    pub id: String,
+    pub session_id: String,
+    pub seq: i64,
+    pub input: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<QueuedAttachmentMeta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge_collections: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_search: Option<WebSearchMode>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 /// Longest note accepted with a rating.
 pub const MAX_FEEDBACK_NOTE_CHARS: usize = 2000;
 
