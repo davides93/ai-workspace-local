@@ -107,6 +107,27 @@ describe("ids and normalization", () => {
     expect(n.params).toEqual({ temperature: 0.4, max_tokens: 1024 });
   });
 
+  it("truncates hardware load integers and keeps valid overrides", () => {
+    const n = normalizeProfile(
+      ok({
+        params: {
+          context: 8192.9,
+          gpu_layers: 12.9,
+          flash_attn: true,
+          cache_type: " q8_0 ",
+          threads: 8.9,
+        },
+      }),
+    );
+    expect(n.params).toEqual({
+      context: 8192,
+      gpu_layers: 12,
+      flash_attn: true,
+      cache_type: "q8_0",
+      threads: 8,
+    });
+  });
+
   it("keeps top_p of a profile that has it", () => {
     expect(normalizeProfile(ok({ params: { top_p: 0.95 } })).params).toEqual({ top_p: 0.95 });
   });
@@ -160,12 +181,48 @@ describe("validateProfile", () => {
       { top_p: 0 },
       { top_p: 1.5 },
       { context: 100 },
+      { context: 1_048_577 },
       { max_tokens: 0 },
+      { gpu_layers: -2 },
+      { gpu_layers: 1000 },
+      { cache_type: "q2_k" },
+      { threads: 0 },
+      { threads: 257 },
     ]) {
       expect(hasProfileErrors(validateProfile(ok({ params }), ctx)), JSON.stringify(params)).toBe(true);
     }
     expect(
-      hasProfileErrors(validateProfile(ok({ params: { temperature: 2, top_p: 1, context: 512, max_tokens: 1 } }), ctx)),
+      hasProfileErrors(
+        validateProfile(
+          ok({
+            params: {
+              temperature: 2,
+              top_p: 1,
+              context: 512,
+              max_tokens: 1,
+              gpu_layers: -1,
+              cache_type: "f16",
+              threads: 1,
+            },
+          }),
+          ctx,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      hasProfileErrors(
+        validateProfile(
+          ok({
+            params: {
+              context: 1_048_576,
+              gpu_layers: 999,
+              cache_type: "q4_0",
+              threads: 256,
+            },
+          }),
+          ctx,
+        ),
+      ),
     ).toBe(false);
   });
 
