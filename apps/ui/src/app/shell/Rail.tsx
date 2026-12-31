@@ -82,7 +82,9 @@ export function Rail({
         ? t("inbox.1_proposta_in_attesa")
         : t("inbox.proposte_in_attesa", { n: openProposals })
       : null;
-  const menuLabel = proposalCountLabel ? `${t("shell.menu")} · ${proposalCountLabel}` : t("shell.menu");
+  const quickToolsLabel = proposalCountLabel
+    ? `${t("shell.quick_tools")} · ${proposalCountLabel}`
+    : t("shell.quick_tools");
   const [expanded, setExpanded] = useState<ExpandedGroups>(() => {
     const initial: ExpandedGroups = { ...DEFAULT_EXPANDED, ...readStoredGroups() };
     const activeGroup = groupOfRoute(current);
@@ -165,10 +167,10 @@ export function Rail({
               className="rail-search rail-menu"
               aria-haspopup="dialog"
               onClick={onOpenMenu}
-              title={menuLabel}
+              title={quickToolsLabel}
             >
-              <Icon name="more" size={16} />
-              <span className="nav-text">{t("shell.menu")}</span>
+              <Icon name="sliders" size={16} />
+              <span className="nav-text">{t("shell.quick_tools")}</span>
               {proposalCountLabel && (
                 <>
                   {" "}

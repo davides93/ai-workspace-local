@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Impostazioni senza duplicati e pannello «Strumenti rapidi» in modalità Semplice.** `SettingsView` esclude ora automaticamente dalle schede schema le chiavi già gestite dai pannelli di primo livello (`panelOwnedKeys` derivato da `TOP_LEVEL_PANELS`), rimuove da `SIMPLE_SETTINGS_ALLOWLIST` le chiavi `ui.*`, `runtimes.idle_ttl_minutes`, `search.searxng_url` e `search.brave_api_key` (e `"ui"` da `SIMPLE_SETTINGS_SECTIONS`) e riserva l'editor `MailAccountsEditor` alla modalità Sviluppatore. In modalità Semplice la barra laterale desktop rinomina il pulsante del cassetto in «Strumenti rapidi» (`shell.quick_tools`) con icona `sliders`, mentre `MoreSheet` rimuove la griglia delle rotte già presenti, Tema, Lingua, il selettore modalità Avanzate e `ContainerSetup` (mantenuto in modalità Sviluppatore), conservando le utilità non-rotta (`Dall'assistente`, `Documenti`, `Lavori in background`, `Il computer dell'agente` su remoto, `ProactiveControls`), il pannello rapido `Privacy e cloud` e un unico link «Tutte le impostazioni» verso `/settings`; su mobile la `TabBar` continua a esporre solo le rotte in overflow (`Assistenti`, `Impostazioni`). Provato con test unitari, E2E e demo interattiva; **non provato su dispositivo reale**.
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v20 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.

@@ -208,7 +208,7 @@ describe("chat, simple interface", () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
     const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
     await user.click(within(sidebar).getByRole("button", { name: /^Altro/ }));
-    const menu = await screen.findByRole("dialog", { name: "Altro" });
+    const menu = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
 

@@ -15,8 +15,10 @@ import {
   matchTopLevelPanels,
   optionLabel,
   overriddenBy,
+  panelOwnedKeys,
   parseNumber,
   SIMPLE_SETTINGS_ALLOWLIST,
+  SIMPLE_SETTINGS_SECTIONS,
   sectionOf,
   shortTitle,
   shownValue,
@@ -134,9 +136,13 @@ describe("sections", () => {
     expect(isSimpleSetting("workspace.root")).toBe(false);
     expect(isSimpleSetting("policy.mode")).toBe(false);
     expect(SIMPLE_SETTINGS_ALLOWLIST.has("memory.enabled")).toBe(true);
-    expect(SIMPLE_SETTINGS_ALLOWLIST.has("runtimes.idle_ttl_minutes")).toBe(true);
+    expect(SIMPLE_SETTINGS_ALLOWLIST.has("ui.mode")).toBe(false);
+    expect(SIMPLE_SETTINGS_ALLOWLIST.has("ui.theme")).toBe(false);
+    expect(SIMPLE_SETTINGS_ALLOWLIST.has("ui.language")).toBe(false);
+    expect(SIMPLE_SETTINGS_ALLOWLIST.has("runtimes.idle_ttl_minutes")).toBe(false);
+    expect(SIMPLE_SETTINGS_SECTIONS.has("ui")).toBe(false);
     expect(sectionOf("runtimes.idle_ttl_minutes").id).toBe("app");
-    expect(isSimpleSetting("runtimes.idle_ttl_minutes")).toBe(true);
+    expect(isSimpleSetting("runtimes.idle_ttl_minutes")).toBe(false);
   });
   it("puts the calendar and mail switches in their own section, visible in the simple view too", () => {
     expect(sectionOf("connectors.mail.enabled").title).toBe("Calendario e posta");
@@ -150,12 +156,14 @@ describe("sections", () => {
     ])
       expect(isSimpleSetting(k)).toBe(true);
   });
-  it("puts the web search settings in their own section, visible in the simple view too", () => {
+  it("puts the web search settings in their own section and keeps developer search keys out of simple mode", () => {
     const keys = ["search.provider", "search.searxng_url", "search.brave_api_key"];
     for (const k of keys) {
       expect(sectionOf(k)).toMatchObject({ id: "search", title: "Ricerca web" });
-      expect(isSimpleSetting(k)).toBe(true);
     }
+    expect(isSimpleSetting("search.provider")).toBe(true);
+    expect(isSimpleSetting("search.searxng_url")).toBe(false);
+    expect(isSimpleSetting("search.brave_api_key")).toBe(false);
     expect(sectionOf("search.provider").description).toMatch(
       /inviato al motore scelto.*SearXNG può girare su questo computer/,
     );
@@ -294,10 +302,31 @@ describe("searchable descriptors", () => {
     expect(matchTopLevelPanels("zzzz-no-match", all)).toEqual([]);
   });
 
+  it("derives panel-owned schema keys from TOP_LEVEL_PANELS", () => {
+    const unsandboxed = panelOwnedKeys({ sandboxed: false });
+    for (const k of [
+      "ui.theme",
+      "ui.mode",
+      "ui.language",
+      "privacy.allow_cloud_models",
+      "privacy.cloud_masking_mode",
+      "privacy.cloud_image_policy",
+      "update.channel",
+    ]) {
+      expect(unsandboxed.has(k)).toBe(true);
+    }
+    expect(unsandboxed.has("workspace.root")).toBe(false);
+    expect(unsandboxed.has("update.auto_check")).toBe(false);
+    expect(unsandboxed.has("update.auto_download")).toBe(false);
+    expect(unsandboxed.has("routing.mode")).toBe(false);
+    expect(panelOwnedKeys({ sandboxed: true }).has("workspace.root")).toBe(true);
+  });
+
   it("matches inline bespoke editors by aliases and stripped schema keys", () => {
     const devDesktop = { simple: false, isPhone: false };
     expect(matchInlineEditors("imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
     expect(matchInlineEditors("connectors.mail.imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
+    expect(matchInlineEditors("imap", { simple: true, isPhone: false })).toEqual([]);
     expect(matchInlineEditors("voice.tts.voice", devDesktop).map((e) => e.id)).toEqual(["voice"]);
     expect(matchInlineEditors("tts", devDesktop).map((e) => e.id)).toEqual(["voice"]);
     expect(matchInlineEditors("harness", devDesktop).map((e) => e.id)).toEqual(["harness"]);

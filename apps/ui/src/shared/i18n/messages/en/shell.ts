@@ -97,6 +97,8 @@ export const shellEn: Record<keyof typeof shellIt, string> = {
     "On the device that runs AI Workspace open {devices} and enter the 6-digit code here. The code changes every 10 minutes.",
   "shell.backend_unreachable_demo": "Backend unreachable: demo mode",
   "shell.menu": "More",
+  "shell.quick_tools": "Quick tools",
+  "shell.all_settings": "All settings",
   "shell.aggiornamento_disponibile_titolo": "Update available",
   "shell.cmd_download_model_prompt": "Download a model that suits this computer",
   "shell.avanzate": "Advanced",

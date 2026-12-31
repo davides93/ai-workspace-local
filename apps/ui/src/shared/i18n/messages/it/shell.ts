@@ -95,6 +95,8 @@ export const shellIt = {
     "Sul dispositivo che esegue AI Workspace apri {devices} e inserisci qui il codice a 6 cifre. Il codice cambia ogni 10 minuti.",
   "shell.backend_unreachable_demo": "Backend non raggiungibile: modalità demo",
   "shell.menu": "Altro",
+  "shell.quick_tools": "Strumenti rapidi",
+  "shell.all_settings": "Tutte le impostazioni",
   "shell.aggiornamento_disponibile_titolo": "Aggiornamento disponibile",
   "shell.cmd_download_model_prompt": "Scarica un modello adatto a questo computer",
   "shell.avanzate": "Avanzate",

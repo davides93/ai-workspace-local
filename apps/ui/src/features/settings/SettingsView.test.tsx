@@ -11,14 +11,39 @@ describe("Settings view", () => {
   it("is the page of the configuration, in sections, with the layer to write in", async () => {
     await renderApp({ route: "/settings", mode: "developer" });
     expect(screen.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
-    for (const name of ["Interfaccia", "Agenti", "Sicurezza e rete", "Voce", "Backup e diagnostica"])
+    for (const name of ["Agenti", "Sicurezza e rete", "Voce", "Backup e diagnostica"])
       expect(screen.getByRole("heading", { name, level: 2 })).toBeInTheDocument();
+    // Panel-owned ui.* and privacy.* keys are not duplicated in lower schema sections.
+    expect(screen.queryByRole("heading", { name: "Interfaccia", level: 2 })).toBeNull();
+    expect(screen.getAllByRole("group", { name: "Tema" })).toHaveLength(1);
+    expect(screen.getAllByRole("group", { name: "Modalità dell'interfaccia" })).toHaveLength(1);
+    expect(screen.getAllByRole("group", { name: "Lingua" })).toHaveLength(1);
+    expect(screen.queryByText("Consenti modelli remoti o cloud")).toBeNull();
+    expect(screen.queryByText("Mascheramento privacy per il cloud")).toBeNull();
+    expect(screen.queryByText("Immagini verso modelli cloud")).toBeNull();
     const layers = group("Strato in cui scrivere");
     expect(
       within(layers)
         .getAllByRole("button")
         .map((b) => b.textContent),
     ).toEqual(["globale", "device", "workspace"]);
+  });
+
+  it("renders Theme, Interface mode, Language, and Privacy once in Simple mode and hides developer-only controls", async () => {
+    await renderApp({ route: "/settings", mode: "simple" });
+    expect(screen.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
+    expect(screen.getAllByRole("group", { name: "Tema" })).toHaveLength(1);
+    expect(screen.getAllByRole("group", { name: "Modalità dell'interfaccia" })).toHaveLength(1);
+    expect(screen.getAllByRole("group", { name: "Lingua" })).toHaveLength(1);
+    expect(await screen.findByTestId("privacy-panel")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Interfaccia", level: 2 })).toBeNull();
+    // Developer-only controls are hidden in Simple mode.
+    expect(screen.queryByRole("region", { name: "Account di posta (IMAP)" })).toBeNull();
+    expect(screen.queryByText("Scarica automaticamente i modelli locali dopo (minuti)")).toBeNull();
+    expect(screen.queryByText("Indirizzo di SearXNG")).toBeNull();
+    expect(screen.queryByText("Chiave di Brave Search")).toBeNull();
+    // Everyday Simple-mode settings remain visible.
+    expect(screen.getByText("Motore della ricerca web")).toBeInTheDocument();
   });
 
   it("the interface mode is a choice that saves at once; «Semplice» stays on Settings and reduces the rail to five sections", async () => {
@@ -102,16 +127,16 @@ describe("Settings view", () => {
         .getAllByRole("button")
         .map((b) => b.textContent),
     ).toEqual(["global", "device", "workspace"]);
-    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    expect(await screen.findByText("Default agent")).toBeInTheDocument();
     // Searching by English words matches the localized schema.
     const search = screen.getByRole("searchbox");
-    await user.type(search, "cloud");
-    expect(await screen.findByText("Allow remote or cloud models")).toBeInTheDocument();
+    await user.type(search, "default agent");
+    expect(await screen.findByText("Default agent")).toBeInTheDocument();
     await user.clear(search);
     // And back.
     await user.click(within(group("Language")).getByRole("button", { name: "Italiano" }));
     expect(await screen.findByRole("heading", { name: "Impostazioni", level: 1 })).toBeInTheDocument();
-    expect(await screen.findByText("Consenti modelli remoti o cloud")).toBeInTheDocument();
+    expect(await screen.findByText("Agente predefinito")).toBeInTheDocument();
   });
 
   it("a number is saved with Enter, in the layer that is selected, and can be put back to the default", async () => {
