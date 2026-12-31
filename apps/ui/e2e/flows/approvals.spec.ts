@@ -34,10 +34,13 @@ test("approvals: one request approved, one denied", async ({ page }) => {
 
   // Both decisions are in the activity log.
   await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro" }).click();
-  const menu = page.getByRole("dialog", { name: "Altro" });
-  await menu.getByText("Avanzate").click();
-  await menu.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).click();
+  const menu = page.getByRole("dialog", { name: "Strumenti rapidi" });
+  await menu.getByRole("link", { name: "Tutte le impostazioni" }).click();
   await expect(menu).toBeHidden();
+  await page
+    .getByRole("group", { name: "Modalità dell'interfaccia" })
+    .getByRole("button", { name: "Sviluppatore" })
+    .click();
   await page.getByRole("link", { name: "Attività" }).click();
   const audit = page.getByRole("table", { name: "Audit trail" });
   await expect(audit.getByRole("row", { name: /Utente approval:shell Approvato/ })).toHaveCount(1);

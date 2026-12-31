@@ -1,10 +1,11 @@
 import { expect, openApp, test } from "../support/app";
 
-// The guided check of Docker, from the simple interface's menu. The demo answers «Docker installed, not running».
+// The guided check of Docker, from the developer interface's menu. The demo answers «Docker installed, not running».
 
 test("the menu has «Un computer per i tuoi agenti» and it says what to do, and installs nothing", async ({ page }) => {
-  await openApp(page, "/chat");
-  await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page, "/chat", { mode: "developer" });
+  await page.getByRole("navigation", { name: "Sezioni principali" }).getByRole("button", { name: "Altro" }).click();
   await page.getByRole("button", { name: "Un computer per i tuoi agenti" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Un computer per i tuoi agenti" });
