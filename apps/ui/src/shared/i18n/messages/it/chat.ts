@@ -667,4 +667,7 @@ export const chatIt = {
   "chat.confronta_scegli_per_continuare": "Scegli una risposta per continuare questa chat",
   "chat.confronta_promossa": "Risposta aggiunta alla conversazione",
   "chat.confronta_unita": "Risposta unita aggiunta alla conversazione",
+  "chat.cloud_budget_fallback_role":
+    "Budget cloud esaurito ({used}/{limit} token): il turno {role} resta sul modello locale.",
+  "chat.cloud_budget_fallback": "Budget cloud esaurito ({used}/{limit} token): questo turno resta sul modello locale.",
 } as const;
