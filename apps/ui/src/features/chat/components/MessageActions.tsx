@@ -3,7 +3,7 @@ import { type Feedback, MAX_FEEDBACK_NOTE_CHARS, type TurnVersionsResponse } fro
 import { t, t as tr } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
 import { formatNumber } from "../../../shared/lib/format";
-import { Button, Field, IconButton, Textarea } from "../../../shared/ui";
+import { Button, Field, IconButton, LiveStatus, Textarea } from "../../../shared/ui";
 import { ratingChange } from "../model/feedback";
 import type { MessageStats } from "../model/items";
 import { CopyMessage } from "./CopyMessage";
@@ -58,6 +58,10 @@ export function MessageActions({
   const noteTriggerRef = useRef<HTMLButtonElement>(null);
   const thumbDownRef = useRef<HTMLButtonElement>(null);
   const restoreNoteFocusRef = useRef(false);
+  const switcherRef = useRef<HTMLDivElement>(null);
+  const prevVersionBtnRef = useRef<HTMLButtonElement>(null);
+  const nextVersionBtnRef = useRef<HTMLButtonElement>(null);
+  const pendingSwitchDirRef = useRef<"prev" | "next" | null>(null);
   const value = rating?.rating;
 
   // The rating was taken back or turned into a thumbs up (also from another client): the note has no place any more.
@@ -101,6 +105,41 @@ export function MessageActions({
     hasVersions && versions.active_index > 1 ? versions.versions[versions.active_index - 2] : undefined;
   const nextVersion =
     hasVersions && versions.active_index < versions.total ? versions.versions[versions.active_index] : undefined;
+
+  const [versionAnnouncement, setVersionAnnouncement] = useState("");
+  const prevActiveIndexRef = useRef<number | undefined>(hasVersions ? versions.active_index : undefined);
+
+  useEffect(() => {
+    if (!hasVersions) {
+      prevActiveIndexRef.current = undefined;
+      setVersionAnnouncement("");
+      return;
+    }
+    if (prevActiveIndexRef.current === undefined) {
+      prevActiveIndexRef.current = versions.active_index;
+      return;
+    }
+    if (prevActiveIndexRef.current !== versions.active_index) {
+      prevActiveIndexRef.current = versions.active_index;
+      setVersionAnnouncement(tr("chat.versione_stato", { current: versions.active_index, total: versions.total }));
+    }
+  }, [hasVersions, versions?.active_index, versions?.total]);
+
+  useLayoutEffect(() => {
+    const dir = pendingSwitchDirRef.current;
+    if (!dir || busy) return;
+    pendingSwitchDirRef.current = null;
+    const activeEl = document.activeElement;
+    const focusInSwitcherOrLost = !activeEl || activeEl === document.body || switcherRef.current?.contains(activeEl);
+    if (!focusInSwitcherOrLost) return;
+    const clickedBtn = dir === "prev" ? prevVersionBtnRef.current : nextVersionBtnRef.current;
+    const oppositeBtn = dir === "prev" ? nextVersionBtnRef.current : prevVersionBtnRef.current;
+    if (clickedBtn && !clickedBtn.disabled) {
+      if (activeEl !== clickedBtn) clickedBtn.focus();
+    } else if (oppositeBtn && !oppositeBtn.disabled) {
+      oppositeBtn.focus();
+    }
+  }, [versions?.active_index, versions?.total, busy]);
 
   const statItems: { key: string; text: string; title: string; reason?: boolean }[] = [];
   if (stats) {
@@ -158,14 +197,19 @@ export function MessageActions({
           />
         )}
         {hasVersions && onSwitchVersion && (
-          <div className="ws-version-switcher" role="group" aria-label={`${versions.active_index} / ${versions.total}`}>
+          <div ref={switcherRef} className="ws-version-switcher" role="group" aria-label={t("chat.versioni_risposta")}>
             <button
+              ref={prevVersionBtnRef}
               type="button"
               className="ws-ver-btn"
               disabled={busy || !prevVersion}
               aria-label={t("chat.versione_precedente")}
               title={t("chat.versione_precedente")}
-              onClick={() => prevVersion && onSwitchVersion(messageId, prevVersion.id)}
+              onClick={() => {
+                if (!prevVersion) return;
+                pendingSwitchDirRef.current = "prev";
+                onSwitchVersion(messageId, prevVersion.id);
+              }}
             >
               &lt;
             </button>
@@ -173,15 +217,21 @@ export function MessageActions({
               {versions.active_index} / {versions.total}
             </span>
             <button
+              ref={nextVersionBtnRef}
               type="button"
               className="ws-ver-btn"
               disabled={busy || !nextVersion}
               aria-label={t("chat.versione_successiva")}
               title={t("chat.versione_successiva")}
-              onClick={() => nextVersion && onSwitchVersion(messageId, nextVersion.id)}
+              onClick={() => {
+                if (!nextVersion) return;
+                pendingSwitchDirRef.current = "next";
+                onSwitchVersion(messageId, nextVersion.id);
+              }}
             >
               &gt;
             </button>
+            <LiveStatus message={versionAnnouncement} />
           </div>
         )}
         {onBranch && (

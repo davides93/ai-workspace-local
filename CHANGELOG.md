@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Accessibilità delle azioni sui messaggi in chat.** Il selettore delle versioni di una risposta (`MessageActions`) usa ora un'etichetta descrittiva localizzata («Versioni della risposta» / «Reply versions»), annuncia i cambi di versione tramite `LiveStatus` senza annunci superflui al montaggio iniziale e sposta il focus sul pulsante opposto abilitato quando si raggiunge il primo o l'ultimo elemento (senza sottrarre il focus su aggiornamenti esterni). Nella modifica inline dei messaggi utente (`ItemView`), annullamento, `Escape` e invio ripristinano il focus sul pulsante «Modifica messaggio», con ripiego sul pulsante di branch o sul contenitore della riga quando una nuova risposta in corso disabilita il pulsante di modifica.
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v20 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.
