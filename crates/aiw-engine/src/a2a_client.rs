@@ -262,7 +262,7 @@ impl Engine {
         let secs = self.0.config.get("a2a.timeout_seconds").and_then(|v| v.as_u64()).unwrap_or(DEFAULT_TIMEOUT_SECS).max(1);
         let short: String = task.chars().take(80).collect();
         let audit = |action: &str, detail: String| {
-            let _ = self.0.store.add_audit(&AuditEntry {
+            self.record_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: aiw_core::now_rfc3339(),
                 run_id: run_id.map(String::from),

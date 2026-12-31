@@ -3,15 +3,22 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../app/App";
 import { Providers } from "../../app/providers";
+import { useAudit } from "../../features/activity/api";
 import { useQuestions, useSecretRequests } from "../../features/ask/api";
+import { useContexts } from "../../features/channels/api";
 import { DraftsStrip } from "../../features/chat/components/DraftsStrip";
+import { useMesh } from "../../features/devices/api";
+import { useKbStatus } from "../../features/documents/api";
+import { useMemories } from "../../features/teach/api";
+import { useTrainJobs } from "../../features/training/api";
 import { ApiProvider } from "../api/context";
 import { ApiError, HttpTransport } from "../api/http";
 import { MockTransport } from "../api/mock";
 import { applyMockUiMode } from "../api/mock/scenario";
 import type { Transport } from "../api/transport";
-import type { WorkspaceEvent, WorkspaceTopic } from "../api/types";
+import type { KbStatus, TrainJob, WorkspaceEvent, WorkspaceTopic } from "../api/types";
 import { createQueryClient } from "./client";
+import { qk } from "./keys";
 import { useWorkspaceEvents, WORKSPACE_TOPIC_KEYS } from "./workspaceEvents";
 
 class FakeEventSource {
@@ -311,4 +318,265 @@ describe("Idle ChatView zero-polling regression", () => {
       unmount();
     });
   }
+});
+
+function SixHooksProbe() {
+  useWorkspaceEvents(true);
+  useAudit();
+  useContexts();
+  useMesh();
+  useMemories();
+  useKbStatus();
+  useTrainJobs();
+  return null;
+}
+
+function ActiveKbProbe() {
+  useWorkspaceEvents(true);
+  useKbStatus();
+  return null;
+}
+
+function ActiveTrainProbe() {
+  useWorkspaceEvents(true);
+  useTrainJobs();
+  return null;
+}
+
+describe("Six SSE-gated hooks (idle zero-polling, fallback, and active jobs)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("maps the six new topics to their expected query keys", () => {
+    expect(WORKSPACE_TOPIC_KEYS.audit).toEqual([qk.audit()]);
+    expect(WORKSPACE_TOPIC_KEYS.contexts).toEqual([qk.contexts.all()]);
+    expect(WORKSPACE_TOPIC_KEYS.mesh).toEqual([qk.mesh()]);
+    expect(WORKSPACE_TOPIC_KEYS.memories).toEqual([qk.memories.all()]);
+    expect(WORKSPACE_TOPIC_KEYS.kb).toEqual([qk.kb.all()]);
+    expect(WORKSPACE_TOPIC_KEYS.train).toEqual([qk.training.jobs()]);
+  });
+
+  it("disables idle polling for all six hooks when SSE is live, refreshes on SSE events, and restores fallback polling when disconnected", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const qc = createQueryClient();
+    const api = new MockTransport();
+
+    let emit: ((ev: WorkspaceEvent) => void) | null = null;
+    let setStatus: ((connected: boolean) => void) | null = null;
+    api.subscribeWorkspaceEvents = (onEvent, onStatus) => {
+      emit = onEvent;
+      setStatus = onStatus ?? null;
+      setStatus?.(true);
+      return () => {};
+    };
+
+    const auditSpy = vi.spyOn(api, "audit").mockResolvedValue([]);
+    const contextsSpy = vi.spyOn(api, "contexts").mockResolvedValue([]);
+    const meshSpy = vi.spyOn(api, "mesh").mockResolvedValue({
+      discovery: false,
+      address: null,
+      discovered: [],
+      peers: [],
+    });
+    const memoriesSpy = vi.spyOn(api, "memories").mockResolvedValue([]);
+    const kbStatusSpy = vi.spyOn(api, "kbStatus").mockResolvedValue({
+      embedding_model: undefined,
+      jobs: [],
+      local: true,
+    });
+    const trainJobsSpy = vi.spyOn(api, "trainJobs").mockResolvedValue([]);
+
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={api}>
+          <SixHooksProbe />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(auditSpy).toHaveBeenCalledTimes(1);
+      expect(contextsSpy).toHaveBeenCalledTimes(1);
+      expect(meshSpy).toHaveBeenCalledTimes(1);
+      expect(memoriesSpy).toHaveBeenCalledTimes(1);
+      expect(kbStatusSpy).toHaveBeenCalledTimes(1);
+      expect(trainJobsSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // While SSE is live, advance 65 seconds — zero polling requests should occur.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65_000);
+    });
+    expect(auditSpy).toHaveBeenCalledTimes(1);
+    expect(contextsSpy).toHaveBeenCalledTimes(1);
+    expect(meshSpy).toHaveBeenCalledTimes(1);
+    expect(memoriesSpy).toHaveBeenCalledTimes(1);
+    expect(kbStatusSpy).toHaveBeenCalledTimes(1);
+    expect(trainJobsSpy).toHaveBeenCalledTimes(1);
+
+    // Each SSE topic event invalidates and refetches its corresponding hook immediately.
+    const topicChecks: [WorkspaceTopic, ReturnType<typeof vi.spyOn>][] = [
+      ["audit", auditSpy],
+      ["contexts", contextsSpy],
+      ["mesh", meshSpy],
+      ["memories", memoriesSpy],
+      ["kb", kbStatusSpy],
+      ["train", trainJobsSpy],
+    ];
+    for (const [topic, spy] of topicChecks) {
+      const before = spy.mock.calls.length;
+      act(() => {
+        emit?.({ topic, ts: Date.now() });
+      });
+      await waitFor(() => expect(spy.mock.calls.length).toBeGreaterThan(before));
+    }
+
+    // Disconnect SSE -> all six hooks restore their fallback polling intervals (5s..20s).
+    const countsBeforeDisconnect = {
+      audit: auditSpy.mock.calls.length,
+      contexts: contextsSpy.mock.calls.length,
+      mesh: meshSpy.mock.calls.length,
+      memories: memoriesSpy.mock.calls.length,
+      kb: kbStatusSpy.mock.calls.length,
+      train: trainJobsSpy.mock.calls.length,
+    };
+
+    act(() => {
+      setStatus?.(false);
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(21_000);
+    });
+
+    expect(auditSpy.mock.calls.length).toBeGreaterThan(countsBeforeDisconnect.audit);
+    expect(contextsSpy.mock.calls.length).toBeGreaterThan(countsBeforeDisconnect.contexts);
+    expect(meshSpy.mock.calls.length).toBeGreaterThan(countsBeforeDisconnect.mesh);
+    expect(memoriesSpy.mock.calls.length).toBeGreaterThan(countsBeforeDisconnect.memories);
+    expect(kbStatusSpy.mock.calls.length).toBeGreaterThan(countsBeforeDisconnect.kb);
+    expect(trainJobsSpy.mock.calls.length).toBeGreaterThan(countsBeforeDisconnect.train);
+
+    unmount();
+  });
+
+  it("keeps 1,000 ms polling in useKbStatus while jobs are running even when SSE is live, then stops when idle", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const qc = createQueryClient();
+    const api = new MockTransport();
+    api.subscribeWorkspaceEvents = (_onEvent, onStatus) => {
+      onStatus?.(true);
+      return () => {};
+    };
+
+    let running = true;
+    const kbStatusSpy = vi.spyOn(api, "kbStatus").mockImplementation(
+      async (): Promise<KbStatus> => ({
+        embedding_model: undefined,
+        local: true,
+        jobs: [
+          {
+            id: "kbj_1",
+            collection_id: "kbk_1",
+            state: running ? "running" : "done",
+            total: 10,
+            done: running ? 4 : 10,
+            added: running ? 4 : 10,
+            unchanged: 0,
+            replaced: 0,
+            failed: 0,
+            skipped: [],
+            skipped_total: 0,
+          },
+        ],
+      }),
+    );
+
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={api}>
+          <ActiveKbProbe />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(kbStatusSpy).toHaveBeenCalledTimes(1));
+
+    // Active job polls every 1,000 ms even with SSE live.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_100);
+    });
+    expect(kbStatusSpy.mock.calls.length).toBeGreaterThanOrEqual(4);
+
+    // Finish job -> next poll sees "done", after which idle polling stops completely.
+    running = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_100);
+    });
+    const settledCount = kbStatusSpy.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65_000);
+    });
+    expect(kbStatusSpy.mock.calls.length).toBe(settledCount);
+
+    unmount();
+  });
+
+  it("keeps 2,000 ms polling in useTrainJobs while jobs are active even when SSE is live, then stops when idle", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const qc = createQueryClient();
+    const api = new MockTransport();
+    api.subscribeWorkspaceEvents = (_onEvent, onStatus) => {
+      onStatus?.(true);
+      return () => {};
+    };
+
+    let active = true;
+    const trainJobsSpy = vi.spyOn(api, "trainJobs").mockImplementation(
+      async (): Promise<TrainJob[]> => [
+        {
+          id: "trn_1",
+          method: "sft",
+          trainer: "trl",
+          base_model: "qwen3-1.7b",
+          dataset_id: "ds_1",
+          params: {},
+          status: active ? "running" : "succeeded",
+          created_at: "2026-01-01T00:00:00Z",
+          log_path: "",
+        },
+      ],
+    );
+
+    const { unmount } = render(
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={api}>
+          <ActiveTrainProbe />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(trainJobsSpy).toHaveBeenCalledTimes(1));
+
+    // Active training job polls every 2,000 ms even with SSE live.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6_100);
+    });
+    expect(trainJobsSpy.mock.calls.length).toBeGreaterThanOrEqual(4);
+
+    // Finish job -> next poll sees "succeeded", after which idle polling stops completely.
+    active = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_100);
+    });
+    const settledCount = trainJobsSpy.mock.calls.length;
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(65_000);
+    });
+    expect(trainJobsSpy.mock.calls.length).toBe(settledCount);
+
+    unmount();
+  });
 });

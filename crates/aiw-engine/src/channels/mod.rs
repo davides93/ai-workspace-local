@@ -335,7 +335,7 @@ impl Engine {
     }
 
     fn channel_audit(&self, channel: &Channel, action: &str, detail: String) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,

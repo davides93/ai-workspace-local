@@ -1745,7 +1745,7 @@ async fn run_events_sse(
 
 /// Workspace-level topic invalidation stream (`GET /api/events`).
 /// Carries only lightweight topic names and timestamps; owner-only topics (`browser`,
-/// `browser_view`, `channels`) are filtered out when the caller does not hold `FULL` access.
+/// `browser_view`, `channels`, `contexts`, `mesh`) are filtered out when the caller does not hold `FULL` access.
 async fn workspace_events_sse(State(s): State<AppState>, IsOwner(owner): IsOwner) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = s.engine.subscribe_workspace();
     // Send an immediate comment frame so browsers fire EventSource.onopen without waiting for the first event.

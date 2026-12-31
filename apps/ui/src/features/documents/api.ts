@@ -13,6 +13,7 @@ import { t } from "../../shared/i18n";
 import { blobToBase64 } from "../../shared/lib/base64";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import { runningJobs, splitBatches } from "./model/kb";
 export function useKbCollections(enabled = true) {
   const api = useApi();
@@ -28,13 +29,14 @@ export function useKbDocuments(collectionId: string | null) {
   });
 }
 
-/** Jobs and the embedding model; asked every second while something is running, now and then otherwise. */
+/** Jobs and the embedding model; asked every second while something is running, or as a fallback when push events are offline. */
 export function useKbStatus() {
   const api = useApi();
+  const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.kb.status(),
     queryFn: () => api.kbStatus(),
-    refetchInterval: (q) => (runningJobs(q.state.data).length > 0 ? 1000 : 20_000),
+    refetchInterval: (q) => (runningJobs(q.state.data).length > 0 ? 1000 : live ? false : 20_000),
   });
 }
 

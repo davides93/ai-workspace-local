@@ -4,6 +4,7 @@ import type { AdapterInfo, DatasetInfo, DatasetSpec, TrainJob, TrainJobRequest }
 import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import { isActive, TRAIN_POLL_MS } from "./model/training";
 export function useTrainDoctor() {
   const api = useApi();
@@ -69,13 +70,14 @@ export function useDeleteDataset() {
   });
 }
 
-/** Jobs, most recent first; refreshed while one of them is going. */
+/** Jobs, most recent first; refreshed while one of them is going, or as a fallback when push events are offline. */
 export function useTrainJobs() {
   const api = useApi();
+  const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.training.jobs(),
     queryFn: () => api.trainJobs(),
-    refetchInterval: (q) => (q.state.data?.some(isActive) ? TRAIN_POLL_MS : 10_000),
+    refetchInterval: (q) => (q.state.data?.some(isActive) ? TRAIN_POLL_MS : live ? false : 10_000),
   });
 }
 

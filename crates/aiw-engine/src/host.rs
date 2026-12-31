@@ -330,7 +330,7 @@ impl RunHost for EngineHost {
         if self.in_temporary_session() {
             entry.detail = crate::TEMPORARY_AUDIT_DETAIL.into();
         }
-        let _ = self.engine.0.store.add_audit(&entry);
+        self.engine.record_audit(&entry);
     }
 
     async fn checkpoint(&self, input: &RunInput, new_messages: &[ChatMessage]) -> Checkpoint {
@@ -670,7 +670,7 @@ impl aiw_workflow::WorkflowHost for EngineHost {
             return Err(Error::Denied(format!("il sotto-workflow «{}» è disattivato", wf.name)));
         }
         let state = WorkflowState::new(&wf, inputs).child_of(parent_run_id, depth);
-        let _ = self.engine.0.store.add_audit(&AuditEntry {
+        self.engine.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(state.run.id.clone()),
