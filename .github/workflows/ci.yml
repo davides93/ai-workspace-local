@@ -96,23 +96,25 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --no-fail-fast
 
-  # The container pieces that differ by system (where the Docker client is, paths, line endings, the compose file) on the two systems the
-  # app is used on. Neither runner can start a Linux container (macOS runners have no Docker; Windows ones are in Windows-containers
-  # mode), so the real start is the Linux job below.
-  containers-desktop:
-    name: Contenitori, parti per sistema (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  # macOS checks consolidated onto one runner so we only acquire one macos-latest runner and compile aiw-engine once:
+  # container platform pieces (macOS runners have no Docker, so real container startup runs on ubuntu-latest below)
+  # and the real macOS Keychain tests (`#[ignore]`). Windows container tests already run in `core-windows`.
+  macos-tests:
+    name: Test macOS (contenitori e portachiavi)
+    runs-on: macos-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test -p aiw-hw containers
-      - run: cargo test -p aiw-engine agent_computer
+      - name: Contenitori (aiw-hw)
+        run: cargo test -p aiw-hw containers
+      - name: Computer dell'agente (aiw-engine)
+        if: ${{ !cancelled() }}
+        run: cargo test -p aiw-engine agent_computer
+      - name: Portachiavi del sistema (macOS)
+        if: ${{ !cancelled() }}
+        run: cargo test -p aiw-engine --lib vault::tests::real_keychain -- --ignored --nocapture --test-threads=1
 
   # The computer of an agent against a real Docker: builds the image, starts the container, asks the browser's debugging port and
   # stops it. The only place the image and the compose file are really run.
@@ -155,8 +157,8 @@ jobs:
           ! ss -ltn | grep -E ':(0\.0\.0\.0|\*|\[::\]):'"${url##*:}"'\b'
 
   # The tests of the secrets at rest that talk to the real keychain of the runner (`#[ignore]`: a headless machine has none, and
-  # `cargo test` never touches one). Windows Credential Manager, macOS Keychain, and the Secret Service of Linux (gnome-keyring
-  # on a D-Bus session, and a session without one). They use a service name of their own and remove what they make.
+  # `cargo test` never touches one). Windows Credential Manager and the Secret Service of Linux (gnome-keyring
+  # on a D-Bus session, and a session without one); macOS Keychain runs in `macos-tests` above. They use a service name of their own and remove what they make.
   keychain:
     name: Portachiavi vero (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -164,13 +166,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Portachiavi del sistema (Windows, macOS)
-        if: runner.os != 'Linux'
+      - name: Portachiavi del sistema (Windows)
+        if: runner.os == 'Windows'
         run: cargo test -p aiw-engine --lib vault::tests::real_keychain -- --ignored --nocapture --test-threads=1
       # Before gnome-keyring is installed: a runner that has it could start it by D-Bus activation and the test expects none.
       - name: Linux senza servizio dei segreti

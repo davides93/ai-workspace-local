@@ -84,6 +84,21 @@ cargo test -p aiw-agent -p aiw-engine -p aiw-server --bench shellparse --bench h
 - Do not add `#[allow(...)]` attributes or disable Clippy rules to silence warnings; fix the underlying code instead.
 - On Linux, shell sandbox tests require `bubblewrap`.
 
+### Container and real-keychain tests (`core-windows`, `macos-tests`, and `keychain` jobs)
+
+Platform container tests (run on Windows via `core-windows` and on macOS via `macos-tests`):
+
+```sh
+cargo test -p aiw-hw containers
+cargo test -p aiw-engine agent_computer
+```
+
+Real OS keychain tests (`#[ignore]`; run on macOS via `macos-tests` and on Windows/Linux via `keychain`):
+
+```sh
+cargo test -p aiw-engine --lib vault::tests::real_keychain -- --ignored --nocapture --test-threads=1
+```
+
 ### Browser tools (`browser-tools` job)
 
 Requires Chrome or Chromium installed on `PATH` (or configured via `AIW_CHROME=/path/to/chrome`). On Linux, tests run headless automatically when `DISPLAY` and `WAYLAND_DISPLAY` are unset:
