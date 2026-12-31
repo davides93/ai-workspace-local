@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { openMenu } from "../../../app/shell/openMenu";
 import {
   type AgentProfile,
@@ -68,6 +68,7 @@ export function ConversationOptions({
   routing,
   running = false,
   preparingChat = false,
+  initialSection,
   onPatchSession,
   onDeleted,
   onClose,
@@ -115,6 +116,8 @@ export function ConversationOptions({
   running?: boolean;
   /** A message is opening a new chat: what that chat takes from these choices stays as it is meanwhile. */
   preparingChat?: boolean;
+  /** Optional section to auto-expand when the sheet opens (e.g. clicking the structured reply pill). */
+  initialSection?: "technical";
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
@@ -136,7 +139,13 @@ export function ConversationOptions({
   const renameErrorId = useId();
   const voiceHintId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
+  const advancedDetailsRef = useRef<HTMLDetailsElement>(null);
   const restoreRenameFocusRef = useRef(false);
+  useLayoutEffect(() => {
+    if (initialSection === "technical" && advancedDetailsRef.current) {
+      advancedDetailsRef.current.open = true;
+    }
+  }, [initialSection]);
   const routingPrivacyLocked = routing?.privacyLocked === true;
   const routingRestricted =
     !routingPrivacyLocked &&
@@ -538,7 +547,7 @@ export function ConversationOptions({
             </div>
           )}
           {session && onPatchSession && (
-            <details className="ws-advanced-params" data-testid="conv-advanced-params">
+            <details ref={advancedDetailsRef} className="ws-advanced-params" data-testid="conv-advanced-params">
               <summary className="ws-advanced-summary">
                 <span>{t("chat.parametri_avanzati")}</span>
                 {hasAdvancedOverrides(session) && (
@@ -587,6 +596,7 @@ export function ConversationOptions({
                   running={running}
                   idPrefix="ws-opt"
                   mode="simple"
+                  defaultTechnicalOpen={initialSection === "technical"}
                   ref={fieldsRef}
                   onPatch={onPatchSession}
                   onSaveStateChange={feedback.notifyExternalState}

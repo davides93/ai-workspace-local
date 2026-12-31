@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Modalità Semplice: output strutturato nei parametri tecnici con linguaggio semplice e pillola interattiva.** In `SessionOverridesFields` (`mode="simple"`) il controllo dell'output strutturato è ora racchiuso dentro la sezione collassabile «Parametri tecnici (campionamento e formato risposta)» con badge «Attivo» quando abilitato e testo di aiuto privo di gergo su grammatiche o fallback (che restano nell'Inspector in modalità Sviluppatore). Nell'intestazione della chat la pillola «Risposta strutturata» è ora un pulsante interattivo che apre «Opzioni della conversazione» con «Parametri avanzati» e «Parametri tecnici» già espansi.
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v20 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.

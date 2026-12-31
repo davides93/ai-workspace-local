@@ -240,11 +240,60 @@ describe("SessionOverridesFields", () => {
 
     const techDisclosure = screen.getByTestId("conv-technical-params");
     expect(techDisclosure).not.toHaveAttribute("open");
+    expect(screen.queryByTestId("conv-technical-active-badge")).not.toBeInTheDocument();
+    expect(techDisclosure).toContainElement(screen.getByTestId("simple-structured-output"));
     await user.click(screen.getByText(t("chat.parametri_tecnici_campionamento")));
     expect(techDisclosure).toHaveAttribute("open");
     expect(screen.getByRole("spinbutton", { name: t("chat.top_p") })).toBeInTheDocument();
     expect(screen.getByRole("spinbutton", { name: t("chat.max_token") })).toBeInTheDocument();
     expect(screen.getByRole("spinbutton", { name: t("chat.lunghezza_contesto") })).toBeInTheDocument();
+    expect(screen.getByText(t("chat.output_strutturato_simple_hint"))).toBeInTheDocument();
+  });
+
+  it("shows an Active badge and plain helper copy without grammar or fallback jargon in Simple mode (EN and IT)", async () => {
+    for (const lang of ["en", "it"] as const) {
+      setLanguageSetting(lang);
+      const sessionWithSchema: Session = {
+        ...BASE_SESSION,
+        inference_overrides: {
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              name: "answer",
+              strict: true,
+              schema: { type: "object", properties: { answer: { type: "string" } } },
+            },
+          },
+        },
+      };
+
+      const { unmount } = renderIn(
+        <SessionOverridesFields
+          session={sessionWithSchema}
+          profile={PROFILE}
+          agent={AGENT}
+          runtime={GRAMMAR_RUNTIME}
+          running={false}
+          idPrefix="simple"
+          mode="simple"
+          defaultTechnicalOpen
+          onPatch={vi.fn()}
+        />,
+        new MockTransport(),
+      );
+
+      const techDisclosure = screen.getByTestId("conv-technical-params");
+      expect(techDisclosure).toHaveAttribute("open");
+      expect(screen.getByTestId("conv-technical-active-badge")).toHaveTextContent(
+        t("chat.output_strutturato_attivo_badge"),
+      );
+      const note = screen.getByTestId("simple-grammar-note");
+      expect(note).toHaveTextContent(t("chat.output_strutturato_simple_note"));
+      expect(note.textContent?.toLowerCase()).not.toContain("grammar");
+      expect(note.textContent?.toLowerCase()).not.toContain("grammatica");
+      expect(note.textContent?.toLowerCase()).not.toContain("fallback");
+      unmount();
+    }
   });
 
   it("displays an inline error alert and keeps the user's draft when onPatch rejects", async () => {
