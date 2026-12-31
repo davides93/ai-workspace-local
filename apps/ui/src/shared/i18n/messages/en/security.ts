@@ -9,7 +9,13 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.hook": "Hooks",
   "security.sandbox": "Sandbox",
   "security.accessi": "Access",
+  "security.accessi_e_rete": "Access & network",
   "security.rete": "Network",
+  "security.rete_e_cifratura": "Network & encryption",
+  "security.accesso_dalla_lan": "LAN access",
+  "security.cambia_porta_o_pem_in_impostazioni": "Change port or custom PEM in Settings",
+  "security.lan_riavvio_necessario":
+    "Change saved: restart the service for it to take effect (currently listening on {current}).",
   "security.regole_sui_tool": "Tool rules",
   "security.valgono_per_tutti_gli_agenti": "They apply to all agents, on top of their approval mode.",
   "security.hook_del_ciclo_di_vita": "Lifecycle hooks",
@@ -77,7 +83,7 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.tls_non_disponibile": "TLS not available: {error}",
   "security.cifratura_della_rete": "Network encryption",
   "security.indica_il_certificato_e_la":
-    "Specify the certificate and key (PEM files) in Settings: “server.tls.cert_file” and “server.tls.key_file”.",
+    "Specify the certificate and key (PEM files) in {link}: “server.tls.cert_file” and “server.tls.key_file”.",
   "security.impronta_del_certificato": "Certificate fingerprint",
   "security.impronta_sha_256_dell_autorita": "Fingerprint (SHA-256) of the AIW certificate authority",
   "security.impronta_sha_256_del_certificato": "Fingerprint (SHA-256) of the certificate",
@@ -229,7 +235,7 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
     "This is the only time the token is visible: AI Workspace keeps only a fingerprint of it and can't show it again.",
   "security.hook_receives": "Receives {stdin}.",
   "security.network_address_note":
-    "The address and port are changed in Settings (LAN access, API port). Encryption only applies when LAN access is on, and takes effect when the service restarts.",
+    "API port and custom PEM files are changed in {link}. Encryption only applies when LAN access is on, and takes effect when the service restarts.",
   "security.fingerprint_pairing_note":
     "When you pair another computer or a phone with the AI Workspace app, check that this fingerprint matches the one shown on the other device (the pairing QR code includes it): from then on, it trusts only this certificate.",
   "security.valid_for": "Valid for: {names}",

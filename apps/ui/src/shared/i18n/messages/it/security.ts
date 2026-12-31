@@ -7,7 +7,13 @@ export const securityIt = {
   "security.hook": "Hook",
   "security.sandbox": "Sandbox",
   "security.accessi": "Accessi",
+  "security.accessi_e_rete": "Accessi e rete",
   "security.rete": "Rete",
+  "security.rete_e_cifratura": "Rete e cifratura",
+  "security.accesso_dalla_lan": "Accesso dalla LAN",
+  "security.cambia_porta_o_pem_in_impostazioni": "Cambia porta o PEM personalizzato in Impostazioni",
+  "security.lan_riavvio_necessario":
+    "Modifica salvata: riavvia il servizio per applicarla (ora in ascolto su {current}).",
   "security.regole_sui_tool": "Regole sui tool",
   "security.valgono_per_tutti_gli_agenti": "Valgono per tutti gli agenti, sopra la loro modalità di approvazione.",
   "security.hook_del_ciclo_di_vita": "Hook del ciclo di vita",
@@ -74,7 +80,7 @@ export const securityIt = {
   "security.tls_non_disponibile": "TLS non disponibile: {error}",
   "security.cifratura_della_rete": "Cifratura della rete",
   "security.indica_il_certificato_e_la":
-    "Indica il certificato e la chiave (file PEM) in Impostazioni: «server.tls.cert_file» e «server.tls.key_file».",
+    "Indica il certificato e la chiave (file PEM) in {link}: «server.tls.cert_file» e «server.tls.key_file».",
   "security.impronta_del_certificato": "Impronta del certificato",
   "security.impronta_sha_256_dell_autorita": "Impronta (SHA-256) dell'autorità di AIW",
   "security.impronta_sha_256_del_certificato": "Impronta (SHA-256) del certificato",
@@ -230,7 +236,7 @@ export const securityIt = {
     "Questo è l'unico momento in cui il token si vede: AI Workspace ne conserva solo un'impronta e non potrà mostrarlo di nuovo.",
   "security.hook_receives": "Riceve {stdin}.",
   "security.network_address_note":
-    "L'indirizzo e la porta si cambiano in Impostazioni (accesso dalla LAN, porta API). La cifratura vale solo con l'accesso dalla LAN acceso, e ha effetto al riavvio del servizio.",
+    "La porta API e i file PEM personalizzati si cambiano in {link}. La cifratura vale solo con l'accesso dalla LAN acceso, e ha effetto al riavvio del servizio.",
   "security.fingerprint_pairing_note":
     "Quando accoppi un altro computer o un telefono con l'app di AI Workspace, controlla che questa impronta sia la stessa che compare sull'altro dispositivo (il QR di pairing la include): da quel momento si fida solo di questo certificato.",
   "security.valid_for": "Valido per: {names}",

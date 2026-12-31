@@ -10,9 +10,10 @@ export const integrationsEn: Record<keyof typeof integrationsIt, string> = {
   "integrations.da_questo_computer": "From this computer",
   "integrations.da_un_altro_dispositivo": "From another device",
   "integrations.impostazioni": "Settings",
+  "integrations.sicurezza_accessi_e_rete": "Security → Access & network",
   "integrations.aiw_serve_lan": "aiw serve --lan",
   "integrations.il_server_ascolta_solo_su":
-    "The server only listens on this computer. Turn on “LAN access” in {link} (or start {code}): the examples below use a placeholder address you'll need to replace.",
+    "The server only listens on this computer. Turn on “LAN access” and TLS encryption in {link} (or start {code}): the examples below use a placeholder address you'll need to replace.",
   "integrations.host": "Host",
   "integrations.origin": "Origin",
   "integrations.script_curl_e_sdk_rispondono":
@@ -28,7 +29,7 @@ export const integrationsEn: Record<keyof typeof integrationsIt, string> = {
   "integrations.x_api_key": "x-api-key",
   "integrations.dispositivi": "Devices",
   "integrations.servono_l_accesso_dalla_lan":
-    "They need LAN access and the pairing token, sent as {code} or {code2}. You get the token by pairing the device from {link}.",
+    "They need LAN access (configured with TLS in {link2}) and the pairing token, sent as {code} or {code2}. You get the token by pairing the device from {link}.",
   "integrations.richiede_il_token": "requires the token",
   "integrations.usa_il_segreto_del_workflow": "uses the workflow's secret",
   "integrations.url_di_base": "Base URL",
