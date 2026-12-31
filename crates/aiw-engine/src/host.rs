@@ -27,6 +27,18 @@ impl Drop for ForgetSubrun {
     }
 }
 
+/// Controls which interactive approvals an [`EngineHost`] permits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApprovalMode {
+    /// Normal interactive run: permits tool, cloud routing, and image consent approvals.
+    Interactive,
+    /// Read-only run (compare/merge): denies all tool approvals and disables memory writes,
+    /// while permitting interactive `cloud_escalation` and `cloud_image_consent` prompts.
+    CloudOnly,
+    /// Headless/background run (evaluation, read-only channel): refuses every confirmation.
+    DenyAll,
+}
+
 pub struct EngineHost {
     engine: Engine,
     session_id: Option<String>,
@@ -35,8 +47,8 @@ pub struct EngineHost {
     workflow: Option<WorkflowDef>,
     first_update: Mutex<Option<oneshot::Sender<WorkflowRun>>>,
     workflow_session: Mutex<Option<String>>,
-    /// Nobody can answer: every confirmation the run asks for is refused (evaluation runs).
-    deny_approvals: bool,
+    /// Which interactive confirmations this run permits (sub-agents inherit this).
+    approval_mode: ApprovalMode,
     /// How long a confirmation waits for an answer, instead of `approvals.timeout_s` (runs started from a channel).
     approval_timeout: Option<Duration>,
     /// The run this host serves and the runtime router's plan for it (`runtime_id: "auto"`).
@@ -68,7 +80,7 @@ impl EngineHost {
             workflow: None,
             first_update: Mutex::new(None),
             workflow_session: Mutex::new(None),
-            deny_approvals: false,
+            approval_mode: ApprovalMode::Interactive,
             approval_timeout: None,
             run_id: None,
             route: None,
@@ -88,7 +100,7 @@ impl EngineHost {
             workflow: Some(wf),
             first_update: Mutex::new(first),
             workflow_session: Mutex::new(None),
-            deny_approvals: false,
+            approval_mode: ApprovalMode::Interactive,
             approval_timeout: None,
             run_id: None,
             route: None,
@@ -132,8 +144,23 @@ impl EngineHost {
     }
     /// Refuses every confirmation instead of waiting for a person (sub-agents inherit this).
     pub fn denying_approvals(mut self) -> Self {
-        self.deny_approvals = true;
+        self.approval_mode = ApprovalMode::DenyAll;
         self
+    }
+
+    /// Denies tool approvals and memory writes while permitting interactive `cloud_escalation`
+    /// and `cloud_image_consent` prompts (used by read-only compare and merge turns).
+    pub fn denying_tool_approvals(mut self) -> Self {
+        self.approval_mode = ApprovalMode::CloudOnly;
+        self
+    }
+
+    fn permits_cloud_approvals(&self) -> bool {
+        !matches!(self.approval_mode, ApprovalMode::DenyAll)
+    }
+
+    fn permits_tool_approvals(&self) -> bool {
+        matches!(self.approval_mode, ApprovalMode::Interactive)
     }
 
     fn take_approved(slot: &Mutex<Vec<(String, String)>>, runtime_id: &str, model: &str) -> bool {
@@ -150,47 +177,17 @@ impl EngineHost {
         slot.lock().unwrap().push((runtime_id.to_string(), model.to_string()));
     }
 
-    fn has_session_cloud_allow(&self) -> bool {
-        !self.deny_approvals
-            && self.session_id.as_deref().is_some_and(|sid| self.engine.session_allow(sid).lock().unwrap().contains("cloud_escalation"))
-    }
-
     async fn confirm_remote_call(&self, run_id: &str, args: Value, reason: String) -> Result<()> {
-        if self.deny_approvals {
+        if !self.permits_cloud_approvals() {
             return Err(Error::Denied("conferma per l'escalation verso il cloud non disponibile in questo run".into()));
         }
-        if self.has_session_cloud_allow() {
-            return Ok(());
-        }
-        let req = ApprovalRequest {
-            id: new_id("apr"),
-            run_id: run_id.to_string(),
-            tool: "cloud_escalation".into(),
-            args,
-            reason,
-            risk: "medium".into(),
-        };
-        let req_id = req.id.clone();
-        if !run_id.is_empty() {
-            self.emit(run_id, AgEvent::approval_request(&req));
-        }
         let started = Instant::now();
-        let outcome = self
+        let res = self
             .engine
-            .wait_approval_outcome(req, self.session_id.clone(), self.approval_timeout.or_else(|| self.engine.approval_timeout()))
+            .confirm_cloud_escalation(run_id, self.session_id.clone(), args, reason, self.approval_timeout, |rid, ev| self.emit(rid, ev))
             .await;
         self.waited(started.elapsed());
-        let allowed = outcome == ApprovalOutcome::Allowed;
-        if !run_id.is_empty() {
-            self.emit(run_id, AgEvent::approval_resolved(&req_id, allowed));
-        }
-        match outcome {
-            ApprovalOutcome::Allowed => Ok(()),
-            ApprovalOutcome::Denied => Err(Error::Denied("escalation verso il modello remoto rifiutata dall'utente".into())),
-            ApprovalOutcome::TimedOut => Err(Error::Denied(
-                "nessuna risposta entro il tempo limite (approvals.timeout_s): escalation verso il modello remoto rifiutata".into(),
-            )),
-        }
+        res
     }
 
     fn narrow_child_hybrid(
@@ -263,10 +260,14 @@ impl RunHost for EngineHost {
     }
 
     async fn approve(&self, req: ApprovalRequest) -> bool {
-        if self.deny_approvals {
+        let is_cloud_req = req.tool == "cloud_escalation";
+        if is_cloud_req {
+            if !self.permits_cloud_approvals() {
+                return false;
+            }
+        } else if !self.permits_tool_approvals() {
             return false;
         }
-        let is_cloud_req = req.tool == "cloud_escalation";
         let cloud_key = if is_cloud_req {
             match (req.args.get("runtime").and_then(Value::as_str), req.args.get("model").and_then(Value::as_str)) {
                 (Some(rt), Some(m)) => Some((rt.to_string(), m.to_string())),
@@ -281,17 +282,22 @@ impl RunHost for EngineHost {
                 return true;
             }
         }
-        if is_cloud_req && self.has_session_cloud_allow() {
-            if pre_backend_escalation {
+        if is_cloud_req {
+            let started = std::time::Instant::now();
+            let answer = self
+                .engine
+                .confirm_cloud_escalation(&req.run_id, self.session_id.clone(), req.args, req.reason, self.approval_timeout, |rid, ev| {
+                    self.emit(rid, ev)
+                })
+                .await
+                .is_ok();
+            self.waited(started.elapsed());
+            if answer && pre_backend_escalation {
                 if let Some((ref rt, ref m)) = cloud_key {
                     Self::record_approved(&self.cloud_approved_for_backend, rt, m);
                 }
             }
-            return true;
-        }
-        let (run_id, req_id) = (req.run_id.clone(), req.id.clone());
-        if is_cloud_req && !run_id.is_empty() {
-            self.emit(&run_id, AgEvent::approval_request(&req));
+            return answer;
         }
         let started = std::time::Instant::now();
         let answer = match self.approval_timeout {
@@ -299,20 +305,12 @@ impl RunHost for EngineHost {
             None => self.engine.wait_approval(req, self.session_id.clone()).await,
         };
         self.waited(started.elapsed());
-        if is_cloud_req && !run_id.is_empty() {
-            self.emit(&run_id, AgEvent::approval_resolved(&req_id, answer));
-        }
-        if answer && pre_backend_escalation {
-            if let Some((ref rt, ref m)) = cloud_key {
-                Self::record_approved(&self.cloud_approved_for_backend, rt, m);
-            }
-        }
         answer
     }
 
     async fn approve_outcome(&self, req: ApprovalRequest) -> ApprovalOutcome {
-        // The runner asks through this one: a run nobody can answer (proactive, read-only channel) refuses here too.
-        if self.deny_approvals {
+        // The runner asks through this one: a run nobody can answer (proactive, read-only channel, compare) refuses tool approvals here too.
+        if !self.permits_tool_approvals() {
             return ApprovalOutcome::Denied;
         }
         let started = std::time::Instant::now();
@@ -354,14 +352,15 @@ impl RunHost for EngineHost {
         if !policy.allow_cloud_models && is_remote {
             return Err(self.engine.cloud_egress_blocked_error(&profile.runtime_id));
         }
+        let deny_cloud = !self.permits_cloud_approvals();
         // The model the router chose for this run (not the models of the roles, or of a sub-agent).
         if let (Some(plan), Some(run_id)) = (&self.route, &self.run_id) {
             let first = &plan.steps[0];
             if profile.runtime_id == first.runtime_id && profile.model == first.model {
-                self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, policy.mode, !self.deny_approvals)?;
+                self.engine.ensure_runtime_allowed_with_mode(&profile.runtime_id, policy.mode, !deny_cloud)?;
                 return self
                     .engine
-                    .routed_backend(plan, &profile.params, run_id, self.session_id.clone(), self.deny_approvals, self.approval_timeout)
+                    .routed_backend(plan, &profile.params, run_id, self.session_id.clone(), deny_cloud, self.approval_timeout)
                     .await;
             }
         }
@@ -377,9 +376,18 @@ impl RunHost for EngineHost {
                 let Some(run_id) = self.run_id.as_deref().or(self.parent_run.as_deref()) else {
                     return Err(self.engine.remote_confirmation_unavailable_error(&profile.runtime_id));
                 };
+                let privacy = self.engine.0.runtimes.effective_privacy_config(&profile.runtime_id);
+                let runtime_name =
+                    self.engine.0.runtimes.manifest(&profile.runtime_id).map(|m| m.name).unwrap_or_else(|_| profile.runtime_id.clone());
                 self.confirm_remote_call(
                     run_id,
-                    json!({"runtime": profile.runtime_id, "model": profile.model}),
+                    json!({
+                        "runtime": profile.runtime_id,
+                        "runtime_name": runtime_name,
+                        "model": profile.model,
+                        "privacy_mode": privacy.mode.as_str(),
+                        "image_policy": privacy.image_policy.as_str(),
+                    }),
                     format!("Invio della richiesta al modello remoto «{}» ({})?", profile.model, profile.runtime_id),
                 )
                 .await?;
@@ -389,7 +397,7 @@ impl RunHost for EngineHost {
         // The profile's context window goes to the runtime (launch argument of a sidecar, or the
         // in-process engine), not only to the compaction threshold of the runner.
         let hooks = match &self.run_id {
-            Some(rid) => self.engine.privacy_hooks(rid, self.session_id.clone(), self.deny_approvals, self.approval_timeout),
+            Some(rid) => self.engine.privacy_hooks(rid, self.session_id.clone(), deny_cloud, self.approval_timeout),
             None => aiw_runtimes::PrivacyHooks::default(),
         };
         self.engine
@@ -524,7 +532,7 @@ impl RunHost for EngineHost {
         input.system_extra.extend(self.engine.kb_prompt_scoped(&input.agent, input.knowledge_collections.as_deref()));
         let mut host = EngineHost::new(self.engine.clone(), self.session_id.clone(), Some(parent.run_id.clone()))
             .with_route(run_id.to_string(), child_route);
-        host.deny_approvals = self.deny_approvals;
+        host.approval_mode = self.approval_mode;
         host.approval_timeout = self.approval_timeout;
         let host = Arc::new(host);
         let out = AgentRunner::run(input, host).await?;
@@ -532,9 +540,9 @@ impl RunHost for EngineHost {
     }
 
     fn memory_enabled(&self) -> bool {
-        // An evaluation run (nobody can answer) must not leave anything in the person's memory, and neither does a
+        // An evaluation or read-only compare run must not leave anything in the person's memory, and neither does a
         // temporary chat: its memory tools are off.
-        !self.deny_approvals && self.engine.memory_enabled() && !self.in_temporary_session()
+        self.permits_tool_approvals() && self.engine.memory_enabled() && !self.in_temporary_session()
     }
 
     async fn memory_tool(&self, input: &RunInput, name: &str, args: &Value) -> Result<String> {

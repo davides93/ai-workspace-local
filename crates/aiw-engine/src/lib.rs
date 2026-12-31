@@ -390,6 +390,8 @@ pub struct WorkspaceEvent {
     pub ts: u64,
 }
 
+type SessionApprovalGates = HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
+
 pub(crate) struct Inner {
     pub mode: String,
     pub started: Instant,
@@ -453,6 +455,9 @@ pub(crate) struct Inner {
     pub turn_knowledge: Mutex<HashMap<String, Vec<String>>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
+    /// Per-(session, approval tool) async mutexes serializing concurrent cloud approval prompts
+    /// (e.g., parallel compare slots) so a session-wide allow resolves waiting slots without duplicates.
+    pub(crate) session_approval_gates: Mutex<SessionApprovalGates>,
     /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
     pub(crate) session_image_consent: Mutex<HashMap<String, Arc<Mutex<SessionImageConsentCache>>>>,
     /// Sessions a reflection is being made for (see `learning`).
@@ -793,6 +798,7 @@ impl Engine {
             runtime_gates: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
+            session_approval_gates: Default::default(),
             session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
@@ -3997,6 +4003,23 @@ impl Engine {
         self.0.session_allow.lock().unwrap().entry(session_id.to_string()).or_default().clone()
     }
 
+    pub(crate) fn session_approval_gate(&self, session_id: &str, tool: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.0
+            .session_approval_gates
+            .lock()
+            .unwrap()
+            .entry((session_id.to_string(), tool.to_string()))
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    pub(crate) fn run_cancel_token(&self, run_id: &str) -> Option<CancellationToken> {
+        if run_id.is_empty() {
+            return None;
+        }
+        self.0.runs.lock().unwrap().get(run_id).map(|h| h.cancel.clone())
+    }
+
     pub(crate) fn session_image_consent(&self, scope_id: &str) -> Arc<Mutex<SessionImageConsentCache>> {
         self.0.session_image_consent.lock().unwrap().entry(scope_id.to_string()).or_default().clone()
     }
@@ -5170,31 +5193,117 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         let _withdraw = Withdraw(self, req.id.clone());
         let (run_id, tool, reason) = (req.run_id.clone(), req.tool.clone(), req.reason.clone());
+        let cancel = self.run_cancel_token(&run_id);
+        if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
+            return ApprovalOutcome::Denied;
+        }
         self.0.approvals.lock().unwrap().insert(req.id.clone(), PendingApproval { req, tx, session_id });
         self.notify(WorkspaceTopic::Approvals);
-        let answer = match timeout {
-            Some(limit) => match tokio::time::timeout(limit, rx).await {
-                Ok(a) => a,
-                Err(_) => {
-                    let _ = self.0.store.add_audit(&AuditEntry {
-                        id: new_id("aud"),
-                        ts: now_rfc3339(),
-                        run_id: Some(run_id),
-                        actor: "system".into(),
-                        action: "approval".into(),
-                        tool: Some(tool),
-                        decision: Some("timeout".into()),
-                        detail: format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
-                    });
-                    return ApprovalOutcome::TimedOut;
-                }
-            },
-            None => rx.await,
+        let wait_answer = async {
+            match timeout {
+                Some(limit) => match tokio::time::timeout(limit, rx).await {
+                    Ok(a) => Ok(a),
+                    Err(_) => Err(limit),
+                },
+                None => Ok(rx.await),
+            }
+        };
+        let result = if let Some(cancel) = cancel {
+            tokio::select! {
+                _ = cancel.cancelled() => return ApprovalOutcome::Denied,
+                r = wait_answer => r,
+            }
+        } else {
+            wait_answer.await
+        };
+        let answer = match result {
+            Ok(a) => a,
+            Err(limit) => {
+                let _ = self.0.store.add_audit(&AuditEntry {
+                    id: new_id("aud"),
+                    ts: now_rfc3339(),
+                    run_id: Some(run_id),
+                    actor: "system".into(),
+                    action: "approval".into(),
+                    tool: Some(tool),
+                    decision: Some("timeout".into()),
+                    detail: format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
+                });
+                return ApprovalOutcome::TimedOut;
+            }
         };
         if answer.unwrap_or(false) {
             ApprovalOutcome::Allowed
         } else {
             ApprovalOutcome::Denied
+        }
+    }
+
+    /// Coordinates an interactive `cloud_escalation` confirmation within a session so parallel
+    /// slots (e.g. compare runs) serialize their prompts and reuse a session-wide allow without
+    /// showing duplicate approval cards. Honors run cancellation immediately.
+    pub(crate) async fn confirm_cloud_escalation(
+        &self,
+        run_id: &str,
+        session_id: Option<String>,
+        args: Value,
+        reason: String,
+        timeout: Option<Duration>,
+        emit_fn: impl Fn(&str, AgEvent),
+    ) -> Result<()> {
+        if let Some(sid) = session_id.as_deref() {
+            if self.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
+                return Ok(());
+            }
+        }
+        let cancel = self.run_cancel_token(run_id);
+        let _gate_guard = if let Some(sid) = session_id.as_deref() {
+            let gate = self.session_approval_gate(sid, "cloud_escalation");
+            if let Some(ref c) = cancel {
+                tokio::select! {
+                    _ = c.cancelled() => return Err(Error::Cancelled),
+                    guard = gate.lock_owned() => Some(guard),
+                }
+            } else {
+                Some(gate.lock_owned().await)
+            }
+        } else {
+            None
+        };
+        if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
+            return Err(Error::Cancelled);
+        }
+        if let Some(sid) = session_id.as_deref() {
+            if self.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
+                return Ok(());
+            }
+        }
+        let req = ApprovalRequest {
+            id: new_id("apr"),
+            run_id: run_id.to_string(),
+            tool: "cloud_escalation".into(),
+            args,
+            reason,
+            risk: "medium".into(),
+        };
+        let req_id = req.id.clone();
+        if !run_id.is_empty() {
+            emit_fn(run_id, AgEvent::approval_request(&req));
+        }
+        let outcome = self.wait_approval_outcome(req, session_id, timeout.or_else(|| self.approval_timeout())).await;
+        let allowed = outcome == ApprovalOutcome::Allowed;
+        if !run_id.is_empty() {
+            emit_fn(run_id, AgEvent::approval_resolved(&req_id, allowed));
+        }
+        if !allowed && cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
+            return Err(Error::Cancelled);
+        }
+        match outcome {
+            ApprovalOutcome::Allowed => Ok(()),
+            ApprovalOutcome::Denied => Err(Error::Denied("escalation verso il modello remoto rifiutata dall'utente".into())),
+            ApprovalOutcome::TimedOut => Err(Error::Denied(
+                "nessuna risposta entro il tempo limite (approvals.timeout_s): escalation verso il modello remoto rifiutata".into(),
+            )),
         }
     }
     /// Answers a confirmation as someone who is not the owner (a channel, a paired phone): that is

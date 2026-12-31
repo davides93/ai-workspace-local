@@ -147,8 +147,8 @@ impl Engine {
         if !self.0.runtimes.is_external_runtime(runtime_id) {
             return "local".into();
         }
-        let masking = self.0.config.get_str("privacy.cloud_masking_mode").unwrap_or_else(|| "mask".into());
-        if masking.eq_ignore_ascii_case("off") {
+        let privacy = self.0.runtimes.effective_privacy_config(runtime_id);
+        if privacy.mode == aiw_runtimes::PrivacyMode::Off {
             "cloud".into()
         } else {
             "cloud_masked".into()
@@ -488,8 +488,9 @@ impl Engine {
 
                     let host = Arc::new(
                         EngineHost::new(engine.clone(), Some(session_id.clone()), None)
+                            .with_cancel(cancel.clone())
                             .with_route(rid.clone(), route_plan)
-                            .denying_approvals(),
+                            .denying_tool_approvals(),
                     );
                     let (out, res) = AgentRunner::run_partial(run_input, host).await;
                     let status = match &res {
@@ -606,6 +607,10 @@ impl Engine {
             archived.push(assistant_msg);
         }
         let chosen_msg = selected_msg.ok_or_else(|| Error::Invalid("la risposta selezionata non è disponibile".into()))?;
+        let mut audit_messages: Vec<ChatMessage> = Vec::new();
+        for cand in &group.candidates {
+            audit_messages.extend(self.run_audit_messages(&cand.run_id).into_iter().map(|(_, m)| m));
+        }
         let anchor_msg = self.0.store.resolve_compare(&CompareResolution {
             session_id,
             group_id,
@@ -614,6 +619,7 @@ impl Engine {
             selected_candidate_id: Some(candidate_id),
             merged_message_id: None,
             archived: &archived,
+            audit_messages: &audit_messages,
             reply: &chosen_msg,
             resolved_at: &now,
         })?;
@@ -681,17 +687,27 @@ impl Engine {
                 },
             );
         }
+        let _ = self.0.store.start_run(&merge_run_id, Some(session_id));
         let _guard = RunCleanupGuard::new(self.clone(), merge_run_id.clone());
         let mut run_input =
-            self.build_input(&merge_run_id, session_id, agent, profile, Vec::new(), merge_prompt, cancel, 0, Default::default());
+            self.build_input(&merge_run_id, session_id, agent, profile, Vec::new(), merge_prompt, cancel.clone(), 0, Default::default());
         run_input.agent.tools.clear();
         run_input.policy.mode = "plan".into();
         run_input.policy.retain_rules(|r| r.action == "deny");
 
         let host = Arc::new(
-            EngineHost::new(self.clone(), Some(session_id.into()), None).with_route(merge_run_id.clone(), route_plan).denying_approvals(),
+            EngineHost::new(self.clone(), Some(session_id.into()), None)
+                .with_cancel(cancel)
+                .with_route(merge_run_id.clone(), route_plan)
+                .denying_tool_approvals(),
         );
         let (out, res) = AgentRunner::run_partial(run_input, host).await;
+        let merge_status = match &res {
+            Ok(()) => "succeeded",
+            Err(Error::Cancelled) => "cancelled",
+            Err(_) => "failed",
+        };
+        let _ = self.0.store.finish_run(&merge_run_id, merge_status);
         res?;
         let (merged_content, merged_reasoning) = first_assistant_content(out.new_messages.get(1..).unwrap_or(&[]));
         if merged_content.trim().is_empty() {
@@ -730,6 +746,11 @@ impl Engine {
             created_at: now.clone(),
         };
         archived.push(merged_msg.clone());
+        let mut audit_messages: Vec<ChatMessage> = Vec::new();
+        for cand in &group.candidates {
+            audit_messages.extend(self.run_audit_messages(&cand.run_id).into_iter().map(|(_, m)| m));
+        }
+        audit_messages.extend(self.run_audit_messages(&merge_run_id).into_iter().map(|(_, m)| m));
         // The model took its time: the chat may have been split or deleted, which this checks while writing.
         let anchor_msg = self.0.store.resolve_compare(&CompareResolution {
             session_id,
@@ -739,6 +760,7 @@ impl Engine {
             selected_candidate_id: None,
             merged_message_id: Some(&merged_msg.id),
             archived: &archived,
+            audit_messages: &audit_messages,
             reply: &merged_msg,
             resolved_at: &now,
         })?;
@@ -1448,5 +1470,411 @@ mod tests {
         e.delete_session(&sid).unwrap();
 
         wait_count(&backend.cancelled, 2, "model calls stopped").await;
+    }
+
+    /// Minimal valid 1x1 PNG bytes for image attachment tests.
+    const PNG_1X1: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+        0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63,
+        0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60,
+        0x82,
+    ];
+
+    struct CapturingBackend {
+        reply: String,
+        requests: Arc<std::sync::Mutex<Vec<ChatRequest>>>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for CapturingBackend {
+        async fn chat(&self, req: ChatRequest, _cancel: CancellationToken) -> Result<DeltaStream> {
+            self.requests.lock().unwrap().push(req);
+            let items = vec![Ok(ChatDelta::Text(self.reply.clone())), Ok(ChatDelta::Done { finish_reason: Some("stop".into()) })];
+            Ok(Box::pin(futures::stream::iter(items)))
+        }
+
+        async fn list_models(&self) -> Result<Vec<String>> {
+            Ok(vec!["gpt-4o-mini".into(), "claude-3-5-sonnet".into()])
+        }
+    }
+
+    async fn wait_for_approval(e: &Engine, tool: &str) -> aiw_core::api::ApprovalRequest {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(a) = e.approvals().into_iter().find(|a| a.tool == tool) {
+                    return a;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("expected pending `{tool}` approval"))
+    }
+
+    #[tokio::test]
+    async fn classify_compare_routing_uses_effective_per_runtime_privacy_mode() {
+        let (e, _dir) = test_engine().await;
+        assert_eq!(e.classify_compare_routing("llama-embedded"), "local");
+        // Default global privacy.cloud_masking_mode = "mask" -> external remote runtime is cloud_masked.
+        assert_eq!(e.classify_compare_routing("remote-openai"), "cloud_masked");
+        // aiw-peer manifest defaults privacy_mode = "off" -> must be "cloud", never "cloud_masked".
+        assert_eq!(e.classify_compare_routing("aiw-peer"), "cloud");
+
+        // Per-runtime override privacy_mode = "off" on remote-openai -> "cloud" even when global is "mask".
+        e.update_runtime_settings("remote-openai", serde_json::from_value(json!({"privacy_mode": "off"})).unwrap()).unwrap();
+        assert_eq!(e.classify_compare_routing("remote-openai"), "cloud");
+
+        // Explicit per-runtime override privacy_mode = "mask" on aiw-peer -> "cloud_masked".
+        e.update_runtime_settings("aiw-peer", serde_json::from_value(json!({"privacy_mode": "mask"})).unwrap()).unwrap();
+        assert_eq!(e.classify_compare_routing("aiw-peer"), "cloud_masked");
+    }
+
+    #[tokio::test]
+    async fn compare_and_merge_under_hybrid_ask_prompt_and_reuse_session_approval() {
+        let (e, _dir) = test_engine().await;
+        e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.register_native_runtime(
+            "llama-embedded",
+            Arc::new(ScriptedBackend::new(vec![
+                ScriptedBackend::text_turn("Risposta locale 1"),
+                ScriptedBackend::text_turn("Risposta locale 2"),
+            ])),
+        );
+        e.register_native_runtime(
+            "remote-openai",
+            Arc::new(ScriptedBackend::new(vec![
+                ScriptedBackend::text_turn("Risposta cloud 1"),
+                ScriptedBackend::text_turn("Sintesi cloud unita"),
+                ScriptedBackend::text_turn("Risposta cloud 2"),
+            ])),
+        );
+        save_profile(&e, "prof_local", "Locale", "llama-embedded", "qwen-7b");
+        save_profile(&e, "prof_cloud", "Cloud", "remote-openai", "gpt-4o-mini");
+
+        let s = e.create_session("operator", Some("Hybrid ask compare".into())).unwrap();
+        e.set_session_profile(&s.id, Some("prof_cloud")).unwrap();
+
+        let group = e
+            .start_compare(
+                &s.id,
+                "Confronta locale e cloud".into(),
+                vec!["prof_local".into(), "prof_cloud".into()],
+                None,
+                None,
+                vec![],
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+        assert_eq!(group.candidates[0].routing, "local");
+        assert_eq!(group.candidates[1].routing, "cloud_masked");
+
+        // Cloud slot prompts for cloud_escalation; approving with remember=true unlocks this slot and future turns.
+        let req = wait_for_approval(&e, "cloud_escalation").await;
+        e.respond_approval_as(&req.id, true, true, true).unwrap();
+
+        let finished = wait_compare_done(&e, &s.id, &group.id).await;
+        assert_eq!(finished.status, "completed");
+        assert_eq!(finished.candidates[0].status, "succeeded");
+        assert_eq!(finished.candidates[1].status, "succeeded");
+        assert_eq!(finished.candidates[1].content, "Risposta cloud 1");
+
+        // Merge with the cloud profile reuses session-level cloud_escalation without prompting again.
+        let merged = e.merge_compare_responses(&s.id, &group.id).await.unwrap();
+        assert_eq!(merged.group.status, "merged");
+        assert_eq!(merged.message.content, "Sintesi cloud unita");
+        assert!(e.approvals().is_empty());
+
+        // Follow-up compare in the same session also reuses session approval without prompting.
+        let group2 = e
+            .start_compare(
+                &s.id,
+                "Secondo confronto".into(),
+                vec!["prof_local".into(), "prof_cloud".into()],
+                None,
+                None,
+                vec![],
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+        let finished2 = wait_compare_done(&e, &s.id, &group2.id).await;
+        assert!(finished2.candidates.iter().all(|c| c.status == "succeeded"));
+        assert!(e.approvals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn parallel_cloud_compare_deduplicates_cloud_escalation_prompts() {
+        let (e, _dir) = test_engine().await;
+        e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("OpenAI reply")])));
+        e.register_native_runtime("aiw-peer", Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("Peer reply")])));
+        save_profile(&e, "prof_oai", "OpenAI", "remote-openai", "gpt-4o-mini");
+        save_profile(&e, "prof_peer", "Peer", "aiw-peer", "llama3-70b");
+
+        let s = e.create_session("operator", Some("Parallel cloud compare".into())).unwrap();
+        let group = e
+            .start_compare(
+                &s.id,
+                "Confronta due cloud".into(),
+                vec!["prof_oai".into(), "prof_peer".into()],
+                None,
+                None,
+                vec![],
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        let req = wait_for_approval(&e, "cloud_escalation").await;
+        // Wait briefly to confirm the second parallel slot does not enqueue a duplicate approval card.
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert_eq!(e.approvals().len(), 1, "parallel cloud slots must not create duplicate approval prompts");
+
+        // Granting session-wide allow resolves both slots without any second prompt.
+        e.respond_approval_as(&req.id, true, true, true).unwrap();
+        let finished = wait_compare_done(&e, &s.id, &group.id).await;
+        assert_eq!(finished.candidates[0].status, "succeeded");
+        assert_eq!(finished.candidates[1].status, "succeeded");
+        assert!(e.approvals().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cloud_image_consent_prompts_in_compare_allowing_or_stripping_images() {
+        let (e, _dir) = test_engine().await;
+        e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.set_config("global", "privacy.cloud_image_policy", json!("ask")).unwrap();
+
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        e.register_native_runtime(
+            "llama-embedded",
+            Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("Locale 1"), ScriptedBackend::text_turn("Locale 2")])),
+        );
+        e.register_native_runtime("remote-openai", Arc::new(CapturingBackend { reply: "Cloud img".into(), requests: captured.clone() }));
+        save_profile(&e, "prof_local", "Locale", "llama-embedded", "qwen-7b");
+        save_profile(&e, "prof_cloud", "Cloud", "remote-openai", "gpt-4o-mini");
+
+        let img = || AttachmentUpload {
+            name: "shot.png".into(),
+            mime: "image/png".into(),
+            data: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, PNG_1X1),
+        };
+        let has_image = |req: &ChatRequest| {
+            req.messages.iter().any(|m| {
+                matches!(&m.content, Some(aiw_runtimes::MsgContent::Parts(parts)) if parts.iter().any(|p| matches!(p, aiw_runtimes::ContentPart::ImageUrl { .. })))
+            })
+        };
+
+        // 1. Allow image -> image reaches the cloud backend.
+        let s1 = e.create_session("operator", Some("Img allow".into())).unwrap();
+        let g1 = e
+            .start_compare(
+                &s1.id,
+                "Descrivi immagine".into(),
+                vec!["prof_local".into(), "prof_cloud".into()],
+                None,
+                None,
+                vec![img()],
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+        let req1 = wait_for_approval(&e, "cloud_image_consent").await;
+        e.respond_approval_as(&req1.id, true, false, true).unwrap();
+        let done1 = wait_compare_done(&e, &s1.id, &g1.id).await;
+        assert!(done1.candidates.iter().all(|c| c.status == "succeeded"));
+        let sent1 = captured.lock().unwrap().pop().expect("cloud request recorded");
+        assert!(has_image(&sent1), "image must be sent when cloud_image_consent is allowed");
+
+        // 2. Deny image -> image is stripped before reaching the cloud backend.
+        let s2 = e.create_session("operator", Some("Img deny".into())).unwrap();
+        let g2 = e
+            .start_compare(
+                &s2.id,
+                "Descrivi immagine".into(),
+                vec!["prof_local".into(), "prof_cloud".into()],
+                None,
+                None,
+                vec![img()],
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+        let req2 = wait_for_approval(&e, "cloud_image_consent").await;
+        e.respond_approval_as(&req2.id, false, false, true).unwrap();
+        let done2 = wait_compare_done(&e, &s2.id, &g2.id).await;
+        assert!(done2.candidates.iter().all(|c| c.status == "succeeded"));
+        let sent2 = captured.lock().unwrap().pop().expect("cloud request recorded");
+        assert!(!has_image(&sent2), "image must be stripped when cloud_image_consent is denied");
+    }
+
+    #[tokio::test]
+    async fn local_only_and_cloud_disabled_block_remote_compare() {
+        let (e, _dir) = test_engine().await;
+        e.register_native_runtime("llama-embedded", Arc::new(ScriptedBackend::new(vec![])));
+        e.register_native_runtime("remote-openai", Arc::new(ScriptedBackend::new(vec![])));
+        save_profile(&e, "prof_local", "Locale", "llama-embedded", "qwen-7b");
+        save_profile(&e, "prof_cloud", "Cloud", "remote-openai", "gpt-4o-mini");
+        let s = e.create_session("operator", Some("Local only".into())).unwrap();
+
+        e.set_config("global", "routing.mode", json!("local_only")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        let err1 = e
+            .start_compare(&s.id, "Ciao".into(), vec!["prof_local".into(), "prof_cloud".into()], None, None, vec![], None, vec![])
+            .await
+            .unwrap_err();
+        assert_eq!(err1.code(), Some("cloud_egress_blocked"), "local_only must block remote compare: {err1:?}");
+
+        e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(false)).unwrap();
+        let err2 = e
+            .start_compare(&s.id, "Ciao".into(), vec!["prof_local".into(), "prof_cloud".into()], None, None, vec![], None, vec![])
+            .await
+            .unwrap_err();
+        assert_eq!(err2.code(), Some("cloud_egress_blocked"), "allow_cloud_models=false must block remote compare: {err2:?}");
+    }
+
+    #[tokio::test]
+    async fn selecting_candidate_cancels_pending_sibling_cloud_approval() {
+        let (e, _dir) = test_engine().await;
+        e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.register_native_runtime(
+            "llama-embedded",
+            Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("Risposta locale pronta")])),
+        );
+        e.register_native_runtime(
+            "remote-openai",
+            Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("Non dovrebbe arrivare")])),
+        );
+        save_profile(&e, "prof_local", "Locale", "llama-embedded", "qwen-7b");
+        save_profile(&e, "prof_cloud", "Cloud", "remote-openai", "gpt-4o-mini");
+
+        let s = e.create_session("operator", Some("Cancel sibling approval".into())).unwrap();
+        let group = e
+            .start_compare(&s.id, "Domanda".into(), vec!["prof_local".into(), "prof_cloud".into()], None, None, vec![], None, vec![])
+            .await
+            .unwrap();
+
+        // Wait until the cloud slot is waiting on approval AND the local slot has persisted its reply.
+        let _req = wait_for_approval(&e, "cloud_escalation").await;
+        for _ in 0..100 {
+            let g = e.0.store.compare_group(&s.id, &group.id).unwrap();
+            if g.candidates[0].status == "succeeded" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let res = e.select_compare_candidate(&s.id, &group.id, &group.candidates[0].id).await.unwrap();
+        assert_eq!(res.group.status, "selected");
+        assert_eq!(res.message.content, "Risposta locale pronta");
+        assert!(e.approvals().is_empty(), "selecting a candidate must withdraw pending sibling approvals");
+    }
+
+    #[tokio::test]
+    async fn select_and_merge_persist_count_only_privacy_audit_messages() {
+        let (e, _dir) = test_engine().await;
+        e.set_config("global", "routing.mode", json!("hybrid_auto")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.set_config("global", "privacy.cloud_masking_mode", json!("mask")).unwrap();
+
+        e.register_native_runtime(
+            "llama-embedded",
+            Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("Locale A"), ScriptedBackend::text_turn("Locale B")])),
+        );
+        e.register_native_runtime(
+            "remote-openai",
+            Arc::new(ScriptedBackend::new(vec![
+                ScriptedBackend::text_turn("Cloud A"),
+                ScriptedBackend::text_turn("Cloud B"),
+                ScriptedBackend::text_turn("Merged Cloud"),
+            ])),
+        );
+        save_profile(&e, "prof_local", "Locale", "llama-embedded", "qwen-7b");
+        save_profile(&e, "prof_cloud", "Cloud", "remote-openai", "gpt-4o-mini");
+
+        // 1. Select persists count-only aiw.privacy system message before the promoted reply.
+        let s1 = e.create_session("operator", Some("Audit select".into())).unwrap();
+        let g1 = e
+            .start_compare(
+                &s1.id,
+                "Contatta alice@example.com per favore".into(),
+                vec!["prof_local".into(), "prof_cloud".into()],
+                None,
+                None,
+                vec![],
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+        let done1 = wait_compare_done(&e, &s1.id, &g1.id).await;
+        e.select_compare_candidate(&s1.id, &g1.id, &done1.candidates[1].id).await.unwrap();
+
+        let msgs1 = e.messages(&s1.id).unwrap();
+        let priv_idx = msgs1
+            .iter()
+            .position(|m| m.role == "system" && m.name.as_deref() == Some(aiw_core::api::PRIVACY_NOTICE_MESSAGE))
+            .expect("expected persisted aiw.privacy audit message after select");
+        let asst_idx = msgs1.iter().position(|m| m.role == "assistant").expect("expected promoted assistant message");
+        assert!(priv_idx < asst_idx, "audit message must precede promoted reply");
+        assert!(!msgs1[priv_idx].content.contains("alice@example.com"), "audit message must stay count-only");
+        let payload: Value = serde_json::from_str(&msgs1[priv_idx].content).unwrap();
+        assert!(payload["masked_pii"].as_u64().unwrap_or(0) >= 1, "expected masked_pii >= 1: {payload}");
+
+        // 2. Merge persists count-only aiw.privacy system messages from candidates and merge run.
+        let s2 = e.create_session("operator", Some("Audit merge".into())).unwrap();
+        e.set_session_profile(&s2.id, Some("prof_cloud")).unwrap();
+        let g2 = e
+            .start_compare(
+                &s2.id,
+                "Scrivi a bob@example.com".into(),
+                vec!["prof_local".into(), "prof_cloud".into()],
+                None,
+                None,
+                vec![],
+                None,
+                vec![],
+            )
+            .await
+            .unwrap();
+        let _done2 = wait_compare_done(&e, &s2.id, &g2.id).await;
+        e.merge_compare_responses(&s2.id, &g2.id).await.unwrap();
+
+        let msgs2 = e.messages(&s2.id).unwrap();
+        let priv_msgs: Vec<&ChatMessage> =
+            msgs2.iter().filter(|m| m.role == "system" && m.name.as_deref() == Some(aiw_core::api::PRIVACY_NOTICE_MESSAGE)).collect();
+        assert!(priv_msgs.len() >= 2, "expected privacy audit messages from candidate and merge runs: {msgs2:?}");
+        for pm in priv_msgs {
+            assert!(!pm.content.contains("bob@example.com"), "audit message must never store raw PII");
+        }
+    }
+
+    #[tokio::test]
+    async fn cloud_only_host_denies_tool_approvals_and_disables_memory() {
+        use aiw_agent::RunHost;
+        let (e, _dir) = test_engine().await;
+        let s = e.create_session("operator", None).unwrap();
+        let host = EngineHost::new(e.clone(), Some(s.id.clone()), None).denying_tool_approvals();
+        assert!(!host.memory_enabled(), "read-only cloud host must disable memory writes");
+        let tool_req = aiw_core::api::ApprovalRequest {
+            id: new_id("apr"),
+            run_id: "run_test".into(),
+            tool: "shell".into(),
+            args: json!({"cmd": "ls"}),
+            reason: "test".into(),
+            risk: "high".into(),
+        };
+        assert!(!host.approve(tool_req.clone()).await, "read-only cloud host must deny tool approve()");
+        assert_eq!(host.approve_outcome(tool_req).await, aiw_core::api::ApprovalOutcome::Denied);
     }
 }

@@ -1,5 +1,5 @@
 import { formatRouteExclusion } from "../../../shared/api/errors";
-import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
+import { type AgEvent, type AiwImage, type ApprovalRequest, CLOUD_NOTICE_MESSAGE } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import {
   asQuestionOutcome,
@@ -22,6 +22,7 @@ import {
   ATTACHMENTS_EVENT,
   CHECK,
   CITATIONS_EVENT,
+  CLOUD_BUDGET_EVENT,
   checkText,
   ESCALATION_EVENT,
   FORMAT_CHECK,
@@ -127,6 +128,22 @@ export function parsePrivacyEvent(value: unknown): PrivacyNotice | null {
     ...(typeof v.runtime === "string" && v.runtime ? { runtime: v.runtime } : {}),
     ...(typeof v.model === "string" && v.model ? { model: v.model } : {}),
   };
+}
+
+/** A well-formed `aiw.cloud_budget` custom event (count-only token budget exhaustion notice). */
+export function parseCloudBudgetEvent(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.message === "string" && v.message.trim().length > 0) {
+    return v.message.trim();
+  }
+  const used = typeof v.used === "number" && Number.isFinite(v.used) && v.used >= 0 ? Math.floor(v.used) : undefined;
+  const limit =
+    typeof v.limit === "number" && Number.isFinite(v.limit) && v.limit >= 0 ? Math.floor(v.limit) : undefined;
+  if (used === undefined && limit === undefined) return null;
+  return tr("chat.budget_exhausted_reason", {
+    reason: used !== undefined && limit !== undefined ? `${used}/${limit} tok` : `${limit ?? used} tok`,
+  });
 }
 
 /** A well-formed `aiw.message_stats` custom event carrying per-message inference telemetry. */
@@ -445,10 +462,17 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case "aiw.runtime":
       append(state, ...runtimeRows(items.length, value));
       return;
-    case ESCALATION_EVENT: {
+    case ESCALATION_EVENT:
+    case CLOUD_NOTICE_MESSAGE: {
       const notice = parseCloudNotice(value);
       if (!notice) return;
       append(state, { kind: "cloud_notice", id: `cn-${items.length}`, ...notice });
+      return;
+    }
+    case CLOUD_BUDGET_EVENT: {
+      const text = parseCloudBudgetEvent(value);
+      if (!text) return;
+      append(state, { kind: "note", id: `cb-${items.length}`, text });
       return;
     }
     case "aiw.roles": {
@@ -507,13 +531,16 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case "aiw.format_error":
       append(state, { kind: "note", id: `fe-${items.length}`, text: tr("chat.la_risposta_non_rispetta_lo") });
       return;
-    case "aiw.approval_request":
+    case "aiw.approval_request": {
+      const req = value as ApprovalRequest;
+      if (!req?.id || items.some((x) => x.kind === "approval" && x.req.id === req.id)) return;
       append(state, {
         kind: "approval",
-        req: value as ApprovalRequest,
+        req,
         ...(readsExternalContent(items) ? { afterExternal: true } : {}),
       });
       return;
+    }
     case QUESTION_EVENT: {
       const q = parseQuestion(value);
       // The same question again (the events of a run replayed on re-attach): the row is already there.

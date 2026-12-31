@@ -171,6 +171,9 @@ export const PRIVACY_EVENT = "aiw.privacy";
 /** `name` of the custom event emitted on pre-turn hybrid cloud escalation (`vision`, `long_context`). */
 export const ESCALATION_EVENT = "aiw.escalation";
 
+/** `name` of the custom event emitted when a run hits `routing.cloud_budget_tokens`. */
+export const CLOUD_BUDGET_EVENT = "aiw.cloud_budget";
+
 /** `name` of the custom event carrying per-message inference telemetry. */
 export const MESSAGE_STATS_EVENT = "aiw.message_stats";
 

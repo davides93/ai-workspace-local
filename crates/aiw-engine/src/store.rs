@@ -157,6 +157,8 @@ pub struct CompareResolution<'a> {
     pub merged_message_id: Option<&'a str>,
     /// Replies kept as versions of the turn, in version order.
     pub archived: &'a [ChatMessage],
+    /// Count-only cloud/privacy audit system messages persisted right before `reply`.
+    pub audit_messages: &'a [ChatMessage],
     /// The reply that joins the history.
     pub reply: &'a ChatMessage,
     pub resolved_at: &'a str,
@@ -2472,9 +2474,18 @@ impl Store {
         for archived in r.archived {
             insert_turn_version(&tx, r.session_id, r.anchor_message_id, &[anchor.clone(), archived.clone()])?;
         }
+        let mut next_seq = last_seq + 1;
+        for audit_msg in r.audit_messages {
+            tx.execute(
+                "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+                params![audit_msg.id, r.session_id, next_seq, serde_json::to_string(audit_msg)?],
+            )
+            .map_err(db)?;
+            next_seq += 1;
+        }
         tx.execute(
             "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
-            params![r.reply.id, r.session_id, last_seq + 1, serde_json::to_string(r.reply)?],
+            params![r.reply.id, r.session_id, next_seq, serde_json::to_string(r.reply)?],
         )
         .map_err(db)?;
         tx.execute(

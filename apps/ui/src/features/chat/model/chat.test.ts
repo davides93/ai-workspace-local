@@ -71,13 +71,44 @@ describe("reduce", () => {
     expect(run("ERRORE: strumento non eseguito, il run è stato interrotto prima.")).toBe("interrupted");
     expect(run("ok")).toBe("done");
   });
-  it("tracks approvals", () => {
+  it("tracks approvals and deduplicates repeated approval_request ids", () => {
     const req = { id: "a1", run_id: "r", tool: "shell", args: {}, reason: "x", risk: "medium" as const };
     const items = fold([
       { type: "CUSTOM", name: "aiw.approval_request", value: req },
+      { type: "CUSTOM", name: "aiw.approval_request", value: req },
       { type: "CUSTOM", name: "aiw.approval_resolved", value: { id: "a1", allowed: true } },
     ]);
+    expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "approval", resolved: true });
+  });
+  it("reduces aiw.cloud_notice and aiw.cloud_budget custom events", () => {
+    const items = fold([
+      {
+        type: "CUSTOM",
+        name: "aiw.cloud_notice",
+        value: { provider: "OpenAI", model: "gpt-4o", reason: "compare" },
+      },
+      {
+        type: "CUSTOM",
+        name: "aiw.cloud_budget",
+        value: { message: "Budget cloud quasi esaurito (85%)" },
+      },
+      {
+        type: "CUSTOM",
+        name: "aiw.cloud_budget",
+        value: { used: 800, limit: 1000 },
+      },
+      {
+        type: "CUSTOM",
+        name: "aiw.cloud_budget",
+        value: {},
+      },
+    ]);
+    expect(items).toEqual([
+      { kind: "cloud_notice", id: "cn-0", provider: "OpenAI", model: "gpt-4o", reason: "compare" },
+      { kind: "note", id: "cb-1", text: "Budget cloud quasi esaurito (85%)" },
+      { kind: "note", id: "cb-2", text: expect.stringContaining("800/1000 tok") },
+    ]);
   });
 });
 
