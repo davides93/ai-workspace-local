@@ -38,7 +38,7 @@ Self-tests and unit tests (`workflow-pins`, `workflow-lint`, and `ci-scripts` jo
 bash scripts/ci/check-workflow-pins.sh --self-test
 bash scripts/ci/check-dockerfile-pins.sh --self-test
 bash scripts/ci/check-workflow-timeouts.sh --self-test
-node --test scripts/ci/testflight-ready.test.mjs
+node --test 'scripts/ci/*.test.mjs'
 ```
 
 Live guardrail scans against the repository:
@@ -47,6 +47,8 @@ Live guardrail scans against the repository:
 bash scripts/ci/check-workflow-pins.sh
 bash scripts/ci/check-dockerfile-pins.sh
 bash scripts/ci/check-workflow-timeouts.sh
+```
+
 ### Workflow and release tool pins (`workflow-pins` job)
 
 ```sh
