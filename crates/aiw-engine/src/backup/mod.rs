@@ -103,7 +103,7 @@ const SCRUB_KINDS: [&str; rules::BY_NAME_KINDS.len()] = rules::BY_NAME_KINDS;
 /// Kinds that hold no secret. Together with the two lists above this must cover every kind the engine writes: a test
 /// reads the sources and fails when a new kind is not classified here.
 #[cfg(test)]
-const PLAIN_KINDS: [&str; 29] = [
+const PLAIN_KINDS: [&str; 30] = [
     "adapter",
     "agent",
     "channel_context",
@@ -117,6 +117,7 @@ const PLAIN_KINDS: [&str; 29] = [
     "mcp_approval",
     "mcp_meta",
     "model_load_config",
+    "oai_response",
     "peer",
     "policy",
     "profile",

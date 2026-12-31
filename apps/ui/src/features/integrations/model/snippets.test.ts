@@ -54,9 +54,13 @@ describe("buildEndpoints", () => {
     const label = (id: string, lang: string) => byId(id).snippets.find((s) => s.lang === lang)!;
     expect(label("openai", "python").label).toMatch(/openai/);
     expect(label("openai", "python").code).toContain("OpenAI(");
+    expect(label("openai", "python").code).toContain("client.responses.create(");
     expect(label("anthropic", "python").code).toContain("anthropic.Anthropic(");
     expect(label("openai", "javascript").label).toMatch(/fetch/);
+    expect(label("openai", "javascript").code).toContain("/v1/responses");
     expect(label("openai", "curl").code.startsWith("curl")).toBe(true);
+    expect(label("openai", "curl").code).toContain("/v1/responses");
+    expect(byId("openai").extra?.some((x) => x.url === `${BASE}/v1/responses`)).toBe(true);
   });
   it("writes JavaScript that parses and a client configuration that is valid JSON", () => {
     for (const token of [false, true]) {

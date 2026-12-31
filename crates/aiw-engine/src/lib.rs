@@ -36,6 +36,7 @@ mod mcp_oauth;
 pub mod memory;
 mod models;
 pub mod notices;
+pub mod oai_responses;
 pub mod optimize;
 pub mod pairing;
 pub mod peers;
