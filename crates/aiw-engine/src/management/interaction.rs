@@ -396,6 +396,7 @@ impl Engine {
     }
 
     fn audit_interaction(&self, run_id: &str, actor: &str, action: &str, tool: Option<&str>, decision: Option<&str>, detail: &str) {
+        let detail = if self.is_temporary_run(run_id) { crate::TEMPORARY_AUDIT_DETAIL } else { detail };
         let _ = self.0.store.add_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),

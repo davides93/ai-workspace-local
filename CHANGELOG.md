@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Chat temporanee: dettagli di audit oscurati su timeout, passaggi tra agenti e interazioni.** Timeout delle richieste di approvazione, handoff tra agenti e richieste interattive (`ask_user`, `aiw_secret_request`, `secret.set`, `secret.clear`), inclusi i subagenti collegati al run principale, scrivono ora `TEMPORARY_AUDIT_DETAIL` nell'audit SQLite invece di comandi, ID effimeri, nomi agente o target dei segreti; le chat persistenti e quelle promosse prima del timeout mantengono il dettaglio completo.
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v20 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.
