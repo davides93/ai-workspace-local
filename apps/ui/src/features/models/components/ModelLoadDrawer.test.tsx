@@ -24,7 +24,8 @@ describe("Per-model load settings", () => {
     await user.clear(gpuInput);
     await user.type(gpuInput, "24");
 
-    await user.click(within(drawer).getByRole("switch", { name: "Flash Attention" }));
+    const flashGroup = within(drawer).getByRole("group", { name: "Flash Attention" });
+    await user.click(within(flashGroup).getByRole("button", { name: "Attivo" }));
     await user.selectOptions(document.getElementById("ml-cache-type") as HTMLSelectElement, "q8_0");
 
     const threadsInput = document.getElementById("ml-threads") as HTMLInputElement;
@@ -42,7 +43,8 @@ describe("Per-model load settings", () => {
     const reopened = await screen.findByRole("dialog", { name: "Impostazioni di caricamento" });
     expect(within(reopened).getByLabelText("Lunghezza contesto")).toHaveValue(16384);
     expect(document.getElementById("ml-gpu")).toHaveValue(24);
-    expect(within(reopened).getByRole("switch", { name: "Flash Attention" })).toHaveAttribute("aria-checked", "true");
+    const reopenedFlash = within(reopened).getByRole("group", { name: "Flash Attention" });
+    expect(within(reopenedFlash).getByRole("button", { name: "Attivo" })).toHaveAttribute("aria-pressed", "true");
     expect(document.getElementById("ml-cache-type")).toHaveValue("q8_0");
     expect(document.getElementById("ml-threads")).toHaveValue(8);
 
@@ -98,5 +100,56 @@ describe("Per-model load settings", () => {
     renderIn(<InstalledCard model={systemModel} onUse={() => {}} onLoadSettings={() => {}} onDelete={() => {}} />);
     expect(screen.queryByRole("button", { name: "Impostazioni di caricamento" })).toBeNull();
     expect(screen.queryByText("Caricamento personalizzato")).toBeNull();
+  });
+
+  it("exposes localized GPU slider aria-valuetext, error linkage, and tri-state Flash Attention Segmented options", async () => {
+    const { user } = await renderApp({ route: "/models", mode: "developer" });
+    const card = screen.getByRole("article", { name: "Qwen3.5 35B-A3B Instruct" });
+    await user.click(within(card).getByRole("button", { name: "Impostazioni di caricamento" }));
+    const drawer = await screen.findByRole("dialog", { name: "Impostazioni di caricamento" });
+
+    // GPU slider defaults to -1 with localized automatic aria-valuetext and hint linkage
+    const gpuSlider = within(drawer).getByRole("slider", { name: "Layer su GPU" });
+    const gpuHint = within(drawer).getByText(
+      "0 = solo CPU, -1 = tutti i layer su GPU, oppure un numero specifico di layer.",
+    );
+    expect(gpuSlider).toHaveAttribute("aria-valuetext", "Automatico (tutti i layer su GPU)");
+    expect(gpuSlider).toHaveAttribute("aria-describedby", gpuHint.id);
+    expect(gpuSlider).not.toHaveAttribute("aria-invalid");
+
+    // Setting an out-of-range GPU value links the error alert and marks slider invalid
+    const gpuInput = document.getElementById("ml-gpu") as HTMLInputElement;
+    await user.type(gpuInput, "1500");
+    const gpuError = within(drawer).getByRole("alert");
+    expect(gpuSlider).toHaveAttribute("aria-invalid", "true");
+    expect(gpuSlider).toHaveAttribute("aria-describedby", `${gpuError.id} ${gpuHint.id}`);
+
+    // Setting a valid numeric layer count updates aria-valuetext to the number
+    await user.clear(gpuInput);
+    await user.type(gpuInput, "32");
+    expect(gpuSlider).toHaveAttribute("aria-valuetext", "32");
+    expect(gpuSlider).not.toHaveAttribute("aria-invalid");
+
+    // Flash Attention exposes all three states (default, on, off) and links its hint
+    const flashGroup = within(drawer).getByRole("group", { name: "Flash Attention" });
+    const flashHint = within(drawer).getByText(
+      "Riduce l'uso di VRAM e velocizza i prompt lunghi sulle GPU supportate.",
+    );
+    expect(flashGroup).toHaveAttribute("aria-describedby", flashHint.id);
+
+    const defaultBtn = within(flashGroup).getByRole("button", { name: "Predefinito (runtime)" });
+    const onBtn = within(flashGroup).getByRole("button", { name: "Attivo" });
+    const offBtn = within(flashGroup).getByRole("button", { name: "Disattivo" });
+    expect(defaultBtn).toHaveAttribute("aria-pressed", "true");
+    expect(onBtn).toHaveAttribute("aria-pressed", "false");
+    expect(offBtn).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(offBtn);
+    expect(offBtn).toHaveAttribute("aria-pressed", "true");
+    expect(defaultBtn).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(defaultBtn);
+    expect(defaultBtn).toHaveAttribute("aria-pressed", "true");
+    expect(offBtn).toHaveAttribute("aria-pressed", "false");
   });
 });

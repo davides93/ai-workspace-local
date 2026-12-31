@@ -122,6 +122,8 @@ export const documentsIt = {
   "documents.rag_top_k": "Risultati Top K",
   "documents.rag_min_similarity": "Similarità minima",
   "documents.rag_min_similarity_slider": "Cursore similarità minima",
+  "documents.rag_min_similarity_scale": "Scala da 0.00 a 1.00",
+  "documents.rag_min_similarity_valuetext": "{value} su 1.00",
   "documents.rag_reset_defaults": "Ripristina predefiniti",
   "documents.rag_save": "Salva",
   "documents.rag_save_and_reindex": "Salva e reindicizza",

@@ -3,7 +3,17 @@ import type { LocalModel, ModelLoadConfig } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
 import { MAX_MODEL_LOAD_CONTEXT } from "../../../shared/lib/modelLimits";
-import { Button, Drawer, Field, Icon, Input, Select, Toggle } from "../../../shared/ui";
+import {
+  Button,
+  Drawer,
+  Field,
+  Icon,
+  Input,
+  RangeInput,
+  Segmented,
+  type SegmentedOption,
+  Select,
+} from "../../../shared/ui";
 import { useDeleteModelLoadConfig, useSetModelLoadConfig } from "../api";
 
 const CTX_PRESETS = [
@@ -96,12 +106,13 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
     onClose();
   };
 
-  const flashStateLabel =
-    flashAttn === undefined
-      ? t("models.load_flash_attn_default")
-      : flashAttn
-        ? t("models.load_flash_attn_on")
-        : t("models.load_flash_attn_off");
+  const flashAttnValue: "default" | "on" | "off" = flashAttn === undefined ? "default" : flashAttn ? "on" : "off";
+  const flashAttnOptions: SegmentedOption<"default" | "on" | "off">[] = [
+    { id: "default", label: t("models.load_flash_attn_default") },
+    { id: "on", label: t("models.load_flash_attn_on") },
+    { id: "off", label: t("models.load_flash_attn_off") },
+  ];
+  const gpuValueText = sliderValue === -1 ? t("models.load_gpu_auto") : String(sliderValue);
 
   return (
     <Drawer
@@ -177,14 +188,15 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
 
         <Field label={t("models.load_gpu_label")} htmlFor="ml-gpu" hint={t("models.load_gpu_hint")} error={errors.gpu}>
           <div className="mh-load-slider-row">
-            <input
-              type="range"
+            <RangeInput
+              id="ml-gpu-range"
               className="mh-load-range"
               aria-label={t("models.load_gpu_label")}
               min={-1}
               max={100}
               step={1}
               value={sliderValue}
+              valueText={gpuValueText}
               onChange={(e) => setGpuText(e.target.value)}
             />
             <Input
@@ -197,28 +209,19 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
               value={gpuText}
               placeholder={t("models.load_gpu_placeholder")}
               onChange={(e) => setGpuText(e.target.value)}
-              aria-invalid={!!errors.gpu}
             />
           </div>
         </Field>
 
-        <div className="mh-load-switch-row">
-          <div className="stack stack-xs">
-            <div className="row">
-              <label htmlFor="ml-flash-attn" className="field-label">
-                {t("models.load_flash_attn_label")}
-              </label>
-              <span className="chip text-xs">{flashStateLabel}</span>
-            </div>
-            <span className="field-hint">{t("models.load_flash_attn_hint")}</span>
-          </div>
-          <Toggle
-            id="ml-flash-attn"
-            checked={flashAttn === true}
+        <Field label={t("models.load_flash_attn_label")} hint={t("models.load_flash_attn_hint")}>
+          <Segmented
+            className="mh-load-segmented"
             label={t("models.load_flash_attn_label")}
-            onChange={(next) => setFlashAttn(next)}
+            options={flashAttnOptions}
+            value={flashAttnValue}
+            onChange={(next) => setFlashAttn(next === "default" ? undefined : next === "on")}
           />
-        </div>
+        </Field>
 
         <Field
           label={t("models.load_cache_type_label")}

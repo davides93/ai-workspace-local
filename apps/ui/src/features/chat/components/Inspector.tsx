@@ -14,7 +14,7 @@ import {
 import { t, t as tr } from "../../../shared/i18n";
 import { formatNumber, formatPercent } from "../../../shared/lib/format";
 import { useSystem } from "../../../shared/query/system";
-import { Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
+import { Field, Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
 import type { ApprovalItem } from "../model/items";
 import { MODE_INFO, modeInfo } from "../model/labels";
@@ -279,10 +279,13 @@ export const InspectorBody = memo(function InspectorBody({
             </fieldset>
           )}
 
-          <div className="ws-ctrl-field">
-            <label className="ws-ctrl-label" htmlFor="ws-insp-approval-mode">
-              {t("chat.approvazione")}
-            </label>
+          <Field
+            label={t("chat.approvazione")}
+            htmlFor="ws-insp-approval-mode"
+            className="ws-ctrl-field"
+            labelClassName="ws-ctrl-label"
+            error={feedback.errors.mode}
+          >
             <Select
               id="ws-insp-approval-mode"
               value={session.mode ?? ""}
@@ -303,12 +306,7 @@ export const InspectorBody = memo(function InspectorBody({
                 </option>
               ))}
             </Select>
-            {feedback.errors.mode && (
-              <span className="field-error" role="alert">
-                {feedback.errors.mode}
-              </span>
-            )}
-          </div>
+          </Field>
 
           <SessionOverridesFields
             session={session}
