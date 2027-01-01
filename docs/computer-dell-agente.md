@@ -52,7 +52,7 @@ Il requisito è che funzioni su entrambi. Cosa è coperto nel codice, e cosa no:
   demone Docker ha fallito: `podman compose` passa il lavoro a un provider esterno (`docker-compose`) che cerca il socket di Podman e non lo trova. Con solo
   Podman, `aiw containers up` dice che serve Docker.
 
-CI: i test dei pezzi che cambiano per sistema girano su `windows-latest` e `macos-latest` (job «Contenitori, parti per sistema»), e l'avvio vero (costruzione,
+CI: i test dei pezzi che cambiano per sistema girano su `windows-latest` (job `core-windows`, «Core Rust su Windows (test)») e su `macos-latest` (job `macos-tests`, «Test macOS (contenitori e portachiavi)»), e l'avvio vero (costruzione,
 container, porta del browser, solo loopback) gira su `ubuntu-latest` con un Docker vero (job «Computer dell'agente con Docker vero»). **Su Windows e macOS l'avvio vero non gira in CI**
 (i runner macOS non hanno Docker, quelli Windows sono in modalità container Windows): resta da provare a mano con Docker Desktop.
 
