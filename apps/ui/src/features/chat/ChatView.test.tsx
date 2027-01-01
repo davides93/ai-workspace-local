@@ -208,7 +208,7 @@ describe("chat, simple interface", () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
     const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
     await user.click(within(sidebar).getByRole("button", { name: /^Altro/ }));
-    const menu = await screen.findByRole("dialog", { name: "Altro" });
+    const menu = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
 
@@ -616,7 +616,9 @@ describe("chat, Developer interface", () => {
 
     const techDisclosure = within(disclosure).getByTestId("conv-technical-params");
     expect(techDisclosure).not.toHaveAttribute("open");
-    await user.click(within(techDisclosure).getByText("Parametri tecnici (campionamento e formato risposta)"));
+    await user.click(
+      within(techDisclosure).getByText("Parametri tecnici di campionamento (Top P, Max token, Lunghezza contesto)"),
+    );
     expect(techDisclosure).toHaveAttribute("open");
 
     const topP = within(techDisclosure).getByRole("spinbutton", { name: "Top P" });
@@ -625,32 +627,6 @@ describe("chat, Developer interface", () => {
     await waitFor(async () => {
       const s = await api.getSession(ses.id);
       expect(s.inference_overrides?.top_p).toBe(0.85);
-    });
-  });
-
-  it("opens ConversationOptions with Technical parameters expanded when clicking chat-schema-pill in Simple mode", async () => {
-    const api = new MockTransport();
-    const ses = await api.createSession({ agent_id: "operator", title: "Simple schema pill test" });
-    await api.patchSession(ses.id, { inference_overrides: { response_format: { type: "json_object" } } });
-    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "simple", api });
-
-    const schemaPill = await screen.findByTestId("chat-schema-pill");
-    expect(schemaPill.tagName).toBe("BUTTON");
-    expect(schemaPill).toHaveAttribute("aria-haspopup", "dialog");
-    expect(schemaPill).toHaveTextContent("Risposta strutturata");
-
-    await user.click(schemaPill);
-    const dialog = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
-    const advanced = within(dialog).getByTestId("conv-advanced-params");
-    const technical = within(dialog).getByTestId("conv-technical-params");
-    expect(advanced).toHaveAttribute("open");
-    expect(technical).toHaveAttribute("open");
-
-    // Disable structured output in one additional click.
-    await user.click(within(technical).getByRole("button", { name: "Disattivo" }));
-    await waitFor(async () => {
-      const s = await api.getSession(ses.id);
-      expect(s.inference_overrides?.response_format).toBeUndefined();
     });
   });
 
@@ -683,6 +659,9 @@ describe("chat, Developer interface", () => {
     await user.click(within(log()).getByRole("button", { name: "Versione precedente" }));
     await waitFor(() => expect(within(log()).getByText("1 / 2")).toBeInTheDocument(), { timeout: SLOW });
     expect(within(log()).getByText(/Prenotami una sala per la riunione/)).toBeInTheDocument();
+    // The switcher in use survives the change of message ids: focus and announcement stay there.
+    expect(within(log()).getByRole("button", { name: "Versione successiva" })).toHaveFocus();
+    expect(within(log()).getByText(/^Versione 1 di 2/)).toBeInTheDocument();
 
     // Regenerate the assistant reply to create a 3rd version.
     const regenButtons = within(log()).getAllByRole("button", { name: "Rigenera" });

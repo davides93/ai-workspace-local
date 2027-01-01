@@ -1,13 +1,4 @@
-import {
-  type Dispatch,
-  type Ref,
-  type SetStateAction,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type Dispatch, type Ref, type SetStateAction, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useOptionalApi } from "../../../shared/api/context";
 import type { Transport } from "../../../shared/api/transport";
 import type {
@@ -22,7 +13,7 @@ import type {
 import { t } from "../../../shared/i18n";
 import { errorMessage, isNotFound } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
-import { Icon, Segmented } from "../../../shared/ui";
+import { Field, Icon, Input, RangeInput, Segmented, Textarea } from "../../../shared/ui";
 import {
   DEFAULT_JSON_SCHEMA_TEMPLATE,
   MAX_SYSTEM_PROMPT_CHARS,
@@ -419,7 +410,6 @@ export function SessionOverridesFields({
   running,
   idPrefix,
   mode = "developer",
-  defaultTechnicalOpen = false,
   ref,
   onPatch,
   onSaveStateChange,
@@ -431,8 +421,6 @@ export function SessionOverridesFields({
   running: boolean;
   idPrefix: string;
   mode?: "developer" | "simple";
-  /** Simple mode: expand the nested technical parameters disclosure on mount. */
-  defaultTechnicalOpen?: boolean;
   ref?: Ref<SessionOverridesHandle>;
   onPatch: OnPatch;
   onSaveStateChange?: (state: SaveFeedbackState) => void;
@@ -671,15 +659,6 @@ export function SessionOverridesFields({
   };
 
   const isSimple = mode === "simple";
-  const techDetailsRef = useRef<HTMLDetailsElement>(null);
-  useLayoutEffect(() => {
-    if (defaultTechnicalOpen && techDetailsRef.current) {
-      techDetailsRef.current.open = true;
-      if (typeof techDetailsRef.current.scrollIntoView === "function") {
-        techDetailsRef.current.scrollIntoView({ block: "nearest" });
-      }
-    }
-  }, [defaultTechnicalOpen]);
   const defaultTemp = agent?.inference_overrides?.temperature ?? profile?.params.temperature;
   const defaultTopP = agent?.inference_overrides?.top_p ?? profile?.params.top_p;
   const defaultMaxTokens = agent?.inference_overrides?.max_tokens ?? profile?.params.max_tokens;
@@ -708,7 +687,6 @@ export function SessionOverridesFields({
   const structuredOutputField = (
     <div className="ws-ctrl-field ws-ctrl-structured" data-testid={`${idPrefix}-structured-output`}>
       <span className="eyebrow">{t("chat.output_strutturato")}</span>
-      {isSimple && <p className="ws-ctrl-helper">{t("chat.output_strutturato_simple_hint")}</p>}
       <Segmented
         label={t("chat.output_strutturato")}
         className="ws-ctrl-seg"
@@ -722,22 +700,22 @@ export function SessionOverridesFields({
       />
       {draft.output_mode !== "off" && (
         <p className="faint text-xs ws-ctrl-hint" data-testid={`${idPrefix}-grammar-note`}>
-          {isSimple
-            ? t("chat.output_strutturato_simple_note")
-            : supportsGrammar && runtimeLabel
-              ? t("chat.output_strutturato_grammar_note", { runtime: runtimeLabel })
-              : t("chat.output_strutturato_fallback_note")}
+          {supportsGrammar && runtimeLabel
+            ? t("chat.output_strutturato_grammar_note", { runtime: runtimeLabel })
+            : t("chat.output_strutturato_fallback_note")}
         </p>
       )}
       {draft.output_mode === "json_schema" && (
-        <div className="ws-ctrl-field">
-          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-response-schema`}>
-            {t("chat.output_strutturato_schema_label")}
-          </label>
-          <textarea
+        <Field
+          label={t("chat.output_strutturato_schema_label")}
+          htmlFor={`${idPrefix}-response-schema`}
+          className="ws-ctrl-field"
+          labelClassName="ws-ctrl-label"
+          error={errors.response_format}
+        >
+          <Textarea
             id={`${idPrefix}-response-schema`}
-            aria-invalid={errors.response_format ? true : undefined}
-            className="input ws-ctrl-textarea ws-ctrl-schema mono"
+            className="ws-ctrl-textarea ws-ctrl-schema mono"
             rows={8}
             spellCheck={false}
             value={draft.schema}
@@ -746,19 +724,13 @@ export function SessionOverridesFields({
             onChange={(e) => editSchema(e.target.value)}
             onBlur={commitOverrides}
           />
-          {errors.response_format ? (
-            <span className="field-error" role="alert">
-              {errors.response_format}
+          {!errors.response_format && schemaValid && (
+            <span className="ws-schema-valid" data-testid={`${idPrefix}-schema-valid`}>
+              <Icon name="check" size={13} />
+              {t("chat.output_strutturato_schema_valido")}
             </span>
-          ) : (
-            schemaValid && (
-              <span className="ws-schema-valid" data-testid={`${idPrefix}-schema-valid`}>
-                <Icon name="check" size={13} />
-                {t("chat.output_strutturato_schema_valido")}
-              </span>
-            )
           )}
-        </div>
+        </Field>
       )}
     </div>
   );
@@ -766,14 +738,17 @@ export function SessionOverridesFields({
   const technicalFields = (
     <>
       <div className="ws-ctrl-grid">
-        <div className="ws-ctrl-field">
-          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-top-p`}>
-            {t("chat.top_p")}
-          </label>
-          <input
+        <Field
+          label={t("chat.top_p")}
+          htmlFor={`${idPrefix}-top-p`}
+          className="ws-ctrl-field"
+          labelClassName="ws-ctrl-label"
+          error={errors.top_p}
+        >
+          <Input
             id={`${idPrefix}-top-p`}
-            aria-invalid={errors.top_p ? true : undefined}
-            className="input ws-ctrl-num mono"
+            mono
+            className="ws-ctrl-num"
             type="number"
             min={TOP_P_MIN}
             max={TOP_P_MAX}
@@ -785,21 +760,19 @@ export function SessionOverridesFields({
             onBlur={commitOverrides}
             onKeyDown={commitOnEnter}
           />
-          {errors.top_p && (
-            <span className="field-error" role="alert">
-              {errors.top_p}
-            </span>
-          )}
-        </div>
+        </Field>
 
-        <div className="ws-ctrl-field">
-          <label className="ws-ctrl-label" htmlFor={`${idPrefix}-max-tokens`}>
-            {t("chat.max_token")}
-          </label>
-          <input
+        <Field
+          label={t("chat.max_token")}
+          htmlFor={`${idPrefix}-max-tokens`}
+          className="ws-ctrl-field"
+          labelClassName="ws-ctrl-label"
+          error={errors.max_tokens}
+        >
+          <Input
             id={`${idPrefix}-max-tokens`}
-            aria-invalid={errors.max_tokens ? true : undefined}
-            className="input ws-ctrl-num mono"
+            mono
+            className="ws-ctrl-num"
             type="number"
             min={1}
             step={256}
@@ -810,22 +783,20 @@ export function SessionOverridesFields({
             onBlur={commitOverrides}
             onKeyDown={commitOnEnter}
           />
-          {errors.max_tokens && (
-            <span className="field-error" role="alert">
-              {errors.max_tokens}
-            </span>
-          )}
-        </div>
+        </Field>
       </div>
 
-      <div className="ws-ctrl-field">
-        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-context`}>
-          {t("chat.lunghezza_contesto")}
-        </label>
-        <input
+      <Field
+        label={t("chat.lunghezza_contesto")}
+        htmlFor={`${idPrefix}-context`}
+        className="ws-ctrl-field"
+        labelClassName="ws-ctrl-label"
+        error={errors.context}
+      >
+        <Input
           id={`${idPrefix}-context`}
-          aria-invalid={errors.context ? true : undefined}
-          className="input ws-ctrl-num mono"
+          mono
+          className="ws-ctrl-num"
           type="number"
           min={1}
           step={1024}
@@ -836,25 +807,22 @@ export function SessionOverridesFields({
           onBlur={commitOverrides}
           onKeyDown={commitOnEnter}
         />
-        {errors.context && (
-          <span className="field-error" role="alert">
-            {errors.context}
-          </span>
-        )}
-      </div>
+      </Field>
     </>
   );
 
   const systemPromptField = (
-    <div className="ws-ctrl-field">
-      <label className="ws-ctrl-label" htmlFor={`${idPrefix}-system-prompt`}>
-        {promptLabel}
-      </label>
-      {isSimple && <p className="ws-ctrl-helper">{t("chat.istruzioni_personalizzate_hint")}</p>}
-      <textarea
+    <Field
+      label={promptLabel}
+      htmlFor={`${idPrefix}-system-prompt`}
+      className="ws-ctrl-field"
+      labelClassName="ws-ctrl-label"
+      hint={isSimple ? t("chat.istruzioni_personalizzate_hint") : undefined}
+      error={errors.system_prompt}
+    >
+      <Textarea
         id={`${idPrefix}-system-prompt`}
-        aria-invalid={errors.system_prompt ? true : undefined}
-        className="input ws-ctrl-textarea"
+        className="ws-ctrl-textarea"
         rows={3}
         maxLength={MAX_SYSTEM_PROMPT_CHARS + 100}
         placeholder={promptPlaceholder}
@@ -868,30 +836,29 @@ export function SessionOverridesFields({
         }}
         onBlur={commitSystemPrompt}
       />
-      {errors.system_prompt && (
-        <span className="field-error" role="alert">
-          {errors.system_prompt}
-        </span>
-      )}
-    </div>
+    </Field>
   );
 
   return (
     <div className="ws-ctrl-fields">
-      <div className="ws-ctrl-field">
-        <label className="ws-ctrl-label" htmlFor={`${idPrefix}-temp`}>
-          {tempLabel}
-        </label>
+      <Field
+        label={tempLabel}
+        htmlFor={`${idPrefix}-temp`}
+        className="ws-ctrl-field"
+        labelClassName="ws-ctrl-label"
+        hint={isSimple ? t("chat.creativita_hint") : undefined}
+        error={errors.temperature}
+      >
         <div className="ws-ctrl-slider-row">
-          <input
+          <RangeInput
             id={`${idPrefix}-temp-range`}
             aria-label={tempLabel}
             className="ws-ctrl-range"
-            type="range"
             min={TEMP_MIN}
             max={TEMP_MAX}
             step={0.1}
             value={sliderTemp}
+            valueText={sliderTemp.toFixed(1)}
             disabled={running}
             style={{ "--slider-pct": `${sliderPct}%` } as React.CSSProperties}
             onChange={(e) => {
@@ -903,11 +870,11 @@ export function SessionOverridesFields({
               commitOverrides();
             }}
           />
-          <input
+          <Input
             id={`${idPrefix}-temp`}
             aria-label={tempLabel}
-            aria-invalid={errors.temperature ? true : undefined}
-            className="input ws-ctrl-num ws-ctrl-temp-input mono"
+            mono
+            className="ws-ctrl-num ws-ctrl-temp-input"
             type="number"
             min={TEMP_MIN}
             max={TEMP_MAX}
@@ -920,43 +887,25 @@ export function SessionOverridesFields({
             onKeyDown={commitOnEnter}
           />
         </div>
-        {isSimple && <p className="ws-ctrl-helper">{t("chat.creativita_hint")}</p>}
-        {errors.temperature && (
-          <span className="field-error" role="alert">
-            {errors.temperature}
-          </span>
-        )}
-      </div>
+      </Field>
 
       {isSimple ? (
         <>
           {systemPromptField}
-          <details ref={techDetailsRef} className="ws-tech-params" data-testid="conv-technical-params">
-            <summary className="ws-tech-summary">
-              <span className="ws-tech-summary-main">
-                <span className="ws-tech-summary-label">{t("chat.parametri_tecnici_campionamento")}</span>
-                {draft.output_mode !== "off" && (
-                  <span className="ws-tech-active-pill" data-testid="conv-technical-active-badge">
-                    {t("chat.output_strutturato_attivo_badge")}
-                  </span>
-                )}
-              </span>
-            </summary>
-            <div className="ws-tech-body">
-              {technicalFields}
-              <hr className="ws-ctrl-divider" />
-              {structuredOutputField}
-            </div>
+          <details className="ws-tech-params" data-testid="conv-technical-params">
+            <summary className="ws-tech-summary">{t("chat.parametri_tecnici_campionamento")}</summary>
+            <div className="ws-tech-body">{technicalFields}</div>
           </details>
         </>
       ) : (
         <>
           {technicalFields}
           {systemPromptField}
-          <hr className="ws-ctrl-divider" />
-          {structuredOutputField}
         </>
       )}
+
+      <hr className="ws-ctrl-divider" />
+      {structuredOutputField}
 
       {running && <span className="faint text-xs">{t("chat.controlli_bloccati_in_esecuzione")}</span>}
       {[...new Set(Object.values(serverErrors).filter(Boolean))].map((message) => (

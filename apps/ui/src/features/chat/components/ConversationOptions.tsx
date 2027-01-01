@@ -1,20 +1,18 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { openMenu } from "../../../app/shell/openMenu";
-import {
-  type AgentProfile,
-  type InferenceProfile,
-  type PolicyMode,
-  type RoutingMode,
-  type RunState,
-  type RuntimeInfo,
-  type Session,
-  type SessionPatchInput,
-  TEAM_PREFIX,
-  type ThinkingMode,
-  type WebSearchMode,
+import type {
+  AgentProfile,
+  InferenceProfile,
+  PolicyMode,
+  RoutingMode,
+  RunState,
+  RuntimeInfo,
+  Session,
+  SessionPatchInput,
+  ThinkingMode,
+  WebSearchMode,
 } from "../../../shared/api/types";
 import { t, tNode } from "../../../shared/i18n";
-import { formatPercent } from "../../../shared/lib/format";
 import {
   isRoutingMode,
   isRoutingModeBlocked,
@@ -24,23 +22,24 @@ import {
 } from "../../../shared/lib/routing";
 import { isThinkingMode, THINKING_HINT, THINKING_LABEL, THINKING_MODES } from "../../../shared/lib/thinking";
 import { isWebSearchMode, WEB_SEARCH_HINT, WEB_SEARCH_LABEL, WEB_SEARCH_MODES } from "../../../shared/lib/webSearch";
-import { useSystem } from "../../../shared/query/system";
-import { Button, Field, Icon, IconButton, Input, Meter, Select, Sheet } from "../../../shared/ui";
+import { Button, Field, Icon, IconButton, Input, Select, Sheet } from "../../../shared/ui";
 import { autoLabel, isAutoProfile } from "../../models/model/adviser";
 import { useRenameSession } from "../api";
-import { MODE_INFO, modeInfo } from "../model/labels";
+import { computeContextUsage } from "../model/contextUsage";
+import { modeInfo } from "../model/labels";
 import type { MemoryFitNotice } from "../model/memoryFit";
-import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasAdvancedOverrides } from "../model/sessionOverrides";
 import { MAX_TITLE, validateTitle } from "../model/sessions";
 import type { VoiceController } from "../useVoice";
+import { ApprovalModeSelect } from "./ApprovalModeSelect";
+import { ContextUsageMeter } from "./ContextUsageMeter";
 import { DeleteSessionDialog } from "./DeleteSessionDialog";
 import { ExportChatMenu } from "./ExportChatMenu";
 import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
-import { SessionOverridesFields, type SessionOverridesHandle } from "./SessionOverridesFields";
-import { useSaveFeedback } from "./useSaveFeedback";
-
-const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
+import { SaveStatusBadge } from "./SaveStatusBadge";
+import { SessionOverrideActions } from "./SessionOverrideActions";
+import { SessionOverridesFields } from "./SessionOverridesFields";
+import { useSessionControlActions } from "./useSessionControlActions";
 
 /**
  * Simple interface: everything about how this conversation works, in one place behind the header options pill:
@@ -68,7 +67,6 @@ export function ConversationOptions({
   routing,
   running = false,
   preparingChat = false,
-  initialSection,
   onPatchSession,
   onDeleted,
   onClose,
@@ -116,8 +114,6 @@ export function ConversationOptions({
   running?: boolean;
   /** A message is opening a new chat: what that chat takes from these choices stays as it is meanwhile. */
   preparingChat?: boolean;
-  /** Optional section to auto-expand when the sheet opens (e.g. clicking the structured reply pill). */
-  initialSection?: "technical";
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
@@ -130,31 +126,26 @@ export function ConversationOptions({
   const [title, setTitle] = useState(session?.title ?? "");
   const [renameError, setRenameError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const fieldsRef = useRef<SessionOverridesHandle>(null);
-  const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
-  const [savingAssistant, setSavingAssistant] = useState(false);
-  const { data: system } = useSystem();
-  const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
-  const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
+  const {
+    fieldsRef,
+    feedback,
+    showSaveAssistant,
+    savingAssistant,
+    openSaveAssistant,
+    closeSaveAssistant,
+    resetOverrides,
+  } = useSessionControlActions({ session, agent, running, onPatchSession });
   const renameErrorId = useId();
   const voiceHintId = useId();
   const actionsRef = useRef<HTMLDivElement>(null);
-  const advancedDetailsRef = useRef<HTMLDetailsElement>(null);
   const restoreRenameFocusRef = useRef(false);
-  useLayoutEffect(() => {
-    if (initialSection === "technical" && advancedDetailsRef.current) {
-      advancedDetailsRef.current.open = true;
-    }
-  }, [initialSection]);
   const routingPrivacyLocked = routing?.privacyLocked === true;
   const routingRestricted =
     !routingPrivacyLocked &&
     routing?.ceiling !== null &&
     routing?.ceiling !== undefined &&
     routing.ceiling !== "hybrid_auto";
-  const ctxMax = usage?.context_max ?? profile?.params.context;
-  const ctxUsed = usage?.context_used ?? 0;
-  const ctxPct = ctxMax && ctxMax > 0 ? ctxUsed / ctxMax : 0;
+  const { ctxUsed, ctxMax, tone: ctxTone } = computeContextUsage({ usage, profile });
   const showContextSection = !!usage || (!!ctxMax && ctxMax > 0);
   const effectiveProfileId = chosenProfile ?? profileId ?? agent?.inference_profile ?? profile?.id;
   const defaultProfileId = agent?.inference_profile;
@@ -265,11 +256,7 @@ export function ConversationOptions({
   ) : undefined;
 
   const statusBadge =
-    feedback.status !== "idle" ? (
-      <span className={`ws-save-status ${feedback.status}`} role="status" data-testid="conv-save-status">
-        {feedback.status === "saving" ? t("chat.salvataggio_in_corso") : t("chat.salvato")}
-      </span>
-    ) : undefined;
+    feedback.status !== "idle" ? <SaveStatusBadge status={feedback.status} testId="conv-save-status" /> : undefined;
 
   return (
     <>
@@ -342,15 +329,13 @@ export function ConversationOptions({
                   {ctxUsed} / {ctxMax ?? "—"}
                 </span>
               </div>
-              <Meter
-                label={t("chat.contesto_usato")}
-                value={ctxUsed}
-                max={ctxMax ?? 1}
-                tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined}
+              <ContextUsageMeter
+                used={ctxUsed}
+                max={ctxMax}
+                tone={ctxTone}
+                compactAt={compactAt}
+                noteClassName="muted text-xs"
               />
-              <span className="muted text-xs">
-                {t("chat.compattazione_automatica_al", { p: formatPercent(compactAt) })}
-              </span>
             </div>
           )}
           {routing && (
@@ -422,26 +407,15 @@ export function ConversationOptions({
               hint={mode.hint || t("chat.opz_approvazione_hint")}
               error={feedback.errors.mode}
             >
-              <Select
+              <ApprovalModeSelect
                 id="ws-opt-mode"
                 disabled={preparingChat || running || !!feedback.pending.mode || !!feedback.pending.reset}
-                value={chosenMode ?? ""}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  void feedback.runAction("mode", () => onChooseMode(v === "" ? null : (v as PolicyMode)));
+                value={chosenMode}
+                agentMode={agent?.mode}
+                onChange={(next) => {
+                  void feedback.runAction("mode", () => onChooseMode(next));
                 }}
-              >
-                <option value="">
-                  {agent?.mode
-                    ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})`
-                    : t("chat.opz_approvazione_default")}
-                </option>
-                {APPROVAL_MODES.map((m) => (
-                  <option key={m} value={m}>
-                    {MODE_INFO[m].label}
-                  </option>
-                ))}
-              </Select>
+              />
             </Field>
           ) : (
             <div className="stack stack-sm">
@@ -547,7 +521,7 @@ export function ConversationOptions({
             </div>
           )}
           {session && onPatchSession && (
-            <details ref={advancedDetailsRef} className="ws-advanced-params" data-testid="conv-advanced-params">
+            <details className="ws-advanced-params" data-testid="conv-advanced-params">
               <summary className="ws-advanced-summary">
                 <span>{t("chat.parametri_avanzati")}</span>
                 {hasAdvancedOverrides(session) && (
@@ -555,39 +529,16 @@ export function ConversationOptions({
                 )}
               </summary>
               <div className="ws-advanced-body">
-                {hasAdvancedOverrides(session) && (
-                  <div className="ws-advanced-actions">
-                    {showSaveAssistant && (
-                      <button
-                        type="button"
-                        className="ws-save-assistant-btn"
-                        disabled={running}
-                        onClick={() => setSavingAssistant(true)}
-                      >
-                        <Icon name="bookmarkPlus" size={14} />
-                        {t("chat.salva_come_assistente")}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="ws-reset-btn"
-                      disabled={running || !!feedback.pending.reset}
-                      onClick={() => {
-                        const settle = fieldsRef.current?.beginReset();
-                        void feedback
-                          .runAction("reset", () => onPatchSession({ inference_overrides: null, system_prompt: null }))
-                          .then((ok) => settle?.(ok));
-                      }}
-                    >
-                      {feedback.pending.reset ? t("chat.salvataggio_in_corso") : t("chat.ripristina_predefiniti")}
-                    </button>
-                  </div>
-                )}
-                {feedback.errors.reset && (
-                  <span className="field-error" role="alert">
-                    {feedback.errors.reset}
-                  </span>
-                )}
+                <SessionOverrideActions
+                  show={hasAdvancedOverrides(session)}
+                  className="ws-advanced-actions"
+                  showSaveAssistant={showSaveAssistant}
+                  running={running}
+                  resetPending={!!feedback.pending.reset}
+                  resetError={feedback.errors.reset}
+                  onSaveAsAssistant={openSaveAssistant}
+                  onReset={() => resetOverrides({ inference_overrides: null, system_prompt: null })}
+                />
                 <SessionOverridesFields
                   session={session}
                   profile={profile}
@@ -596,7 +547,6 @@ export function ConversationOptions({
                   running={running}
                   idPrefix="ws-opt"
                   mode="simple"
-                  defaultTechnicalOpen={initialSection === "technical"}
                   ref={fieldsRef}
                   onPatch={onPatchSession}
                   onSaveStateChange={feedback.notifyExternalState}
@@ -607,7 +557,7 @@ export function ConversationOptions({
         </div>
       </Sheet>
       {savingAssistant && session && agent && (
-        <SaveAsAssistantDialog agent={agent} session={session} onClose={() => setSavingAssistant(false)} />
+        <SaveAsAssistantDialog agent={agent} session={session} onClose={closeSaveAssistant} />
       )}
       {deleting && session && !isEphemeral && onDeleted && (
         <DeleteSessionDialog

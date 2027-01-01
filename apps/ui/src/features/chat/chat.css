@@ -2199,9 +2199,14 @@ button.ws-note-link {
   gap: 4px;
   min-width: 0;
 }
-.ws-ctrl-label {
+.ws-ctrl-label,
+.field .ws-ctrl-label {
   font-size: var(--fs-xs);
   font-weight: 500;
+  color: var(--fg-muted);
+}
+.ws-ctrl-field .hint {
+  line-height: 1.4;
   color: var(--fg-muted);
 }
 .ws-ctrl-grid {
@@ -2305,30 +2310,6 @@ button.ws-note-link {
   list-style: none;
   padding: 2px 0;
 }
-.ws-tech-summary-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.ws-tech-summary-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ws-tech-active-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 0.68rem;
-  font-weight: 600;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  white-space: nowrap;
-  flex: none;
-}
 .ws-tech-summary::-webkit-details-marker {
   display: none;
 }
@@ -2403,10 +2384,6 @@ button.ws-note-link {
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   white-space: nowrap;
   flex: none;
-}
-button.ws-schema-pill:hover {
-  background: color-mix(in srgb, var(--accent-soft) 80%, var(--accent) 12%);
-  border-color: var(--accent);
 }
 .ws-advanced-params {
   border: 1px solid var(--line);

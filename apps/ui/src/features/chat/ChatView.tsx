@@ -411,7 +411,6 @@ export function ChatView() {
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
-  const [optionsSection, setOptionsSection] = useState<"technical" | undefined>(undefined);
   const [focusModelTick, setFocusModelTick] = useState(0);
   const [compareProfileIds, setCompareProfileIds] = useState<string[]>([]);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
@@ -1216,12 +1215,6 @@ export function ChatView() {
   const closeSessionsDrawer = useCallback(() => setShowSessions(false), []);
   const refetchModels = models.refetch;
   const openOptionsDialog = useCallback(() => {
-    setOptionsSection(undefined);
-    setShowOptions(true);
-    void refetchModels();
-  }, [refetchModels]);
-  const openTechnicalOptionsDialog = useCallback(() => {
-    setOptionsSection("technical");
     setShowOptions(true);
     void refetchModels();
   }, [refetchModels]);
@@ -1356,7 +1349,7 @@ export function ChatView() {
   const onSwitchVersion = useMemo(
     () =>
       openId && !isTemporary
-        ? (messageId: string, versionId: string) => void conv.switchVersion(messageId, versionId)
+        ? (messageId: string, versionId: string) => conv.switchVersion(messageId, versionId)
         : undefined,
     [openId, isTemporary, conv.switchVersion],
   );
@@ -1632,7 +1625,6 @@ export function ChatView() {
               compare={headerCompare}
               onOpenMenu={simple ? openMenu : undefined}
               onOpenOptions={simple ? openOptionsDialog : undefined}
-              onOpenStructuredOutput={simple ? openTechnicalOptionsDialog : undefined}
               onOpenModelControls={!simple ? openModelControls : undefined}
               sessionsButton={headerSessionsButton}
               inspectorOpen={inspectorVisible}
@@ -1939,13 +1931,9 @@ export function ChatView() {
               }}
               running={conv.running || lazySending}
               preparingChat={lazySending}
-              initialSection={optionsSection}
               onPatchSession={openId ? handlePatchSession : undefined}
               onDeleted={onDeleted}
-              onClose={() => {
-                setShowOptions(false);
-                setOptionsSection(undefined);
-              }}
+              onClose={() => setShowOptions(false)}
             />
           )}
           {simple && showLessons && (
