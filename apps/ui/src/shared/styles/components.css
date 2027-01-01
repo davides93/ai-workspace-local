@@ -797,38 +797,21 @@ button.rail-update {
   border: 0;
   border-top: 1px solid var(--line);
 }
-.more-advanced {
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: var(--space-3);
-  background: var(--surface-2);
+.more-settings-footer {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
 }
-.more-advanced summary {
-  cursor: pointer;
+.more-settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--fs-sm);
   font-weight: 600;
-  color: var(--fg-muted);
-  list-style: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  color: var(--accent);
+  text-decoration: none;
 }
-.more-advanced summary::-webkit-details-marker {
-  display: none;
-}
-.more-advanced summary::before {
-  content: "▸";
-  display: inline-block;
-  transition: transform var(--dur-fast) var(--ease);
-}
-.more-advanced[open] summary::before {
-  transform: rotate(90deg);
-}
-.more-advanced-body {
-  margin-top: var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+.more-settings-link:hover {
+  text-decoration: underline;
 }
 
 /* ---------- Buttons ---------- */
@@ -1320,6 +1303,13 @@ table.data td.table-empty {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+}
+.field-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   min-width: 0;
 }
 .field-group {

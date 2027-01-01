@@ -122,6 +122,8 @@ export const documentsEn: Record<keyof typeof documentsIt, string> = {
   "documents.rag_top_k": "Top K results",
   "documents.rag_min_similarity": "Minimum similarity",
   "documents.rag_min_similarity_slider": "Minimum similarity slider",
+  "documents.rag_min_similarity_scale": "Scale from 0.00 to 1.00",
+  "documents.rag_min_similarity_valuetext": "{value} of 1.00",
   "documents.rag_reset_defaults": "Reset defaults",
   "documents.rag_save": "Save",
   "documents.rag_save_and_reindex": "Save & Reindex",

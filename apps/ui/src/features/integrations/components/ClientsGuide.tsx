@@ -34,7 +34,7 @@ export function ClientsGuide({
               {tNode("integrations.guida_token_testo", {
                 code: <code>/v1</code>,
                 code2: <code>/agui</code>,
-                link: <Link to="/security">{t("integrations.sicurezza")}</Link>,
+                link: <Link to="/security/access">{t("integrations.sicurezza")}</Link>,
               })}
             </p>
           </section>

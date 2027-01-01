@@ -7,6 +7,9 @@ export interface LabelInfo {
   tone: PillTone;
 }
 
+/** Ordered approval modes offered in chat session controls. */
+export const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
+
 /** Approval mode of an agent: how much it may do before asking. */
 export const MODE_INFO: Record<PolicyMode, LabelInfo> = {
   plan: {

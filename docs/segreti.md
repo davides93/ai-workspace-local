@@ -44,7 +44,7 @@ gli annunci mDNS, il pairing.
 
 ## Stati
 
-Visibili in `aiw doctor`, `aiw secrets status`, Sicurezza → Accessi → «Segreti su questo computer», nella diagnostica
+Visibili in `aiw doctor`, `aiw secrets status`, Sicurezza → Accessi e rete → «Segreti su questo computer», nella diagnostica
 (`health.secrets_at_rest`) e nella scheda della richiesta di un segreto. Solo conteggi e parole, mai un valore.
 `GET /api/security/secrets` (accesso completo).
 
