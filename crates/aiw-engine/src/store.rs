@@ -330,6 +330,22 @@ CREATE INDEX IF NOT EXISTS compare_candidates_group
 const CHANNEL_DOC_KINDS_PREDICATE: &str = "kind IN ('channel_conv', 'channel_context') AND json_valid(json)";
 const CHANNEL_SESSION_ID_EXPR: &str = "CASE WHEN json_valid(json) THEN json_extract(json, '$.session_id') END";
 
+/// Answers the retention questions about the stored `/v1/responses` without reading their JSON. It is no step of the schema:
+/// it is derived data, created at the start if missing, and an older build ignores it.
+const OAI_RESPONSE_INDEX: &str = "CREATE INDEX IF NOT EXISTS documents_oai_response
+    ON documents(kind, json_extract(json, '$.created_at'), id, json_extract(json, '$.owner'), length(CAST(json AS BLOB)))
+    WHERE kind = 'oai_response'";
+const OAI_RESPONSE_METAS: &str = "SELECT id, json_extract(json, '$.owner'), json_extract(json, '$.created_at'), length(CAST(json AS BLOB))
+     FROM documents INDEXED BY documents_oai_response WHERE kind = 'oai_response' ORDER BY json_extract(json, '$.created_at') DESC, id DESC";
+
+/// What retention needs to know of a stored response.
+pub(crate) struct OaiResponseMeta {
+    pub id: String,
+    pub owner: String,
+    pub created_at: i64,
+    pub bytes: u64,
+}
+
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
 const MIGRATIONS: [(i64, &str, Step); 20] = [
@@ -820,6 +836,7 @@ impl Store {
         let fts = memory::has_fts(&conn)?;
         let kb_fts = kb::start(&conn)?;
         let msg_fts = has_messages_fts(&conn)?;
+        conn.execute_batch(OAI_RESPONSE_INDEX).map_err(db)?;
         Ok(Self {
             conn: Mutex::new(conn),
             fts,
@@ -1220,6 +1237,24 @@ impl Store {
             self.doc_revision.fetch_add(1, Ordering::Release);
         }
         Ok(deleted)
+    }
+
+    /// The metadata of every stored `/v1/responses` record, newest first.
+    pub(crate) fn oai_response_metas(&self) -> Result<Vec<OaiResponseMeta>> {
+        self.count_query();
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare_cached(OAI_RESPONSE_METAS).map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(OaiResponseMeta {
+                    id: r.get(0)?,
+                    owner: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    created_at: r.get::<_, Option<i64>>(2)?.unwrap_or_default(),
+                    bytes: r.get::<_, i64>(3)? as u64,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)
     }
 
     /// Writes a document only if there is none of that kind and id yet; says whether it did. Two processes starting together
@@ -3197,6 +3232,21 @@ impl Store {
 mod tests {
     use super::*;
     use aiw_core::events::{AgEvent, TimedEvent};
+
+    #[test]
+    fn retention_of_stored_responses_reads_only_the_index() {
+        let s = Store::in_memory().unwrap();
+        let doc = serde_json::json!({"id": "r", "owner": "tok_a", "created_at": 7, "text": "è"});
+        s.put_doc("oai_response", "r", &doc).unwrap();
+        s.put_doc("agent", "a", &doc).unwrap();
+        let metas = s.oai_response_metas().unwrap();
+        assert_eq!(metas.len(), 1);
+        let m = &metas[0];
+        assert_eq!((m.id.as_str(), m.owner.as_str(), m.created_at, m.bytes), ("r", "tok_a", 7, doc.to_string().len() as u64));
+        let c = s.conn.lock().unwrap();
+        let plan: String = c.query_row(&format!("EXPLAIN QUERY PLAN {OAI_RESPONSE_METAS}"), [], |r| r.get(3)).unwrap();
+        assert!(plan.contains("COVERING INDEX documents_oai_response"), "{plan}");
+    }
 
     #[test]
     fn roundtrips_everything() {

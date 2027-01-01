@@ -73,6 +73,7 @@ export const integrationsIt = {
   "integrations.usa_i_modelli_locali_da":
     "Usa i modelli locali da qualsiasi client o SDK OpenAI: cambia solo la base URL.",
   "integrations.elenco_dei_modelli": "Elenco dei modelli",
+  "integrations.responses_api": "Responses API",
   "integrations.python_sdk_openai": "Python (SDK openai)",
   "integrations.javascript_fetch": "JavaScript (fetch)",
   "integrations.api_compatibile_anthropic": "API compatibile Anthropic",
@@ -102,7 +103,7 @@ export const integrationsIt = {
   "integrations.sicurezza": "Sicurezza",
   "integrations.guida_titolo": "Guida: modelli su /v1, agenti su /agui",
   "integrations.guida_intro":
-    "Due ingressi con scopi diversi. I modelli stanno su {code}: API compatibile OpenAI (Chat Completions, embeddings, voce; non l'API Responses). Gli agenti stanno su {code2}: il protocollo AG-UI, con l'agente di AI Workspace, i suoi strumenti, le sue regole e le sue approvazioni, non il modello nudo.",
+    "Due ingressi con scopi diversi. I modelli stanno su {code}: API compatibile OpenAI (Responses, Chat Completions, embeddings, voce). Gli agenti stanno su {code2}: il protocollo AG-UI, con l'agente di AI Workspace, i suoi strumenti, le sue regole e le sue approvazioni, non il modello nudo.",
   "integrations.guida_token_titolo": "Token",
   "integrations.guida_token_testo":
     "Da questo computer non serve nessun token. Da un altro dispositivo {code} accetta un token «gateway» (per le app di terzi) o «device»; {code2} vuole un token «device»: uno «gateway» riceve 403, perché l'agente usa i suoi strumenti. I token si creano in {link}. I segreti e le conferme degli strumenti di gestione restano del solo proprietario: da un token «device» non si danno.",
@@ -119,7 +120,7 @@ export const integrationsIt = {
   "integrations.guida_terzi_testo":
     "OpenBot e OpenDots sono due progetti di CopilotKit (applicazioni con licenza MIT; non sono la suite RPA OpenBots). Le configurazioni qui sotto sono lette dai loro README e dalla guida di CopilotKit il 15 novembre 2026: non sono state eseguite, perché richiedono un account CopilotKit e CopilotKit Intelligence (licenza a parte). Quello che è stato provato davvero, con test che puoi rifare ({code}), è il client {code2} nelle versioni 1.0.4 e 1.0.2 e il runtime di CopilotKit 1.88.0 (lato server: non i suoi componenti React).",
   "integrations.guida_openbot_nota":
-    "OpenBot usa AI Workspace come gateway OpenAI: l'URL di base (con /v1 in fondo, come per gli SDK OpenAI: da confermare nella guida di OpenBot) e COPILOTKIT_OPENAI_API=chat, perché AI Workspace non ha l'API Responses. Come agente: in /bots un Bot con l'endpoint AG-UI e l'header di autorizzazione (non si rilegge); un indirizzo privato va ammesso con AGENT_ENDPOINT_ALLOWED_HOSTS.",
+    "OpenBot usa AI Workspace come gateway OpenAI: l'URL di base (con /v1 in fondo, come per gli SDK OpenAI: da confermare nella guida di OpenBot) e COPILOTKIT_OPENAI_API=chat. Come agente: in /bots un Bot con l'endpoint AG-UI e l'header di autorizzazione (non si rilegge); un indirizzo privato va ammesso con AGENT_ENDPOINT_ALLOWED_HOSTS.",
   "integrations.guida_openbot_modello": "Modello",
   "integrations.guida_openbot_rete": "Indirizzo privato dell'agente: solo host e porta, mai un URL",
   "integrations.guida_openbot_agente": "Poi, in OpenBot → /bots → nuovo Bot:",

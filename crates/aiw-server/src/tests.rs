@@ -222,6 +222,8 @@ async fn gateway_endpoints_block_remote_models_when_cloud_egress_disabled() {
     for (path, body) in [
         ("/v1/chat/completions", json!({"model": "cloud-remote", "messages": [{"role": "user", "content": "hi"}]})),
         ("/v1/chat/completions", json!({"model": "remote-openai/gpt-4o", "messages": [{"role": "user", "content": "hi"}]})),
+        ("/v1/responses", json!({"model": "cloud-remote", "input": "hi"})),
+        ("/v1/responses", json!({"model": "remote-openai/gpt-4o", "input": "hi"})),
         ("/v1/messages", json!({"model": "cloud-remote", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]})),
         ("/v1/messages", json!({"model": "remote-openai/gpt-4o", "max_tokens": 32, "messages": [{"role": "user", "content": "hi"}]})),
     ] {

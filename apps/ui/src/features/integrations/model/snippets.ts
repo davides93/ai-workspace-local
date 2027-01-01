@@ -59,15 +59,18 @@ export function buildEndpoints(baseUrl: string, opts: BuildOptions = {}): Endpoi
       title: t("integrations.api_compatibile_openai"),
       description: t("integrations.usa_i_modelli_locali_da"),
       url: `${base}/v1`,
-      extra: [{ label: t("integrations.elenco_dei_modelli"), url: `${base}/v1/models` }],
+      extra: [
+        { label: t("integrations.responses_api"), url: `${base}/v1/responses` },
+        { label: t("integrations.elenco_dei_modelli"), url: `${base}/v1/models` },
+      ],
       guarded: true,
       snippets: [
         {
           lang: "curl",
           label: "curl",
-          code: `curl ${base}/v1/chat/completions \\
+          code: `curl ${base}/v1/responses \\
   -H "Content-Type: application/json" \\
-${curlAuth}  -d '{"model": "balanced", "messages": [{"role": "user", "content": "${HELLO()}"}]}'`,
+${curlAuth}  -d '{"model": "balanced", "input": "${HELLO()}"}'`,
         },
         {
           lang: "python",
@@ -75,25 +78,25 @@ ${curlAuth}  -d '{"model": "balanced", "messages": [{"role": "user", "content": 
           code: `from openai import OpenAI
 
 client = OpenAI(base_url="${base}/v1", api_key="${apiKey}")
-r = client.chat.completions.create(
+r = client.responses.create(
     model="balanced",
-    messages=[{"role": "user", "content": "${HELLO()}"}],
+    input="${HELLO()}",
 )
-print(r.choices[0].message.content)`,
+print(r.output_text)`,
         },
         {
           lang: "javascript",
           label: t("integrations.javascript_fetch"),
-          code: `const res = await fetch("${base}/v1/chat/completions", {
+          code: `const res = await fetch("${base}/v1/responses", {
   method: "POST",
   headers: ${jsHeaders(withBearer)},
   body: JSON.stringify({
     model: "balanced",
-    messages: [{ role: "user", content: "${HELLO()}" }],
+    input: "${HELLO()}",
   }),
 });
 const data = await res.json();
-console.log(data.choices[0].message.content);`,
+console.log(data.output_text);`,
         },
       ],
     },

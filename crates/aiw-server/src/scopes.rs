@@ -299,6 +299,9 @@ mod tests {
         assert_eq!(required_scope("POST", "/api/sessions/import"), Some(FULL));
         assert_eq!(required_scope("GET", "/api/sessions/s/export"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/v1/chat/completions"), Some(GATEWAY));
+        assert_eq!(required_scope("POST", "/v1/responses"), Some(GATEWAY));
+        assert_eq!(required_scope("GET", "/v1/responses/resp_1"), Some(GATEWAY));
+        assert_eq!(required_scope("DELETE", "/v1/responses/resp_1"), Some(GATEWAY));
         assert_eq!(required_scope("POST", "/mcp"), Some(MCP));
         assert_eq!(required_scope("POST", "/api/pair"), Some(Public));
         assert_eq!(required_scope("GET", "/api/tokens/"), Some(FULL), "a trailing slash does not change the decision");
