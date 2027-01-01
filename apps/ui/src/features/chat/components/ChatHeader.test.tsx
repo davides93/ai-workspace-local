@@ -108,4 +108,72 @@ describe("ChatHeader", () => {
 
     expect(document.querySelector(".ws-model-btn")).toBeNull();
   });
+
+  it("renders chat-schema-pill as an interactive button with plain label in Simple mode", async () => {
+    setLanguageSetting("en");
+    const onOpenOptions = vi.fn();
+    const onOpenStructuredOutput = vi.fn();
+    const sessionWithJson: Session = {
+      ...SESSION,
+      inference_overrides: { response_format: { type: "json_object" } },
+    };
+    const { user } = renderIn(
+      <ChatHeader
+        session={sessionWithJson}
+        agent={AGENT}
+        profile={PROFILE}
+        running={false}
+        simple
+        onOpenOptions={onOpenOptions}
+        onOpenStructuredOutput={onOpenStructuredOutput}
+        inspectorOpen={false}
+        onToggleInspector={vi.fn()}
+        onOpenWorktree={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const pill = screen.getByTestId("chat-schema-pill");
+    expect(pill.tagName).toBe("BUTTON");
+    expect(pill).toHaveAttribute("type", "button");
+    expect(pill).toHaveAttribute("aria-haspopup", "dialog");
+    expect(pill).toHaveClass("pill", "pill-btn", "ws-schema-pill");
+    expect(pill).toHaveTextContent(t("chat.output_strutturato_simple_pill"));
+    expect(pill).toHaveAttribute("title", t("chat.output_strutturato_simple_pill_hint"));
+
+    await user.click(pill);
+    expect(onOpenStructuredOutput).toHaveBeenCalledTimes(1);
+    expect(onOpenOptions).not.toHaveBeenCalled();
+  });
+
+  it("keeps chat-schema-pill as a static span with technical mode label in Developer mode", () => {
+    setLanguageSetting("en");
+    const sessionWithSchema: Session = {
+      ...SESSION,
+      inference_overrides: {
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "answer", strict: true, schema: { type: "object" } },
+        },
+      },
+    };
+    renderIn(
+      <ChatHeader
+        session={sessionWithSchema}
+        agent={AGENT}
+        profile={PROFILE}
+        running={false}
+        simple={false}
+        onOpenModelControls={vi.fn()}
+        inspectorOpen={false}
+        onToggleInspector={vi.fn()}
+        onOpenWorktree={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    const pill = screen.getByTestId("chat-schema-pill");
+    expect(pill.tagName).toBe("SPAN");
+    expect(pill).toHaveTextContent(t("chat.output_strutturato_json_schema"));
+  });
 });

@@ -3,7 +3,14 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../shared/api/http";
 import { MockTransport } from "../../shared/api/mock";
-import type { AgEvent, ChatMessage, SessionImage, TurnVersionsResponse, WebSearchMode } from "../../shared/api/types";
+import type {
+  AgEvent,
+  ChatMessage,
+  QueuedMessage,
+  SessionImage,
+  TurnVersionsResponse,
+  WebSearchMode,
+} from "../../shared/api/types";
 import { renderIn } from "../../test-utils/render";
 import { TeachChat } from "../teach/components/TeachChat";
 import { forgetSessionImages, rememberImage } from "./model/imageCache";
@@ -689,5 +696,282 @@ describe("useConversation webSearch forwarding on re-runs", () => {
       await latest3.retryRun();
     });
     expect(retrySpy).toHaveBeenCalledWith("ses_pdf", undefined, "off");
+  });
+});
+
+describe("useConversation compare approvals and privacy events", () => {
+  it("forwards compare approval, privacy, cloud_notice, escalation, and cloud_budget events and settles pending approvals on run error", async () => {
+    const api = new MockTransport();
+    const listeners = new Map<string, (e: AgEvent) => void>();
+
+    api.messages = vi.fn(async () => []);
+    api.sessionImages = vi.fn(async () => []);
+    api.activeRun = vi.fn(async () => null);
+    api.sessionVersions = vi.fn(async () => ({}));
+    api.startCompare = vi.fn(async () => ({
+      id: "cg_1",
+      session_id: "ses_cmp",
+      anchor_message_id: "m_u1",
+      status: "running",
+      created_at: "2026-12-31T00:00:00Z",
+      candidates: [
+        {
+          id: "cand_0",
+          group_id: "cg_1",
+          slot_index: 0,
+          profile_id: "p_local",
+          profile_name: "Local",
+          model: "qwen",
+          runtime_id: "llama-embedded",
+          routing: "local",
+          run_id: "run_cmp_0",
+          status: "running",
+          content: "",
+          created_at: "2026-12-31T00:00:00Z",
+        },
+        {
+          id: "cand_1",
+          group_id: "cg_1",
+          slot_index: 1,
+          profile_id: "p_cloud",
+          profile_name: "OpenAI",
+          model: "gpt-4o",
+          runtime_id: "remote-openai",
+          routing: "cloud_masked",
+          run_id: "run_cmp_1",
+          status: "running",
+          content: "",
+          created_at: "2026-12-31T00:00:00Z",
+        },
+      ],
+    }));
+    api.subscribeRun = vi.fn((runId: string, onEvent: (e: AgEvent) => void) => {
+      listeners.set(runId, onEvent);
+      return () => {
+        if (listeners.get(runId) === onEvent) listeners.delete(runId);
+        return true;
+      };
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId="ses_cmp"
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+      client,
+    );
+    await waitFor(() => expect(latest.readySessionId).toBe("ses_cmp"));
+
+    await act(async () => {
+      await latest.sendCompare("Confronta i due modelli", ["p_local", "p_cloud"]);
+    });
+
+    const emitCloud = (e: AgEvent) => listeners.get("run_cmp_1")?.(e);
+    act(() => {
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.approval_request",
+        value: {
+          id: "ap_cmp_1",
+          run_id: "run_cmp_1",
+          tool: "cloud_escalation",
+          args: { runtime: "remote-openai", model: "gpt-4o" },
+          reason: "Confirm cloud escalation",
+          risk: "medium",
+        },
+      });
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.privacy",
+        value: {
+          mode: "mask",
+          image_policy: "ask",
+          redacted_secrets: 1,
+          masked_pii: 1,
+          stripped_images: 0,
+          sent_images: 0,
+          runtime: "remote-openai",
+          model: "gpt-4o",
+        },
+      });
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.cloud_notice",
+        value: { provider: "OpenAI", model: "gpt-4o", reason: "compare" },
+      });
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.cloud_budget",
+        value: { message: "Cloud budget at 80%" },
+      });
+    });
+
+    expect(latest.items.some((i) => i.kind === "approval" && i.req.id === "ap_cmp_1" && i.resolved === undefined)).toBe(
+      true,
+    );
+    expect(latest.items.some((i) => i.kind === "privacy" && i.notice.redacted_secrets === 1)).toBe(true);
+    expect(latest.items.some((i) => i.kind === "cloud_notice" && i.provider === "OpenAI")).toBe(true);
+    expect(latest.items.some((i) => i.kind === "note" && i.text === "Cloud budget at 80%")).toBe(true);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["approvals"] });
+
+    // If the candidate run is cancelled/errors without an explicit approval_resolved event,
+    // its pending approval card settles so no orphan interactive card remains.
+    act(() => {
+      emitCloud({ type: "RUN_ERROR", message: "Run annullato", code: "cancelled" });
+    });
+    expect(latest.items.find((i) => i.kind === "approval" && i.req.id === "ap_cmp_1")).toMatchObject({
+      kind: "approval",
+      resolved: false,
+    });
+  });
+
+  it("invalidates approvals while mergeCompareResponses is in flight and when it settles", async () => {
+    const api = new MockTransport();
+    const mergeDef = deferred<{ message: ChatMessage; group: unknown }>();
+    api.messages = vi.fn(async () => []);
+    api.sessionImages = vi.fn(async () => []);
+    api.activeRun = vi.fn(async () => null);
+    api.sessionVersions = vi.fn(async () => ({}));
+    api.mergeCompareResponses = vi.fn(() => mergeDef.promise as ReturnType<MockTransport["mergeCompareResponses"]>);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId="ses_merge"
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+      client,
+    );
+    await waitFor(() => expect(latest.readySessionId).toBe("ses_merge"));
+    invalidateSpy.mockClear();
+
+    let mergePromise!: Promise<boolean>;
+    act(() => {
+      mergePromise = latest.mergeCompareResponses("cg_merge");
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["approvals"] });
+    const callsWhileInFlight = invalidateSpy.mock.calls.filter(
+      (c) => JSON.stringify(c[0]) === JSON.stringify({ queryKey: ["approvals"] }),
+    ).length;
+
+    await act(async () => {
+      mergeDef.resolve({
+        message: { id: "m_merged", role: "assistant", content: "Merged", created_at: "2026-12-31T00:00:01Z" },
+        group: {
+          id: "cg_merge",
+          session_id: "ses_merge",
+          anchor_message_id: "m_u1",
+          status: "resolved",
+          created_at: "2026-12-31T00:00:00Z",
+          candidates: [],
+        },
+      });
+      await mergePromise;
+    });
+
+    const callsAfterSettle = invalidateSpy.mock.calls.filter(
+      (c) => JSON.stringify(c[0]) === JSON.stringify({ queryKey: ["approvals"] }),
+    ).length;
+    expect(callsAfterSettle).toBeGreaterThan(callsWhileInFlight);
+  });
+});
+
+describe("useConversation queue after the run has ended", () => {
+  const queued = (id: string): QueuedMessage => ({
+    id,
+    session_id: "ses_1",
+    seq: 1,
+    input: id,
+    created_at: "2027-01-01T00:00:00Z",
+    updated_at: "2027-01-01T00:00:00Z",
+  });
+
+  /** A server that looked at the queue before the message got there: it starts nothing on its own. */
+  function setup() {
+    const ctl = createControllableTransport();
+    let queue: QueuedMessage[] = [];
+    ctl.api.sessionQueue = vi.fn(async () => queue);
+    ctl.api.enqueueMessage = vi.fn(async (_sid, body) => {
+      const item = queued(body.input);
+      queue = [...queue, item];
+      return item;
+    });
+    const sendNow = vi.fn(async (_sid: string, itemId: string) => {
+      queue = queue.filter((q) => q.id !== itemId);
+      ctl.setActiveRun("run_2");
+      return { run_id: "run_2" };
+    });
+    ctl.api.sendQueuedMessageNow = sendNow;
+    const view: { latest: ConvValue } = { latest: undefined as unknown as ConvValue };
+    renderIn(
+      <Harness
+        sessionId="ses_1"
+        onCommit={(v) => {
+          view.latest = v;
+        }}
+      />,
+      ctl.api,
+    );
+    return { ...ctl, sendNow, view, setQueue: (q: QueuedMessage[]) => (queue = q) };
+  }
+
+  it("starts a message that reached the queue just after a run ended, once", async () => {
+    const { emit, setActiveRun, sendNow, view } = setup();
+    await waitFor(() => expect(view.latest.running).toBe(true));
+    act(() => {
+      setActiveRun(null);
+      emit({ type: "RUN_FINISHED", threadId: "t1", runId: "run_stream_1" });
+    });
+    await act(async () => {
+      await Promise.all([view.latest.enqueue("primo"), view.latest.enqueue("secondo")]);
+    });
+    await waitFor(() => expect(view.latest.runId).toBe("run_2"), { timeout: 4000 });
+    expect(sendNow).toHaveBeenCalledTimes(1);
+    expect(sendNow).toHaveBeenCalledWith("ses_1", "primo");
+    expect(view.latest.queuedMessages.map((q) => q.id)).toEqual(["secondo"]);
+  });
+
+  it("leaves the queue alone after a run that was stopped", async () => {
+    const { emit, setActiveRun, sendNow, view } = setup();
+    await waitFor(() => expect(view.latest.running).toBe(true));
+    act(() => {
+      setActiveRun(null);
+      emit({ type: "RUN_ERROR", message: "Run annullato", code: "cancelled" });
+    });
+    await act(async () => {
+      await view.latest.enqueue("primo");
+      await new Promise((r) => setTimeout(r, 2000));
+    });
+    expect(sendNow).not.toHaveBeenCalled();
+    expect(view.latest.queuedMessages.map((q) => q.id)).toEqual(["primo"]);
+  });
+
+  it("refreshes the queue when the message to delete is no longer there", async () => {
+    const { api, setQueue, view } = setup();
+    await waitFor(() => expect(view.latest.running).toBe(true));
+    await act(async () => {
+      await view.latest.enqueue("primo");
+    });
+    setQueue([]);
+    api.deleteQueuedMessage = vi.fn(async () => {
+      throw new ApiError(404, "non trovato");
+    });
+    await act(async () => {
+      expect(await view.latest.deleteQueued("primo")).toBe(false);
+    });
+    expect(view.latest.queuedMessages).toEqual([]);
   });
 });

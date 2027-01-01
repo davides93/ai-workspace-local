@@ -3,11 +3,11 @@
 //! Temporary sessions live strictly in RAM and never write rows to SQLite, `messages_fts`,
 //! or attachment files on disk until the user explicitly promotes them via Save to history.
 
-use crate::store::{CompactionCheckpoint, RunRow, TurnVersionMeta, TurnVersionRow};
+use crate::store::{CompactionCheckpoint, RunRow, StoredQueuedMessage, TurnVersionMeta, TurnVersionRow};
 use aiw_core::api::{Attachment, ChatMessage, Feedback, Session};
 use aiw_core::events::SeqEvent;
 use aiw_core::{now_rfc3339, Error, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// Default idle time-to-live before an inactive temporary session is evicted from memory.
@@ -30,9 +30,13 @@ pub(crate) struct TemporarySession {
     pub attachments: HashMap<String, InMemoryAttachment>,
     pub compaction: Option<CompactionCheckpoint>,
     pub runs: Vec<RunRow>,
+    /// Runs of the sub-agents, which have no session of their own.
+    pub sub_runs: Vec<String>,
     pub run_events: HashMap<String, Vec<SeqEvent>>,
     pub feedback: Vec<Feedback>,
     pub turn_versions: Vec<TurnVersionRow>,
+    pub queued_messages: Vec<StoredQueuedMessage>,
+    pub next_queue_seq: i64,
     pub last_activity: Instant,
 }
 
@@ -45,9 +49,12 @@ impl TemporarySession {
             attachments: HashMap::new(),
             compaction: None,
             runs: Vec::new(),
+            sub_runs: Vec::new(),
             run_events: HashMap::new(),
             feedback: Vec::new(),
             turn_versions: Vec::new(),
+            queued_messages: Vec::new(),
+            next_queue_seq: 1,
             last_activity: Instant::now(),
         }
     }
@@ -194,17 +201,93 @@ impl TemporarySession {
         self.feedback.retain(|x| x.message_id != message_id);
         self.touch();
     }
+
+    pub(crate) fn list_queued_messages(&self) -> Vec<StoredQueuedMessage> {
+        self.queued_messages.clone()
+    }
+
+    pub(crate) fn get_queued_message(&self, id: &str) -> Option<StoredQueuedMessage> {
+        self.queued_messages.iter().find(|m| m.id == id).cloned()
+    }
+
+    fn check_queue_room(&self, item: &StoredQueuedMessage) -> Result<()> {
+        let (mut count, mut bytes) = (0, 0);
+        for other in self.queued_messages.iter().filter(|m| m.id != item.id) {
+            count += 1;
+            bytes += other.stored_bytes()?;
+        }
+        StoredQueuedMessage::check_room(item.stored_bytes()?, count, bytes)
+    }
+
+    pub(crate) fn enqueue_message(&mut self, mut item: StoredQueuedMessage) -> Result<StoredQueuedMessage> {
+        self.check_queue_room(&item)?;
+        let seq = self.next_queue_seq;
+        self.next_queue_seq += 1;
+        item.seq = seq;
+        self.queued_messages.push(item.clone());
+        self.touch();
+        Ok(item)
+    }
+
+    /// Puts back a message taken from the queue whose run could not start, in the place it had.
+    pub(crate) fn requeue_message(&mut self, item: StoredQueuedMessage) {
+        let at = self.queued_messages.partition_point(|m| m.seq < item.seq);
+        self.queued_messages.insert(at, item);
+        self.touch();
+    }
+
+    pub(crate) fn update_queued_message(&mut self, item: &StoredQueuedMessage) -> Result<bool> {
+        self.check_queue_room(item)?;
+        if let Some(existing) = self.queued_messages.iter_mut().find(|m| m.id == item.id) {
+            *existing = item.clone();
+            self.touch();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn delete_queued_message(&mut self, id: &str) -> bool {
+        let before = self.queued_messages.len();
+        self.queued_messages.retain(|m| m.id != id);
+        let removed = self.queued_messages.len() < before;
+        if removed {
+            self.touch();
+        }
+        removed
+    }
+
+    pub(crate) fn take_head_queued_message(&mut self) -> Option<StoredQueuedMessage> {
+        if self.queued_messages.is_empty() {
+            return None;
+        }
+        let item = self.queued_messages.remove(0);
+        self.touch();
+        Some(item)
+    }
+
+    pub(crate) fn take_queued_message_by_id(&mut self, id: &str) -> Option<StoredQueuedMessage> {
+        let pos = self.queued_messages.iter().position(|m| m.id == id)?;
+        let item = self.queued_messages.remove(pos);
+        self.touch();
+        Some(item)
+    }
 }
 
 /// Container for all in-memory temporary sessions and their idle TTL.
 pub(crate) struct TemporaryStore {
     sessions: HashMap<String, TemporarySession>,
+    /// Ids (chats and their runs) of temporary chats that were closed or evicted, oldest first: what ends after them, such
+    /// as a pending confirmation, is still audited without its content. Ids only, in memory only.
+    discarded: VecDeque<String>,
     ttl: Duration,
 }
 
+/// How many ids of closed temporary chats and runs are remembered.
+const MAX_DISCARDED_IDS: usize = 4096;
+
 impl Default for TemporaryStore {
     fn default() -> Self {
-        Self { sessions: HashMap::new(), ttl: DEFAULT_TEMPORARY_TTL }
+        Self { sessions: HashMap::new(), discarded: VecDeque::new(), ttl: DEFAULT_TEMPORARY_TTL }
     }
 }
 
@@ -229,8 +312,29 @@ impl TemporaryStore {
         self.sessions.get_mut(id)
     }
 
+    /// Takes out a chat that was saved to the history: from now on it is an ordinary one.
     pub(crate) fn remove(&mut self, id: &str) -> Option<TemporarySession> {
         self.sessions.remove(id)
+    }
+
+    /// Takes out a chat that was closed or evicted, and remembers that it was a temporary one.
+    pub(crate) fn discard(&mut self, id: &str) {
+        let Some(entry) = self.sessions.remove(id) else { return };
+        self.discarded.extend(entry.runs.into_iter().map(|r| r.id).chain(entry.sub_runs));
+        self.discarded.push_back(entry.session.id);
+        let excess = self.discarded.len().saturating_sub(MAX_DISCARDED_IDS);
+        self.discarded.drain(..excess);
+    }
+
+    /// Is `id` a temporary chat, open or already closed? A saved one is not.
+    pub(crate) fn was_temporary(&self, id: &str) -> bool {
+        self.sessions.contains_key(id) || self.discarded.iter().any(|d| d == id)
+    }
+
+    /// The same for one of their runs, ended or not.
+    pub(crate) fn was_temporary_run(&self, run_id: &str) -> bool {
+        self.discarded.iter().any(|d| d == run_id)
+            || self.sessions.values().any(|s| s.runs.iter().any(|r| r.id == run_id) || s.sub_runs.iter().any(|r| r == run_id))
     }
 
     pub(crate) fn run_events(&self, run_id: &str) -> Option<Vec<SeqEvent>> {
@@ -257,7 +361,7 @@ impl TemporaryStore {
             .map(|(id, _)| id.clone())
             .collect();
         for id in &expired {
-            self.sessions.remove(id);
+            self.discard(id);
         }
         expired
     }

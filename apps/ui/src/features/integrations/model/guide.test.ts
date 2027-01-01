@@ -13,7 +13,7 @@ describe("buildClientGuides", () => {
     expect(local.map((g) => g.id)).toEqual(["openbot", "opendots"]);
     for (const g of local) expect(g.note.length).toBeGreaterThan(20);
   });
-  it("points the model at /v1 and, for OpenBot, asks for Chat Completions (there is no Responses API)", () => {
+  it("points the model at /v1 and, for OpenBot, asks for Chat Completions", () => {
     expect(code(local, "openbot")).toContain(`OPENAI_BASE_URL=${BASE}/v1\n`);
     expect(code(local, "openbot")).toContain("COPILOTKIT_OPENAI_API=chat");
     expect(code(local, "opendots")).toContain(`OPENAI_BASE_URL=${BASE}/v1\n`);

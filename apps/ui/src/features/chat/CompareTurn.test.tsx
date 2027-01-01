@@ -208,6 +208,26 @@ describe("CompareTurnCard", () => {
     fireEvent.keyDown(tabs[2], { key: "Home" });
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
   });
+
+  it("renders unmasked cloud routing badge without shield while cloud_masked shows the shield badge", () => {
+    mockMatchMedia(false);
+    const group = makeGroup(3);
+    group.candidates[2] = {
+      ...group.candidates[2],
+      profile_id: "p-peer",
+      profile_name: "LAN Peer",
+      runtime_id: "aiw-peer",
+      model: "qwen-peer",
+      routing: "cloud",
+    };
+    render(<CompareTurnCard group={group} onSelectCandidate={vi.fn()} />);
+
+    const maskedCard = screen.getByTestId("compare-card-1");
+    const unmaskedCard = screen.getByTestId("compare-card-2");
+    expect(maskedCard.textContent).toMatch(/Cloud\s*·\s*(Mascherato|Masked)/i);
+    expect(unmaskedCard.textContent).not.toMatch(/Mascherato|Masked/i);
+    expect(unmaskedCard.textContent).toMatch(/Cloud/);
+  });
 });
 
 describe("ChatHeader & Inspector compare controls", () => {

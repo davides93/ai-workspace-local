@@ -12,7 +12,7 @@ export const errorsIt = {
   "error.auth.owner_token_over_lan":
     "Il token di questo computer, usato da un altro dispositivo senza TLS, ha solo i permessi di un dispositivo accoppiato: per questa funzione apri AI Workspace su questo computer, oppure attiva TLS (server.tls) o accoppia di nuovo il dispositivo.",
   "error.auth.gateway_scope_denied":
-    "Questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi.",
+    "Questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi e rete.",
   "error.auth.insufficient_scope":
     "Questo token non ha il permesso per questa funzione: serve l'accesso completo di questo computer.",
   "error.auth.direct_url_denied":

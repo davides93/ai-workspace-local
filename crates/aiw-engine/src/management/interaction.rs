@@ -396,7 +396,7 @@ impl Engine {
     }
 
     fn audit_interaction(&self, run_id: &str, actor: &str, action: &str, tool: Option<&str>, decision: Option<&str>, detail: &str) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.to_string()),
@@ -404,7 +404,7 @@ impl Engine {
             action: action.into(),
             tool: tool.map(String::from),
             decision: decision.map(String::from),
-            detail: detail.into(),
+            detail: self.audit_detail(None, Some(run_id), detail.into()),
         });
     }
 

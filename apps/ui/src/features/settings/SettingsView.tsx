@@ -19,6 +19,7 @@ import {
   Section,
   Segmented,
 } from "../../shared/ui";
+import { useMailAccounts } from "../channels/api";
 import { MailAccountsEditor } from "../channels/components/MailAccountsEditor";
 import { useBackgroundActions, useConfig, useSetConfig } from "./api";
 import { BackgroundBlock } from "./components/BackgroundBlock";
@@ -42,7 +43,9 @@ import {
   matchTopLevelPanels,
   optionLabel,
   overriddenBy,
+  panelOwnedKeys,
   SECTIONS,
+  type SettingEntry,
   THEME_LABEL,
   THEMES,
   type WritableLayer,
@@ -70,40 +73,38 @@ export function SettingsView() {
   const phone = isPhoneOs(os);
 
   const simple = uiMode === "simple";
+  const mailAccounts = useMailAccounts();
+  // Simple mode hides the IMAP editor only when there is nothing to see or to lose: no saved account and no unsaved edit.
+  const showMail = !simple || mailDirty || (mailAccounts.data?.length ?? 0) > 0;
   const trimmedQuery = query.trim();
+  const ownedKeys = useMemo(() => panelOwnedKeys({ sandboxed }), [sandboxed]);
+  const includeSchemaEntry = useMemo(
+    () => (entry: SettingEntry) =>
+      !ownedKeys.has(entry.key) &&
+      entry.key !== "voice.tts.voice" &&
+      entry.key !== "connectors.mail.imap" &&
+      (!simple || isSimpleSetting(entry.key)),
+    [ownedKeys, simple],
+  );
   const allGroups = useMemo(() => {
     if (!cfg.data) return [];
     return groupSettings(cfg.data.schema, "")
       .map((group) => ({
         ...group,
-        entries: group.entries.filter(
-          (entry) =>
-            entry.key !== "update.channel" &&
-            entry.key !== "voice.tts.voice" &&
-            entry.key !== "connectors.mail.imap" &&
-            !(sandboxed && entry.key === "workspace.root") &&
-            (!simple || isSimpleSetting(entry.key)),
-        ),
+        entries: group.entries.filter(includeSchemaEntry),
       }))
       .filter((group) => group.entries.length > 0);
-  }, [cfg.data, sandboxed, simple]);
+  }, [cfg.data, includeSchemaEntry]);
   const filteredGroups = useMemo(() => {
     if (!cfg.data) return [];
     if (!trimmedQuery) return allGroups;
     return groupSettings(cfg.data.schema, query)
       .map((group) => ({
         ...group,
-        entries: group.entries.filter(
-          (entry) =>
-            entry.key !== "update.channel" &&
-            entry.key !== "voice.tts.voice" &&
-            entry.key !== "connectors.mail.imap" &&
-            !(sandboxed && entry.key === "workspace.root") &&
-            (!simple || isSimpleSetting(entry.key)),
-        ),
+        entries: group.entries.filter(includeSchemaEntry),
       }))
       .filter((group) => group.entries.length > 0);
-  }, [cfg.data, query, trimmedQuery, allGroups, sandboxed, simple]);
+  }, [cfg.data, query, trimmedQuery, allGroups, includeSchemaEntry]);
 
   const matchedTopPanels = useMemo(
     () => matchTopLevelPanels(query, { simple, hasFolders }),
@@ -111,8 +112,8 @@ export function SettingsView() {
   );
   const visiblePanels = useMemo(() => new Set(matchedTopPanels), [matchedTopPanels]);
   const matchedInlineEditors = useMemo(
-    () => matchInlineEditors(query, { simple, isPhone: phone }),
-    [query, simple, phone],
+    () => matchInlineEditors(query, { simple, isPhone: phone, showMail }),
+    [query, simple, phone, showMail],
   );
   const inlineMatchesBySection = useMemo(() => {
     const bySection = new Map<string, Set<string>>();
@@ -339,7 +340,7 @@ export function SettingsView() {
                 const matched = byId.get(section.id);
                 const inlineMatched = inlineMatchesBySection.get(section.id);
                 const sectionVisible = Boolean(matched || inlineMatched);
-                if (!sectionVisible && section.id !== "connectors") return null;
+                if (!sectionVisible && (!showMail || section.id !== "connectors")) return null;
                 const showHarness =
                   !simple && section.id === "proactive" && (!trimmedQuery || matched || inlineMatched?.has("harness"));
                 const showVoice = section.id === "voice" && (!trimmedQuery || matched || inlineMatched?.has("voice"));
@@ -366,7 +367,7 @@ export function SettingsView() {
                         </ul>
                       </div>
                     )}
-                    {section.id === "connectors" && <MailAccountsEditor onDirtyChange={setMailDirty} />}
+                    {showMail && section.id === "connectors" && <MailAccountsEditor onDirtyChange={setMailDirty} />}
                     {showVoice && (
                       <VoiceBlock
                         picks={view.effective["voice.tts.voice"]}
@@ -376,7 +377,7 @@ export function SettingsView() {
                     {showBackground && <BackgroundBlock os={os} level={view.effective["proactive.level"] as never} />}
                   </Section>
                 );
-                return section.id === "connectors" ? (
+                return showMail && section.id === "connectors" ? (
                   <div key={section.id} hidden={!sectionVisible}>
                     {content}
                   </div>

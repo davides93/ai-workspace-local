@@ -139,4 +139,23 @@ describe("RagSettingsDrawer", () => {
       (screen.getByRole("button", { name: t("documents.rag_save_and_reindex") }) as HTMLButtonElement).disabled,
     ).toBe(true);
   });
+
+  it("links the similarity RangeInput to scale context, aria-valuetext, and min_similarity validation errors", () => {
+    renderDrawer();
+
+    const slider = screen.getByRole("slider", { name: t("documents.rag_min_similarity_slider") });
+    const scaleHint = screen.getByText(t("documents.rag_min_similarity_scale")).parentElement!;
+    expect(slider).toHaveAttribute("aria-valuetext", t("documents.rag_min_similarity_valuetext", { value: "0.25" }));
+    expect(slider).toHaveAttribute("aria-describedby", scaleHint.id);
+    expect(slider).not.toHaveAttribute("aria-invalid");
+
+    const numInput = screen.getByLabelText(t("documents.rag_min_similarity"));
+    fireEvent.change(numInput, { target: { value: "1.5" } });
+
+    const alert = screen.getByRole("alert");
+    expect(numInput).toHaveAttribute("aria-invalid", "true");
+    expect(numInput).toHaveAttribute("aria-describedby", alert.id);
+    expect(slider).toHaveAttribute("aria-invalid", "true");
+    expect(slider).toHaveAttribute("aria-describedby", `${alert.id} ${scaleHint.id}`);
+  });
 });

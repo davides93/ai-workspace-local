@@ -108,18 +108,41 @@ async fn events_stream_device_filters_out_owner_only_topics() {
     e.notify(WorkspaceTopic::BrowserView);
     e.notify(WorkspaceTopic::Questions);
     e.notify(WorkspaceTopic::Channels);
+    e.notify(WorkspaceTopic::Contexts);
+    e.notify(WorkspaceTopic::Mesh);
     e.notify(WorkspaceTopic::SecretRequests);
     e.notify(WorkspaceTopic::McpElicitations);
     e.notify(WorkspaceTopic::EmailDrafts);
     e.notify(WorkspaceTopic::Lessons);
+    e.notify(WorkspaceTopic::Audit);
+    e.notify(WorkspaceTopic::Memories);
+    e.notify(WorkspaceTopic::Kb);
+    e.notify(WorkspaceTopic::Train);
     e.notify(WorkspaceTopic::System);
 
     let events = read_events_until(&mut body, |evs| evs.iter().any(|v| v["topic"] == "system")).await;
     let topics: Vec<&str> = events.iter().map(|v| v["topic"].as_str().unwrap()).collect();
-    assert_eq!(topics, vec!["approvals", "questions", "secret_requests", "mcp_elicitations", "email_drafts", "lessons", "system"]);
+    assert_eq!(
+        topics,
+        vec![
+            "approvals",
+            "questions",
+            "secret_requests",
+            "mcp_elicitations",
+            "email_drafts",
+            "lessons",
+            "audit",
+            "memories",
+            "kb",
+            "train",
+            "system",
+        ]
+    );
     assert!(!topics.contains(&"browser"));
     assert!(!topics.contains(&"browser_view"));
     assert!(!topics.contains(&"channels"));
+    assert!(!topics.contains(&"contexts"));
+    assert!(!topics.contains(&"mesh"));
 }
 
 #[tokio::test]

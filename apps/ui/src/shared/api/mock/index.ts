@@ -5,7 +5,17 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENTS_TOTAL_BYTES,
 } from "../../lib/attachments";
-import { MAX_MODEL_LOAD_CONTEXT } from "../../lib/modelLimits";
+import {
+  hasCustomLoadConfig,
+  isModelLoadCacheType,
+  MAX_CPU_THREADS,
+  MAX_GPU_LAYERS,
+  MAX_MODEL_LOAD_CONTEXT,
+  MIN_CPU_THREADS,
+  MIN_GPU_LAYERS,
+  MIN_MODEL_LOAD_CONTEXT,
+  normalizeModelLoadInt,
+} from "../../lib/modelLimits";
 import { isSecretName } from "../../lib/secrets";
 import { ApiError } from "../http";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
@@ -62,6 +72,8 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  GatewayLogEntry,
+  GatewayLogSnapshot,
   HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
@@ -935,23 +947,26 @@ export class MockTransport implements Transport {
       throw new Error("I modelli di sistema non supportano impostazioni di caricamento locali");
     }
     const clean: ModelLoadConfig = {};
-    if (typeof config.ctx_size === "number" && Number.isFinite(config.ctx_size)) {
-      clean.ctx_size = Math.min(MAX_MODEL_LOAD_CONTEXT, Math.max(512, Math.round(config.ctx_size)));
+    const ctxSize = normalizeModelLoadInt(config.ctx_size);
+    if (ctxSize !== undefined) {
+      clean.ctx_size = Math.min(MAX_MODEL_LOAD_CONTEXT, Math.max(MIN_MODEL_LOAD_CONTEXT, ctxSize));
     }
-    if (typeof config.gpu_layers === "number" && Number.isFinite(config.gpu_layers)) {
-      clean.gpu_layers = Math.min(999, Math.max(-1, Math.round(config.gpu_layers)));
+    const gpuLayers = normalizeModelLoadInt(config.gpu_layers);
+    if (gpuLayers !== undefined) {
+      clean.gpu_layers = Math.min(MAX_GPU_LAYERS, Math.max(MIN_GPU_LAYERS, gpuLayers));
     }
     if (typeof config.flash_attn === "boolean") {
       clean.flash_attn = config.flash_attn;
     }
-    if (typeof config.cache_type === "string" && config.cache_type.trim() !== "") {
-      clean.cache_type = config.cache_type.trim();
+    const cacheType = typeof config.cache_type === "string" ? config.cache_type.trim() : undefined;
+    if (cacheType && isModelLoadCacheType(cacheType)) {
+      clean.cache_type = cacheType;
     }
-    if (typeof config.threads === "number" && Number.isFinite(config.threads)) {
-      clean.threads = Math.min(256, Math.max(1, Math.round(config.threads)));
+    const threads = normalizeModelLoadInt(config.threads);
+    if (threads !== undefined) {
+      clean.threads = Math.min(MAX_CPU_THREADS, Math.max(MIN_CPU_THREADS, threads));
     }
-    const hasAny = Object.keys(clean).length > 0;
-    if (hasAny) {
+    if (hasCustomLoadConfig(clean)) {
       m.load_config = clean;
       return structuredClone(clean);
     }
@@ -2044,9 +2059,147 @@ export class MockTransport implements Transport {
   /** The run of the Assistente that is going on in a session (`assistant.ts`): a conversation opened again re-attaches to it, like the live one. */
   private assistantRuns = new Map<string, string>();
   async activeRun(sessionId?: string) {
-    if (sessionId !== undefined && !sessions.some((s) => s.id === sessionId))
+    if (sessionId !== undefined && !this.findSession(sessionId))
       throw new ApiError(404, `sessione ${sessionId} non trovata`);
-    return (sessionId !== undefined ? this.assistantRuns.get(sessionId) : undefined) ?? null;
+    if (sessionId === undefined) return null;
+    return this.drainedActiveRuns.get(sessionId) ?? this.assistantRuns.get(sessionId) ?? null;
+  }
+
+  private sessionActiveRuns = new Map<string, string>();
+  private drainedActiveRuns = new Map<string, string>();
+  private runToSession = new Map<string, string>();
+  private queueSendNowSessions = new Set<string>();
+  private queuedMessages = new Map<
+    string,
+    Array<{ item: import("../types").QueuedMessage; uploads: AttachmentUpload[] }>
+  >();
+  private nextQueueSeq = new Map<string, number>();
+
+  async sessionQueue(sessionId: string): Promise<import("../types").QueuedMessage[]> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    return structuredClone((this.queuedMessages.get(sessionId) ?? []).map((e) => e.item));
+  }
+
+  async enqueueMessage(
+    sessionId: string,
+    body: import("../types").EnqueueMessageBody,
+  ): Promise<import("../types").QueuedMessage> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const uploads = body.attachments ?? [];
+    if (!body.input.trim() && uploads.length === 0) throw new ApiError(400, "messaggio vuoto");
+    const metas = uploads.map((u) => ({
+      name: u.name,
+      mime: u.mime || "application/octet-stream",
+      size: Math.floor((u.data.replace(/=+$/, "").length * 3) / 4),
+    }));
+    const seq = (this.nextQueueSeq.get(sessionId) ?? 0) + 1;
+    this.nextQueueSeq.set(sessionId, seq);
+    const ts = now();
+    const item: import("../types").QueuedMessage = {
+      id: nid("qmsg"),
+      session_id: sessionId,
+      seq,
+      input: body.input,
+      ...(metas.length > 0 ? { attachments: metas } : {}),
+      ...(body.knowledge_collections?.length ? { knowledge_collections: [...body.knowledge_collections] } : {}),
+      ...(body.thinking ? { thinking: body.thinking } : {}),
+      ...(body.web_search ? { web_search: body.web_search } : {}),
+      created_at: ts,
+      updated_at: ts,
+    };
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    list.push({ item, uploads: [...uploads] });
+    this.queuedMessages.set(sessionId, list);
+    return structuredClone(item);
+  }
+
+  async updateQueuedMessage(
+    sessionId: string,
+    itemId: string,
+    body: import("../types").UpdateQueuedMessageBody,
+  ): Promise<import("../types").QueuedMessage> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    const entry = list.find((e) => e.item.id === itemId);
+    if (!entry) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+    const nextUploads = body.attachments !== undefined ? [...body.attachments] : entry.uploads;
+    if (!body.input.trim() && nextUploads.length === 0) throw new ApiError(400, "messaggio vuoto");
+    entry.uploads = nextUploads;
+    entry.item = {
+      ...entry.item,
+      input: body.input,
+      ...(nextUploads.length > 0
+        ? {
+            attachments: nextUploads.map((u) => ({
+              name: u.name,
+              mime: u.mime || "application/octet-stream",
+              size: Math.floor((u.data.replace(/=+$/, "").length * 3) / 4),
+            })),
+          }
+        : { attachments: undefined }),
+      ...(body.knowledge_collections !== undefined ? { knowledge_collections: [...body.knowledge_collections] } : {}),
+      ...(body.thinking !== undefined ? { thinking: body.thinking ?? undefined } : {}),
+      ...(body.web_search !== undefined ? { web_search: body.web_search ?? undefined } : {}),
+      updated_at: now(),
+    };
+    return structuredClone(entry.item);
+  }
+
+  async deleteQueuedMessage(sessionId: string, itemId: string): Promise<void> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    const idx = list.findIndex((e) => e.item.id === itemId);
+    if (idx < 0) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+    list.splice(idx, 1);
+  }
+
+  async sendQueuedMessageNow(sessionId: string, itemId: string): Promise<{ run_id: string }> {
+    if (!this.findSession(sessionId)) throw new ApiError(404, `sessione ${sessionId} non trovata`);
+    const list = this.queuedMessages.get(sessionId) ?? [];
+    const idx = list.findIndex((e) => e.item.id === itemId);
+    if (idx < 0) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+    this.queueSendNowSessions.add(sessionId);
+    try {
+      const active = this.sessionActiveRuns.get(sessionId);
+      if (active) await this.cancelRun(active);
+      const curList = this.queuedMessages.get(sessionId) ?? [];
+      const curIdx = curList.findIndex((e) => e.item.id === itemId);
+      if (curIdx < 0) throw new ApiError(404, `messaggio in coda ${itemId} non trovato`);
+      const [picked] = curList.splice(curIdx, 1);
+      return await this.startRun(
+        sessionId,
+        picked.item.input,
+        undefined,
+        picked.item.thinking,
+        picked.uploads,
+        picked.item.knowledge_collections ?? [],
+        picked.item.web_search,
+      );
+    } finally {
+      this.queueSendNowSessions.delete(sessionId);
+    }
+  }
+
+  private async drainMockQueue(sessionId: string) {
+    if (this.queueSendNowSessions.has(sessionId) || this.sessionActiveRuns.has(sessionId)) return;
+    const list = this.queuedMessages.get(sessionId);
+    if (!list || list.length === 0) return;
+    const picked = list.shift();
+    if (!picked) return;
+    try {
+      const { run_id } = await this.startRun(
+        sessionId,
+        picked.item.input,
+        undefined,
+        picked.item.thinking,
+        picked.uploads,
+        picked.item.knowledge_collections ?? [],
+        picked.item.web_search,
+      );
+      this.drainedActiveRuns.set(sessionId, run_id);
+    } catch {
+      // Best-effort demo drain.
+    }
   }
   /** The screenshots the demo emitted for the session's runs, in the order they were taken. */
   async sessionImages(sessionId: string): Promise<SessionImage[]> {
@@ -2423,7 +2576,14 @@ export class MockTransport implements Transport {
 
   /** Pushes a synthetic workspace invalidation event to all active subscribers (used in tests and demo flows). */
   emitWorkspaceEvent(topic: WorkspaceTopic) {
-    if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels"))
+    if (
+      this.secretScope === "device" &&
+      (topic === "browser" ||
+        topic === "browser_view" ||
+        topic === "channels" ||
+        topic === "contexts" ||
+        topic === "mesh")
+    )
       return;
     const ev: WorkspaceEvent = { topic, ts: Date.now() };
     for (const fn of this.workspaceListeners) {
@@ -2445,8 +2605,16 @@ export class MockTransport implements Transport {
     const seq = list.length;
     list.push(ev);
     this.runLog.set(runId, list);
+    const sid = this.runToSession.get(runId);
+    if (sid && (e.type === "RUN_FINISHED" || e.type === "RUN_ERROR")) {
+      if (this.sessionActiveRuns.get(sid) === runId) this.sessionActiveRuns.delete(sid);
+      if (this.drainedActiveRuns.get(sid) === runId) this.drainedActiveRuns.delete(sid);
+    }
     for (const fn of this.runListeners.get(runId) ?? []) {
       fn(ev, seq);
+    }
+    if (sid && e.type === "RUN_FINISHED" && !this.cancelledRuns.has(runId) && !this.queueSendNowSessions.has(sid)) {
+      setTimeout(() => void this.drainMockQueue(sid), 30);
     }
   }
 
@@ -2894,6 +3062,8 @@ export class MockTransport implements Transport {
     }
     const stored = this.storeAttachments(sessionId, attachments);
     const runId = nid("run");
+    this.sessionActiveRuns.set(sessionId, runId);
+    this.runToSession.set(runId, sessionId);
     this.runThinking.push({ runId, thinking });
     this.runWebSearch.push({ runId, webSearch });
     if (!sessionMessages[sessionId]) sessionMessages[sessionId] = [];
@@ -4328,9 +4498,202 @@ export class MockTransport implements Transport {
     if (value === null) delete l.values[key];
     else l.values[key] = value;
     if (key === "proactive.level") proactiveState.killed = false;
+    if (key === "server.tls" && (value === "off" || value === "self_signed" || value === "files")) {
+      this.tlsMode = value;
+    }
     return this.config();
   }
   async audit() {
     return structuredClone(audit);
+  }
+
+  /** Oldest first, like the server's ring buffer. */
+  private gatewayLogEntries: GatewayLogEntry[] = [
+    {
+      id: "gw_demo_1",
+      timestamp: "2026-04-20T14:18:10.220Z",
+      protocol: "openai",
+      method: "GET",
+      path: "/v1/models",
+      status: 200,
+      requested_model: null,
+      resolved_model: null,
+      latency_ms: 4,
+      ttft_ms: null,
+      prompt_tokens: null,
+      completion_tokens: null,
+      tokens_per_sec: null,
+      stream: false,
+      error: null,
+      headers: {
+        accept: "application/json",
+        "user-agent": "Cursor/0.46",
+      },
+      request_body: null,
+      response_body: null,
+      truncated: false,
+    },
+    {
+      id: "gw_demo_2",
+      timestamp: "2026-04-20T14:19:44.902Z",
+      protocol: "audio",
+      method: "POST",
+      path: "/v1/audio/speech",
+      status: 200,
+      requested_model: "kokoro-tts",
+      resolved_model: "local:kokoro-tts",
+      latency_ms: 1420,
+      ttft_ms: null,
+      prompt_tokens: null,
+      completion_tokens: null,
+      tokens_per_sec: null,
+      stream: false,
+      error: null,
+      headers: {
+        "content-type": "application/json",
+        "user-agent": "OpenAI/JS 4.82.0",
+      },
+      request_body: null,
+      response_body: null,
+      truncated: false,
+    },
+    {
+      id: "gw_demo_3",
+      timestamp: "2026-04-20T14:21:18.410Z",
+      protocol: "openai",
+      method: "POST",
+      path: "/v1/embeddings",
+      status: 200,
+      requested_model: "nomic-embed-text",
+      resolved_model: "ollama:nomic-embed-text",
+      latency_ms: 112,
+      ttft_ms: null,
+      prompt_tokens: 85,
+      completion_tokens: 0,
+      tokens_per_sec: null,
+      stream: false,
+      error: null,
+      headers: {
+        "content-type": "application/json",
+        "user-agent": "curl/8.7.1",
+      },
+      request_body: null,
+      response_body: null,
+      truncated: false,
+    },
+    {
+      id: "gw_demo_4",
+      timestamp: "2026-04-20T14:22:51.084Z",
+      protocol: "anthropic",
+      method: "POST",
+      path: "/v1/messages",
+      status: 401,
+      requested_model: "claude-3-5-sonnet",
+      resolved_model: null,
+      latency_ms: 14,
+      ttft_ms: null,
+      prompt_tokens: null,
+      completion_tokens: null,
+      tokens_per_sec: null,
+      stream: false,
+      error: "Unauthorized: invalid or missing API token",
+      headers: {
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+        "user-agent": "Anthropic/JS 0.39.0",
+      },
+      request_body: null,
+      response_body: null,
+      truncated: false,
+    },
+    {
+      id: "gw_demo_5",
+      timestamp: "2026-04-20T14:23:05.142Z",
+      protocol: "openai",
+      method: "POST",
+      path: "/v1/chat/completions",
+      status: 200,
+      requested_model: "qwen3-8b-instruct",
+      resolved_model: "mlx:qwen3-8b-instruct",
+      latency_ms: 842,
+      ttft_ms: 118,
+      prompt_tokens: 420,
+      completion_tokens: 150,
+      tokens_per_sec: 48.2,
+      stream: true,
+      error: null,
+      headers: {
+        "content-type": "application/json",
+        "user-agent": "OpenAI/Python 1.65.0",
+        "x-request-id": "req_0196a1c8",
+      },
+      request_body: null,
+      response_body: null,
+      truncated: false,
+    },
+  ];
+  private gatewayLogCapture = false;
+  private gatewayLogListeners = new Set<(entry: GatewayLogEntry) => void>();
+
+  async gatewayLogs(): Promise<GatewayLogSnapshot> {
+    if (this.secretScope === "device") {
+      throw new ApiError(403, "Gateway logs require full owner scope");
+    }
+    return {
+      entries: structuredClone(this.gatewayLogEntries),
+      capture_payloads: this.gatewayLogCapture,
+      capacity: 500,
+    };
+  }
+
+  async clearGatewayLogs(): Promise<{ cleared: number }> {
+    if (this.secretScope === "device") {
+      throw new ApiError(403, "Gateway logs require full owner scope");
+    }
+    const cleared = this.gatewayLogEntries.length;
+    this.gatewayLogEntries = [];
+    return { cleared };
+  }
+
+  async setGatewayLogCapture(enabled: boolean): Promise<{ capture_payloads: boolean }> {
+    if (this.secretScope === "device") {
+      throw new ApiError(403, "Gateway logs require full owner scope");
+    }
+    this.gatewayLogCapture = enabled;
+    if (!enabled) {
+      this.gatewayLogEntries = this.gatewayLogEntries.map((e) => ({
+        ...e,
+        request_body: null,
+        response_body: null,
+        truncated: false,
+      }));
+    }
+    return { capture_payloads: this.gatewayLogCapture };
+  }
+
+  subscribeGatewayLogs(
+    onEntry: (entry: GatewayLogEntry) => void,
+    onStatus?: (connected: boolean) => void,
+    _onLagged?: () => void,
+  ) {
+    if (this.secretScope === "device") {
+      onStatus?.(false);
+      return () => {};
+    }
+    this.gatewayLogListeners.add(onEntry);
+    onStatus?.(true);
+    return () => {
+      this.gatewayLogListeners.delete(onEntry);
+      onStatus?.(false);
+    };
+  }
+
+  /** Pushes a synthetic gateway log entry to active subscribers (used in tests and demo flows). */
+  emitGatewayLog(entry: GatewayLogEntry) {
+    if (this.secretScope === "device") return;
+    this.gatewayLogEntries = [...this.gatewayLogEntries, entry].slice(-500);
+    for (const fn of this.gatewayLogListeners) {
+      fn(structuredClone(entry));
+    }
   }
 }

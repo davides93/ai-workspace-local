@@ -4,6 +4,8 @@ import type { InstallJob, RuntimeInfo } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { closeMaskingWrite, maskingChanged, openMaskingWrite, readRuntimes } from "../../shared/query/runtimes";
+
 /** Polling of the runtime list while the runtimes view is open. */
 export const RUNTIMES_POLL_MS = 5_000;
 /** Polling of a running installation. */
@@ -13,9 +15,10 @@ export const LOGS_POLL_MS = 2_000;
 
 export function useRuntimes(opts: { poll?: boolean } = {}) {
   const api = useApi();
+  const qc = useQueryClient();
   return useQuery({
     queryKey: qk.runtimes.list(),
-    queryFn: () => api.runtimes(),
+    queryFn: () => readRuntimes(qc, () => api.runtimes()),
     refetchInterval: opts.poll ? RUNTIMES_POLL_MS : false,
   });
 }
@@ -25,9 +28,11 @@ export function useRefreshRuntimes() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => api.refreshRuntimes(),
+    mutationFn: () => readRuntimes(qc, () => api.refreshRuntimes(), false),
     onSuccess: (list) => {
       qc.setQueryData<RuntimeInfo[]>(qk.runtimes.list(), list);
+      // The detection is good, its masking is not: only the list is read again.
+      if (list.some((r) => r.cloud_masking === "unknown")) maskingChanged(qc);
       void qc.invalidateQueries({ queryKey: qk.models.installed() });
       toast(t("runtimes.rilevamento_dei_runtime_completato"));
     },
@@ -64,10 +69,9 @@ export function useUpdateRuntimeSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: { id: string; settings: Record<string, unknown> }) => api.updateRuntimeSettings(v.id, v.settings),
-    onSuccess: (r) => {
-      toast(t("runtimes.impostazioni_di_salvate", { name: r.name }));
-      void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
-    },
+    onMutate: () => openMaskingWrite(qc),
+    onSuccess: (r) => toast(t("runtimes.impostazioni_di_salvate", { name: r.name })),
+    onSettled: () => closeMaskingWrite(qc),
   });
 }
 

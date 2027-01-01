@@ -1277,6 +1277,15 @@ mod tests {
         let j = FileJob { url: format!("{base}/stall"), dest: PathBuf::from("m/a.gguf"), size: 100_000, sha256: None, headers: vec![] };
         let p = m.enqueue(request("url", "m", vec![j])).unwrap();
         wait_status(&m, &p.id, "running").await;
+        // The first connection of a new client can take longer than any fixed wait: the `.part` shows that the reply arrived.
+        let part = d.path().join("m/a.gguf.part");
+        for _ in 0..500 {
+            if part.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(part.exists(), "the download never started");
         // Let the first chunk arrive.
         tokio::time::sleep(Duration::from_millis(300)).await;
         let t = Instant::now();
@@ -1287,7 +1296,7 @@ mod tests {
         let p = m.get(&p.id).unwrap();
         assert_eq!(p.status, "cancelled", "a cancelled job never becomes an error");
         assert!(p.error.is_none());
-        assert_eq!(file_len(&d.path().join("m/a.gguf.part")).await, 1000, "the .part stays for a later resume");
+        assert_eq!(file_len(&part).await, 1000, "the .part stays for a later resume");
         assert!(!d.path().join("m/a.gguf").exists());
         // Cancelling again is harmless.
         assert_eq!(m.cancel(&p.id).unwrap().status, "cancelled");

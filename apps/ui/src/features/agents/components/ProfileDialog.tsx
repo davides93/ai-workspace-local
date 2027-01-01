@@ -4,6 +4,16 @@ import type { AdapterRef, InferenceProfile, LocalModel, RuntimeInfo } from "../.
 import { t } from "../../../shared/i18n";
 import { formatBytes, formatContext } from "../../../shared/lib/format";
 import {
+  hasCustomLoadConfig,
+  MAX_CPU_THREADS,
+  MAX_GPU_LAYERS,
+  MAX_MODEL_LOAD_CONTEXT,
+  MIN_CPU_THREADS,
+  MIN_GPU_LAYERS,
+  MIN_MODEL_LOAD_CONTEXT,
+  MODEL_LOAD_CACHE_TYPES,
+} from "../../../shared/lib/modelLimits";
+import {
   canReason,
   effectiveThinking,
   isThinkingMode,
@@ -99,11 +109,12 @@ export function ProfileDialog({
   const selectedModel = models.find((model) => model.id === draft.model);
   const modelLoad = selectedModel?.load_config;
   const showHardwareOverrides = selectedModel?.origin !== "system" && runtime?.kind !== "remote";
-  const hasHardwareOverride =
-    draft.params.gpu_layers !== undefined ||
-    draft.params.flash_attn !== undefined ||
-    (draft.params.cache_type !== undefined && draft.params.cache_type !== "") ||
-    draft.params.threads !== undefined;
+  const hasHardwareOverride = hasCustomLoadConfig({
+    gpu_layers: draft.params.gpu_layers,
+    flash_attn: draft.params.flash_attn,
+    cache_type: draft.params.cache_type,
+    threads: draft.params.threads,
+  });
   const style = styleOf(draft.params);
   const thinking = effectiveThinking(undefined, draft.params.thinking);
   const hiddenErrors = hiddenProfileErrors(all);
@@ -382,7 +393,8 @@ export function ProfileDialog({
                     className="num"
                     type="number"
                     step={1024}
-                    min={512}
+                    min={MIN_MODEL_LOAD_CONTEXT}
+                    max={MAX_MODEL_LOAD_CONTEXT}
                     list="pf-ctx-presets"
                     placeholder={modelLoad?.ctx_size ? String(modelLoad.ctx_size) : undefined}
                     value={num(draft.params.context)}
@@ -466,8 +478,8 @@ export function ProfileDialog({
                         className="num"
                         type="number"
                         step={1}
-                        min={-1}
-                        max={999}
+                        min={MIN_GPU_LAYERS}
+                        max={MAX_GPU_LAYERS}
                         placeholder={modelLoad?.gpu_layers !== undefined ? String(modelLoad.gpu_layers) : undefined}
                         value={num(draft.params.gpu_layers)}
                         onChange={(e) => setParam({ gpu_layers: parse(e.target.value) })}
@@ -507,9 +519,11 @@ export function ProfileDialog({
                             ? t("agents.cache_type_inherit", { value: modelLoad.cache_type })
                             : t("agents.cache_type_default")}
                         </option>
-                        <option value="f16">f16</option>
-                        <option value="q8_0">q8_0</option>
-                        <option value="q4_0">q4_0</option>
+                        {MODEL_LOAD_CACHE_TYPES.map((ct) => (
+                          <option key={ct} value={ct}>
+                            {ct}
+                          </option>
+                        ))}
                       </Select>
                     </Field>
                     <Field
@@ -527,8 +541,8 @@ export function ProfileDialog({
                         className="num"
                         type="number"
                         step={1}
-                        min={1}
-                        max={256}
+                        min={MIN_CPU_THREADS}
+                        max={MAX_CPU_THREADS}
                         placeholder={modelLoad?.threads !== undefined ? String(modelLoad.threads) : undefined}
                         value={num(draft.params.threads)}
                         onChange={(e) => setParam({ threads: parse(e.target.value) })}
