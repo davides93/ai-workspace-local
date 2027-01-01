@@ -1,7 +1,5 @@
 //! `aiw` — run AI Workspace Local headless (daemon / CLI).
 
-mod logs;
-
 use aiw_core::api::{InferenceParams, InferenceProfile, PullRequest};
 use aiw_core::events::AgEvent;
 use aiw_engine::{Engine, EngineOptions};
@@ -148,11 +146,6 @@ enum Cmd {
     Secrets {
         #[command(subcommand)]
         cmd: SecretsCmd,
-    },
-    /// Stream live `/v1/*` gateway request logs from a running daemon
-    Logs {
-        #[command(subcommand)]
-        cmd: logs::LogsCmd,
     },
     /// Esporta la diagnostica in un file JSON da allegare a una segnalazione: versione, sistema, hardware, runtime,
     /// impostazioni (segreti mascherati), schema del database, controlli di salute, ultime righe dei log.
@@ -655,7 +648,6 @@ async fn main() -> Result<()> {
     let cmd = match cli.cmd {
         Cmd::Backup { cmd } => return backup_cmd(cli.data.clone(), cmd),
         Cmd::Secrets { cmd } => return secrets_cmd(cli.data.clone(), cli.workspace.clone(), cmd).await,
-        Cmd::Logs { cmd } => return logs::run(cmd).await,
         other => other,
     };
     let serve_mode = matches!(cmd, Cmd::Serve { .. });
@@ -686,7 +678,7 @@ async fn main() -> Result<()> {
                 eprintln!("Accesso LAN attivo: codice di pairing {}", engine.pairing_code());
                 match engine.tls_material() {
                     Ok(Some(m)) => eprintln!(
-                        "TLS attivo ({}): impronta {} — il pairing la porta con sé; per un browser su un altro dispositivo installa il certificato da Sicurezza → Rete.",
+                        "TLS attivo ({}): impronta {} — il pairing la porta con sé; per un browser su un altro dispositivo installa il certificato da Sicurezza → Accessi e rete.",
                         engine.tls_mode().as_str(),
                         aiw_core::tlspin::display_fingerprint(&m.fingerprint)
                     ),
@@ -708,7 +700,7 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Cmd::Backup { .. } | Cmd::Secrets { .. } | Cmd::Logs { .. } => unreachable!("handled before the engine starts"),
+        Cmd::Backup { .. } | Cmd::Secrets { .. } => unreachable!("handled before the engine starts"),
         Cmd::Diagnostics { output } => {
             let doc = serde_json::to_string_pretty(&engine.diagnostics().await?)?;
             match output {

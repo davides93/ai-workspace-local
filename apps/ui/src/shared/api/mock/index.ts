@@ -72,8 +72,6 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
-  GatewayLogEntry,
-  GatewayLogSnapshot,
   HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
@@ -2438,7 +2436,14 @@ export class MockTransport implements Transport {
 
   /** Pushes a synthetic workspace invalidation event to all active subscribers (used in tests and demo flows). */
   emitWorkspaceEvent(topic: WorkspaceTopic) {
-    if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels"))
+    if (
+      this.secretScope === "device" &&
+      (topic === "browser" ||
+        topic === "browser_view" ||
+        topic === "channels" ||
+        topic === "contexts" ||
+        topic === "mesh")
+    )
       return;
     const ev: WorkspaceEvent = { topic, ts: Date.now() };
     for (const fn of this.workspaceListeners) {
@@ -4343,186 +4348,12 @@ export class MockTransport implements Transport {
     if (value === null) delete l.values[key];
     else l.values[key] = value;
     if (key === "proactive.level") proactiveState.killed = false;
+    if (key === "server.tls" && (value === "off" || value === "self_signed" || value === "files")) {
+      this.tlsMode = value;
+    }
     return this.config();
   }
   async audit() {
     return structuredClone(audit);
-  }
-
-  private gatewayLogEntries: GatewayLogEntry[] = [
-    {
-      id: "gw_demo_5",
-      timestamp: "2026-04-20T14:23:05.142Z",
-      protocol: "openai",
-      method: "POST",
-      path: "/v1/chat/completions",
-      status: 200,
-      requested_model: "qwen3-8b-instruct",
-      resolved_model: "mlx:qwen3-8b-instruct",
-      latency_ms: 842,
-      ttft_ms: 118,
-      prompt_tokens: 420,
-      completion_tokens: 150,
-      tokens_per_sec: 48.2,
-      stream: true,
-      error: null,
-      headers: {
-        "content-type": "application/json",
-        "user-agent": "OpenAI/Python 1.65.0",
-        "x-request-id": "req_0196a1c8",
-      },
-      request_body: null,
-      response_body: null,
-      truncated: false,
-    },
-    {
-      id: "gw_demo_4",
-      timestamp: "2026-04-20T14:22:51.084Z",
-      protocol: "anthropic",
-      method: "POST",
-      path: "/v1/messages",
-      status: 401,
-      requested_model: "claude-3-5-sonnet",
-      resolved_model: null,
-      latency_ms: 14,
-      ttft_ms: null,
-      prompt_tokens: null,
-      completion_tokens: null,
-      tokens_per_sec: null,
-      stream: false,
-      error: "Unauthorized: invalid or missing API token",
-      headers: {
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-        "user-agent": "Anthropic/JS 0.39.0",
-      },
-      request_body: null,
-      response_body: null,
-      truncated: false,
-    },
-    {
-      id: "gw_demo_3",
-      timestamp: "2026-04-20T14:21:18.410Z",
-      protocol: "openai",
-      method: "POST",
-      path: "/v1/embeddings",
-      status: 200,
-      requested_model: "nomic-embed-text",
-      resolved_model: "ollama:nomic-embed-text",
-      latency_ms: 112,
-      ttft_ms: null,
-      prompt_tokens: 85,
-      completion_tokens: 0,
-      tokens_per_sec: null,
-      stream: false,
-      error: null,
-      headers: {
-        "content-type": "application/json",
-        "user-agent": "curl/8.7.1",
-      },
-      request_body: null,
-      response_body: null,
-      truncated: false,
-    },
-    {
-      id: "gw_demo_2",
-      timestamp: "2026-04-20T14:19:44.902Z",
-      protocol: "audio",
-      method: "POST",
-      path: "/v1/audio/speech",
-      status: 200,
-      requested_model: "kokoro-tts",
-      resolved_model: "local:kokoro-tts",
-      latency_ms: 1420,
-      ttft_ms: null,
-      prompt_tokens: null,
-      completion_tokens: null,
-      tokens_per_sec: null,
-      stream: false,
-      error: null,
-      headers: {
-        "content-type": "application/json",
-        "user-agent": "OpenAI/JS 4.82.0",
-      },
-      request_body: null,
-      response_body: null,
-      truncated: false,
-    },
-    {
-      id: "gw_demo_1",
-      timestamp: "2026-04-20T14:18:10.220Z",
-      protocol: "openai",
-      method: "GET",
-      path: "/v1/models",
-      status: 200,
-      requested_model: null,
-      resolved_model: null,
-      latency_ms: 4,
-      ttft_ms: null,
-      prompt_tokens: null,
-      completion_tokens: null,
-      tokens_per_sec: null,
-      stream: false,
-      error: null,
-      headers: {
-        accept: "application/json",
-        "user-agent": "Cursor/0.46",
-      },
-      request_body: null,
-      response_body: null,
-      truncated: false,
-    },
-  ];
-  private gatewayLogCapture = false;
-  private gatewayLogListeners = new Set<(entry: GatewayLogEntry) => void>();
-
-  async gatewayLogs(): Promise<GatewayLogSnapshot> {
-    if (this.secretScope === "device") {
-      throw new ApiError(403, "Gateway logs require full owner scope");
-    }
-    return {
-      entries: structuredClone(this.gatewayLogEntries),
-      capture_payloads: this.gatewayLogCapture,
-      capacity: 500,
-    };
-  }
-
-  async clearGatewayLogs(): Promise<{ cleared: number }> {
-    if (this.secretScope === "device") {
-      throw new ApiError(403, "Gateway logs require full owner scope");
-    }
-    const cleared = this.gatewayLogEntries.length;
-    this.gatewayLogEntries = [];
-    return { cleared };
-  }
-
-  async setGatewayLogCapture(enabled: boolean): Promise<{ capture_payloads: boolean }> {
-    if (this.secretScope === "device") {
-      throw new ApiError(403, "Gateway logs require full owner scope");
-    }
-    this.gatewayLogCapture = enabled;
-    return { capture_payloads: this.gatewayLogCapture };
-  }
-
-  subscribeGatewayLogs(onEntry: (entry: GatewayLogEntry) => void, onStatus?: (connected: boolean) => void) {
-    if (this.secretScope === "device") {
-      onStatus?.(false);
-      return () => {};
-    }
-    this.gatewayLogListeners.add(onEntry);
-    onStatus?.(true);
-    return () => {
-      this.gatewayLogListeners.delete(onEntry);
-      onStatus?.(false);
-    };
-  }
-
-  /** Pushes a synthetic gateway log entry to active subscribers (used in tests and demo flows). */
-  emitGatewayLog(entry: GatewayLogEntry) {
-    if (this.secretScope === "device") return;
-    this.gatewayLogEntries = [entry, ...this.gatewayLogEntries].slice(0, 500);
-    for (const fn of this.gatewayLogListeners) {
-      fn(structuredClone(entry));
-    }
   }
 }

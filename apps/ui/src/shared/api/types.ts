@@ -164,6 +164,13 @@ export interface ApiTokenCreate {
   expires_in_days?: number;
   scopes?: string[];
 }
+/** A certificate that is chosen but not served until the restart. */
+export interface TlsPending {
+  fingerprint: string;
+  fingerprint_of: "ca" | "certificate";
+  names: string[];
+  expires_at?: string;
+}
 export interface TlsStatus {
   mode: "off" | "self_signed" | "files";
   active: boolean;
@@ -174,7 +181,10 @@ export interface TlsStatus {
   fingerprint_of?: "ca" | "certificate";
   names: string[];
   expires_at?: string;
+  /** The certificate of the saved setting, while the listener still serves another one (the fields above). */
+  pending?: TlsPending;
   error?: string;
+  /** The CA of the saved setting can be downloaded: with `pending`, its fingerprint is the one in there. */
   ca_available: boolean;
   /** Plain HTTP beyond this computer. */
   warning: boolean;
@@ -349,6 +359,13 @@ export interface RuntimeInfo {
   homepage?: string;
   /** Format of the LoRA adapters a profile can name (`gguf` file, `mlx`/`peft` folder); missing: the runtime cannot load them. */
   adapter_format?: "gguf" | "mlx" | "peft";
+  /** What is sent to this runtime leaves the device. Missing: a server that does not say it. */
+  is_external?: boolean;
+  /**
+   * Masking really applied to what leaves the device; only for an external runtime. `unknown` is not from the server: a
+   * setting that decides it was written and the runtimes have not been read again yet (`shared/query/runtimes.ts`).
+   */
+  cloud_masking?: "mask" | "strict" | "off" | "unknown";
 }
 
 /** What installing a runtime takes here (GET /api/runtimes/:id/install-plan). */
@@ -736,6 +753,8 @@ export interface InferenceParams {
   cache_type?: string;
   /** Per-profile CPU thread count override. */
   threads?: number;
+  /** Profile the run continues on when this one fails. */
+  fallback_profile_id?: string;
 }
 
 /** A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT. */
@@ -1488,6 +1507,13 @@ export const CLOUD_NOTICE_MESSAGE = "aiw.cloud_notice";
  * matching `aiw.privacy`). Part of the history, never of the model's context (api.rs `PRIVACY_NOTICE_MESSAGE`).
  */
 export const PRIVACY_NOTICE_MESSAGE = "aiw.privacy";
+
+/**
+ * `name` of a stored `system` audit message recording a cloud token budget fallback notice (`content` is JSON
+ * with used, limit, role, fallback, optional message). Part of the history, never of the model's context
+ * (api.rs `CLOUD_BUDGET_NOTICE_MESSAGE`).
+ */
+export const CLOUD_BUDGET_NOTICE_MESSAGE = "aiw.cloud_budget";
 
 export interface ChatMessage {
   id: string;
@@ -2656,6 +2682,12 @@ export type WorkspaceTopic =
   | "proposals"
   | "tasks"
   | "update"
+  | "audit"
+  | "contexts"
+  | "mesh"
+  | "memories"
+  | "kb"
+  | "train"
   | "*";
 
 export interface WorkspaceEvent {
@@ -2691,36 +2723,4 @@ export interface HarnessRefInfo {
 export interface HarnessVersionFiles {
   n: number;
   files: Record<string, string>;
-}
-
-// ---- Gateway live request logs (crates/aiw-server/src/gateway_logs.rs)
-
-export type GatewayProtocol = "openai" | "anthropic" | "audio";
-
-export interface GatewayLogEntry {
-  id: string;
-  timestamp: string;
-  protocol: GatewayProtocol;
-  method: string;
-  path: string;
-  status: number;
-  requested_model?: string | null;
-  resolved_model?: string | null;
-  latency_ms: number;
-  ttft_ms?: number | null;
-  prompt_tokens?: number | null;
-  completion_tokens?: number | null;
-  tokens_per_sec?: number | null;
-  stream: boolean;
-  error?: string | null;
-  headers: Record<string, string>;
-  request_body?: string | null;
-  response_body?: string | null;
-  truncated?: boolean;
-}
-
-export interface GatewayLogSnapshot {
-  entries: GatewayLogEntry[];
-  capture_payloads: boolean;
-  capacity: number;
 }
