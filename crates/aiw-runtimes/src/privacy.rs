@@ -1687,7 +1687,8 @@ mod tests {
     /// tries to mask them, so none of them may pass.
     #[test]
     fn masks_every_secret_the_message_box_warns_about() {
-        let file: Value = serde_json::from_str(include_str!("../../aiw-core/src/redaction_samples.json")).unwrap();
+        let file: Value =
+            serde_json::from_str(include_str!("../../../apps/ui/src/features/chat/model/secret-samples.contract.json")).unwrap();
         let samples = file["samples"].as_array().unwrap();
         assert!(!samples.is_empty());
         for strict in [false, true] {

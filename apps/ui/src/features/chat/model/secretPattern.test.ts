@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import shared from "../../../../../../crates/aiw-core/src/redaction_samples.json";
+import shared from "./secret-samples.contract.json";
 import { looksLikeSecret, SECRET_PATTERNS } from "./secretPattern";
 
 // Obviously fake values, built from parts so that no scanner takes them for real credentials.

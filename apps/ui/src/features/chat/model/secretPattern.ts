@@ -1,6 +1,6 @@
 // Whether what is being typed looks like a secret (a key, a token, a private key). When the text goes to a cloud model with
 // masking on, the warning says that the engine tries to mask it: every shape here has to be masked by the engine too
-// (crates/aiw-core/src/redaction.rs). A new one goes in both lists and in crates/aiw-core/src/redaction_samples.json, which the
+// (crates/aiw-core/src/redaction.rs). A new one goes in both lists and in secret-samples.contract.json, which the
 // tests of both read. It is only a warning in the message box; nothing is blocked and nothing is stored here.
 //
 // The engine masks a little more, on purpose: `Basic …` headers and shorter `Bearer …` ones, which here would raise a false

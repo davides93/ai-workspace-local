@@ -38,7 +38,7 @@ pub fn patterns() -> &'static CredentialPatterns {
         pem_key: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)")
             .expect("static pem regex"),
         // ASCII word boundaries, and none where a token can be glued to other text or end with `-`: what the message box of
-        // the UI warns about (`secretPattern.ts`) has to be masked here. Samples of both: `redaction_samples.json`.
+        // the UI warns about (`secretPattern.ts`) has to be masked here. Samples of both: `secret-samples.contract.json`.
         credentials: [
             r"(?:(?-u:\b)|_)sk-[A-Za-z0-9_\-]{16,}",
             r"(?-u:\b)hf_[A-Za-z0-9]{20,}",
