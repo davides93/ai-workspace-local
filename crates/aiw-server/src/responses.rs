@@ -6,7 +6,10 @@
 //! / [`ChatDelta`] pipeline, streams ordered `response.*` SSE events, and persists completed
 //! responses in local SQLite storage unless `store: false`.
 
-use crate::extract::{Json, Path};
+use crate::extract::{ApiRejection, Json, Path, RequestStarted};
+use crate::gateway_logs::{
+    capture_if_enabled, compute_tokens_per_sec, sanitize_headers, GatewayLogEntry, GatewayLogStore, GatewayProtocol, StreamTracker,
+};
 use crate::{ApiError, AppState, AuthContext};
 use aiw_core::Error;
 use aiw_engine::oai_responses::StoredResponse;
@@ -17,12 +20,14 @@ use aiw_runtimes::{
     ThinkingRequest, ToolSpec,
 };
 use axum::extract::State;
+use axum::http::{HeaderMap, Uri};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 use futures::StreamExt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 /// Parsed fields of a `POST /v1/responses` request.
@@ -848,32 +853,50 @@ fn async_stream_events(
     enc: StreamEncoder,
     engine: Engine,
     history_messages: Vec<Msg>,
+    tracker: StreamTracker,
 ) -> impl futures::Stream<Item = Result<Event, std::convert::Infallible>> + Send {
     let to_ev = |(name, data): (String, Value)| Ok(Event::default().event(name).data(data.to_string()));
     let head = futures::stream::iter(first.into_iter().map(to_ev));
-    let body = futures::stream::unfold((stream, enc, Some(history_messages), false), move |(mut stream, mut enc, mut history, done)| {
-        let engine = engine.clone();
-        async move {
-            if done {
-                return None;
-            }
-            match stream.next().await {
-                Some(Ok(d)) => Some((enc.push(d), (stream, enc, history, false))),
-                Some(Err(e)) => {
-                    let evs = enc.fail(&e.to_string());
-                    Some((evs, (stream, enc, history, true)))
+    let body = futures::stream::unfold(
+        (stream, enc, Some(history_messages), tracker, false),
+        move |(mut stream, mut enc, mut history, mut tracker, done)| {
+            let engine = engine.clone();
+            async move {
+                if done {
+                    return None;
                 }
-                None => {
-                    let mut fin = enc.finish();
-                    if let Some(hist) = history.take() {
-                        persist_if_enabled(&engine, &enc.meta, hist, fin.assistant_msg, fin.output, &mut fin.response);
+                match stream.next().await {
+                    Some(Ok(d)) => {
+                        match &d {
+                            ChatDelta::Text(t) | ChatDelta::Reasoning(t) => tracker.text(t),
+                            ChatDelta::ToolCall { .. } => tracker.mark_first_token(),
+                            ChatDelta::Usage(u) => {
+                                tracker.prompt_tokens = Some(u.prompt_tokens);
+                                tracker.completion_tokens = Some(u.completion_tokens);
+                            }
+                            ChatDelta::Done { .. } => {}
+                        }
+                        Some((enc.push(d), (stream, enc, history, tracker, false)))
                     }
-                    fin.events.push(enc.terminal(&fin.response));
-                    Some((fin.events, (stream, enc, history, true)))
+                    Some(Err(e)) => {
+                        tracker.error = Some(e.to_string());
+                        tracker.finish();
+                        let evs = enc.fail(&e.to_string());
+                        Some((evs, (stream, enc, history, tracker, true)))
+                    }
+                    None => {
+                        let mut fin = enc.finish();
+                        if let Some(hist) = history.take() {
+                            persist_if_enabled(&engine, &enc.meta, hist, fin.assistant_msg, fin.output, &mut fin.response);
+                        }
+                        fin.events.push(enc.terminal(&fin.response));
+                        tracker.finish();
+                        Some((fin.events, (stream, enc, history, tracker, true)))
+                    }
                 }
             }
-        }
-    })
+        },
+    )
     .flat_map(move |v| futures::stream::iter(v.into_iter().map(to_ev)));
     head.chain(body)
 }
@@ -897,17 +920,90 @@ fn visible_owner(ctx: &AuthContext) -> Option<&str> {
     (!ctx.full).then(|| caller_id(ctx))
 }
 
+/// The live log entry of a request, still without its outcome.
+fn log_entry(method: &str, path: &str, headers: &HeaderMap) -> GatewayLogEntry {
+    GatewayLogEntry {
+        id: aiw_core::ids::new_id("gwlog"),
+        timestamp: jiff::Timestamp::now().to_string(),
+        protocol: GatewayProtocol::Openai,
+        method: method.into(),
+        path: path.into(),
+        status: 200,
+        requested_model: None,
+        resolved_model: None,
+        latency_ms: 0,
+        ttft_ms: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+        tokens_per_sec: None,
+        stream: false,
+        error: None,
+        headers: sanitize_headers(headers),
+        request_body: None,
+        response_body: None,
+        truncated: false,
+    }
+}
+
+/// Logs a request that has been answered in one piece and turns its result into the response.
+fn log_and_answer(logs: &GatewayLogStore, mut entry: GatewayLogEntry, started: Instant, result: Result<Value, ApiError>) -> Response {
+    entry.latency_ms = started.elapsed().as_millis() as u64;
+    entry.tokens_per_sec = compute_tokens_per_sec(entry.completion_tokens, entry.latency_ms);
+    match &result {
+        Ok(body) => entry.response_body = capture_if_enabled(logs, body),
+        Err(e) => {
+            entry.status = e.error.status();
+            entry.error = Some(e.error.to_string());
+        }
+    }
+    logs.push(started, entry);
+    result.map(Json).into_response()
+}
+
+fn log_and_refuse(logs: &GatewayLogStore, mut entry: GatewayLogEntry, started: Instant, rejection: ApiRejection) -> Response {
+    entry.latency_ms = started.elapsed().as_millis() as u64;
+    entry.status = rejection.status().as_u16();
+    entry.error = Some(rejection.message().to_string());
+    logs.push(started, entry);
+    rejection.into_response()
+}
+
+enum Answer {
+    Whole(Value),
+    /// Its [`StreamTracker`] logs it.
+    Stream(Response),
+}
+
 /// `POST /v1/responses`
 pub(crate) async fn create(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthContext>,
-    Json(body): Json<Value>,
-) -> Result<Response, ApiError> {
+    RequestStarted(started): RequestStarted,
+    headers: HeaderMap,
+    body: Result<Json<Value>, ApiRejection>,
+) -> Response {
+    let mut entry = log_entry("POST", "/v1/responses", &headers);
+    let body = match body {
+        Ok(Json(body)) => body,
+        Err(e) => return log_and_refuse(&s.gateway_logs, entry, started, e),
+    };
+    entry.request_body = capture_if_enabled(&s.gateway_logs, &body);
+    entry.requested_model = body["model"].as_str().filter(|m| !m.is_empty()).map(String::from);
+    entry.stream = body["stream"].as_bool().unwrap_or(false);
+    match answer(&s, &ctx, &body, started, &mut entry).await {
+        Ok(Answer::Stream(response)) => response,
+        Ok(Answer::Whole(body)) => log_and_answer(&s.gateway_logs, entry, started, Ok(body)),
+        Err(e) => log_and_answer(&s.gateway_logs, entry, started, Err(e)),
+    }
+}
+
+/// Runs the request; `entry` gets what the live log shows of it.
+async fn answer(s: &AppState, ctx: &AuthContext, body: &Value, started: Instant, entry: &mut GatewayLogEntry) -> Result<Answer, ApiError> {
     let prior_messages = if let Some(prev_id) = body.get("previous_response_id").and_then(Value::as_str).filter(|id| !id.trim().is_empty())
     {
         let prev = s
             .engine
-            .get_oai_response(prev_id, visible_owner(&ctx))?
+            .get_oai_response(prev_id, visible_owner(ctx))?
             .ok_or_else(|| Error::NotFound(format!("risposta precedente '{prev_id}' non trovata")))?;
         prev.messages
     } else {
@@ -916,13 +1012,14 @@ pub(crate) async fn create(
 
     let requested = body.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
     let (backend, resolved_model) = s.engine.gateway_backend(&requested).await?;
-    let parsed = to_chat_request(&body, &resolved_model, prior_messages)?;
+    entry.resolved_model = Some(resolved_model.clone()).filter(|m| !m.is_empty());
+    let parsed = to_chat_request(body, &resolved_model, prior_messages)?;
     let shown_model = if requested.is_empty() { resolved_model } else { requested };
     let estimated_in = estimate_input_tokens(&parsed.chat.messages);
 
     let meta = ResponseMeta {
         id: aiw_core::ids::new_id("resp"),
-        owner: caller_id(&ctx).to_string(),
+        owner: caller_id(ctx).to_string(),
         model: shown_model,
         created_at: aiw_core::datetime::unix_seconds(jiff::Timestamp::now()),
         instructions: parsed.instructions,
@@ -943,8 +1040,17 @@ pub(crate) async fn create(
     if parsed.stream {
         let mut enc = StreamEncoder::new(meta, estimated_in);
         let first = enc.start();
-        let events = async_stream_events(first, stream, enc, s.engine.clone(), parsed.history_messages);
-        return Ok(Sse::new(events).keep_alive(KeepAlive::default()).into_response());
+        let tracker = StreamTracker::new(
+            &s.gateway_logs,
+            "/v1/responses",
+            started,
+            std::mem::take(&mut entry.headers),
+            entry.requested_model.take(),
+            entry.resolved_model.take(),
+            entry.request_body.take(),
+        );
+        let events = async_stream_events(first, stream, enc, s.engine.clone(), parsed.history_messages, tracker);
+        return Ok(Answer::Stream(Sse::new(events).keep_alive(KeepAlive::default()).into_response()));
     }
 
     // Non-streaming: accumulate deltas.
@@ -956,7 +1062,11 @@ pub(crate) async fn create(
     let mut finish_reason: Option<String> = None;
 
     while let Some(delta) = stream.next().await {
-        match delta? {
+        let delta = delta?;
+        if entry.ttft_ms.is_none() && !matches!(delta, ChatDelta::Usage(_) | ChatDelta::Done { .. }) {
+            entry.ttft_ms = Some(started.elapsed().as_millis() as u64);
+        }
+        match delta {
             ChatDelta::Text(t) => text.push_str(&t),
             ChatDelta::Reasoning(r) => reasoning.push_str(&r),
             ChatDelta::ToolCall { index, id, name, arguments } => {
@@ -974,6 +1084,8 @@ pub(crate) async fn create(
                     usage_in = u.prompt_tokens;
                 }
                 usage_out = u.completion_tokens;
+                entry.prompt_tokens = Some(u.prompt_tokens);
+                entry.completion_tokens = Some(u.completion_tokens);
             }
             ChatDelta::Done { finish_reason: fr } => finish_reason = fr,
         }
@@ -1017,30 +1129,51 @@ pub(crate) async fn create(
     let assistant_msg = assistant_msg_from_output(&text, &saved_calls);
     persist_if_enabled(&s.engine, &meta, parsed.history_messages, assistant_msg, output, &mut response);
 
-    Ok(Json(response).into_response())
+    Ok(Answer::Whole(response))
 }
 
 /// `GET /v1/responses/{id}`
 pub(crate) async fn get(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthContext>,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
-    let rec =
-        s.engine.get_oai_response(&id, visible_owner(&ctx))?.ok_or_else(|| Error::NotFound(format!("risposta '{id}' non trovata")))?;
-    Ok(Json(rec.response))
+    RequestStarted(started): RequestStarted,
+    uri: Uri,
+    headers: HeaderMap,
+    id: Result<Path<String>, ApiRejection>,
+) -> Response {
+    let entry = log_entry("GET", uri.path(), &headers);
+    let id = match id {
+        Ok(Path(id)) => id,
+        Err(e) => return log_and_refuse(&s.gateway_logs, entry, started, e),
+    };
+    let found = s.engine.get_oai_response(&id, visible_owner(&ctx)).and_then(|rec| rec.ok_or_else(|| not_found(&id)));
+    log_and_answer(&s.gateway_logs, entry, started, found.map(|rec| rec.response).map_err(ApiError::from))
 }
 
 /// `DELETE /v1/responses/{id}`
 pub(crate) async fn delete(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthContext>,
-    Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
-    if !s.engine.delete_oai_response(&id, visible_owner(&ctx))? {
-        return Err(ApiError::new(Error::NotFound(format!("risposta '{id}' non trovata"))));
-    }
-    Ok(Json(json!({"id": id, "object": "response", "deleted": true})))
+    RequestStarted(started): RequestStarted,
+    uri: Uri,
+    headers: HeaderMap,
+    id: Result<Path<String>, ApiRejection>,
+) -> Response {
+    let entry = log_entry("DELETE", uri.path(), &headers);
+    let id = match id {
+        Ok(Path(id)) => id,
+        Err(e) => return log_and_refuse(&s.gateway_logs, entry, started, e),
+    };
+    let deleted = match s.engine.delete_oai_response(&id, visible_owner(&ctx)) {
+        Ok(true) => Ok(json!({"id": id, "object": "response", "deleted": true})),
+        Ok(false) => Err(not_found(&id).into()),
+        Err(e) => Err(e.into()),
+    };
+    log_and_answer(&s.gateway_logs, entry, started, deleted)
+}
+
+fn not_found(id: &str) -> Error {
+    Error::NotFound(format!("risposta '{id}' non trovata"))
 }
 
 #[cfg(test)]

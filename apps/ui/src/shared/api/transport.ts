@@ -64,6 +64,8 @@ import type {
   Feedback,
   FoldersAdded,
   FoldersInfo,
+  GatewayLogEntry,
+  GatewayLogSnapshot,
   HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
@@ -520,6 +522,22 @@ export interface Transport {
   subscribeWorkspaceEvents?(
     onEvent: (event: WorkspaceEvent) => void,
     onStatus?: (connected: boolean) => void,
+  ): () => void;
+
+  /** Snapshot of the in-memory `/v1/*` gateway request ring buffer (`GET /api/gateway/logs`). */
+  gatewayLogs(): Promise<GatewayLogSnapshot>;
+  /** Clears the in-memory `/v1/*` gateway request ring buffer (`DELETE /api/gateway/logs`). */
+  clearGatewayLogs(): Promise<{ cleared: number }>;
+  /** Enables or disables in-memory request/response body capture for the active session (`PUT /api/gateway/logs/capture`). */
+  setGatewayLogCapture(enabled: boolean): Promise<{ capture_payloads: boolean }>;
+  /**
+   * Live SSE stream of `/v1/*` gateway request entries (`GET /api/gateway/logs/stream`).
+   * `onLagged`: the server skipped entries for this reader, take the snapshot again.
+   */
+  subscribeGatewayLogs?(
+    onEntry: (entry: GatewayLogEntry) => void,
+    onStatus?: (connected: boolean) => void,
+    onLagged?: () => void,
   ): () => void;
   activeRun(sessionId: string): Promise<string | null>;
   /** The screenshots tools took in a session's runs (oldest first), to show them again after a reload. 404 when the session is gone. */
