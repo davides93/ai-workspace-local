@@ -91,8 +91,9 @@ describe("Web search fail-closed privacy lock and branch preservation in ChatVie
 
     // Simple mode: Composer globe button disabled + ConversationOptions shows locked off & local_only privacy notice.
     const { user, unmount } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
-    const globe = await screen.findByRole("button", { name: "Ricerca web" });
+    const globe = await screen.findByRole("button", { name: "Ricerca web: Spenta" });
     expect(globe).toBeDisabled();
+    expect(globe).not.toHaveAttribute("aria-pressed");
     expect(globe).toHaveAttribute("title", "Ricerca web disattivata in modalità «Solo locale».");
 
     const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
@@ -119,8 +120,9 @@ describe("Web search fail-closed privacy lock and branch preservation in ChatVie
     await api.setConfig("global", "privacy.cloud_masking_mode", "strict");
 
     const { user, unmount } = await renderApp({ route: "/chat/ses_pdf", mode: "simple", api });
-    const globe = await screen.findByRole("button", { name: "Ricerca web" });
+    const globe = await screen.findByRole("button", { name: "Ricerca web: Spenta" });
     expect(globe).toBeDisabled();
+    expect(globe).not.toHaveAttribute("aria-pressed");
     expect(globe).toHaveAttribute("title", "Ricerca web disattivata in modalità privacy «Rigorosa».");
 
     const meta = screen.getByRole("list", { name: "Come lavora questa sessione" });
