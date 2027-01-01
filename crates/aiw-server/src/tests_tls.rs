@@ -3,6 +3,7 @@
 use super::tests_security::{fixture, req, send, LAN};
 use super::*;
 use aiw_core::tlspin;
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -162,4 +163,53 @@ async fn the_fingerprint_can_be_read_before_the_restart_that_activates_tls() {
     let s = e.tls_status();
     assert_eq!((s.active, s.fingerprint_of.as_deref()), (false, Some("certificate")));
     assert_eq!(s.fingerprint, e.tls_material().unwrap().map(|m| tlspin::display_fingerprint(&m.fingerprint)));
+}
+
+#[tokio::test]
+async fn changing_certificate_shows_each_fingerprint_with_its_own_certificate_until_the_restart() {
+    let (app, e, _d, _w) = fixture(vec![]).await;
+    let bearer = format!("Bearer {}", e.token());
+    let read = |path: &'static str| send(&app, req("GET", path, None, &[("authorization", bearer.as_str())], None));
+    // The person's own certificate (any valid pair: here one made by another authority) is being served.
+    let other = tempfile::tempdir().unwrap();
+    let (cert, key) = (other.path().join("mine.pem"), other.path().join("mine.key"));
+    let theirs = aiw_engine::tls::ensure_self_signed(&other.path().join("tls"), &["localhost".into()], jiff::Timestamp::now()).unwrap();
+    std::fs::write(&cert, &theirs.chain_pem).unwrap();
+    std::fs::write(&key, &theirs.key_pem).unwrap();
+    e.set_config("global", "server.tls.cert_file", json!(cert.to_string_lossy())).unwrap();
+    e.set_config("global", "server.tls.key_file", json!(key.to_string_lossy())).unwrap();
+    e.set_config("global", "server.tls", json!("files")).unwrap();
+    let mine = e.tls_material().unwrap().unwrap();
+    e.tls_listener_started(true, 7777, Some(&mine));
+    let (_, _, v) = read("/api/tls").await;
+    assert!(v.get("pending").is_none() && v["ca_available"] == false, "{v}");
+
+    // `self_signed` is saved: the listener still serves the first certificate, the CA to download is the next one.
+    e.set_config("global", "server.tls", json!("self_signed")).unwrap();
+    let (_, _, v) = read("/api/tls").await;
+    assert_eq!((v["active"].as_bool(), v["ca_available"].as_bool()), (Some(true), Some(true)), "{v}");
+    assert_eq!(
+        (v["fingerprint"].as_str(), v["fingerprint_of"].as_str()),
+        (Some(&*tlspin::display_fingerprint(&mine.fingerprint)), Some("certificate"))
+    );
+    assert_eq!(e.tls_fingerprint().as_deref(), Some(mine.fingerprint.as_str()), "a pairing pins what is served now");
+    let next = &v["pending"];
+    assert_eq!(next["fingerprint_of"], "ca");
+    let (_, _, ca) = read("/api/tls/ca").await;
+    let der = CertificateDer::from_pem_slice(ca["pem"].as_str().unwrap().as_bytes()).unwrap();
+    let downloaded = tlspin::display_fingerprint(&tlspin::fingerprint_hex(&der));
+    assert_eq!(next["fingerprint"].as_str(), Some(downloaded.as_str()), "the fingerprint shown for the download is the one of that file");
+
+    // After the restart there is one certificate again.
+    let made = e.tls_material().unwrap().unwrap();
+    e.tls_listener_started(true, 7777, Some(&made));
+    let (_, _, v) = read("/api/tls").await;
+    assert_eq!(v["fingerprint"], next["fingerprint"]);
+    assert!(v.get("pending").is_none(), "{v}");
+
+    // And back: the CA is in use, and no longer offered since the saved setting does not serve it.
+    e.set_config("global", "server.tls", json!("files")).unwrap();
+    let s = e.tls_status();
+    assert_eq!((s.fingerprint_of.as_deref(), s.ca_available), (Some("ca"), false));
+    assert_eq!(s.pending.unwrap().fingerprint, tlspin::display_fingerprint(&mine.fingerprint));
 }

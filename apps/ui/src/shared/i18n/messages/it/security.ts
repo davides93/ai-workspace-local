@@ -254,6 +254,10 @@ export const securityIt = {
   "security.spenta_http": "spenta (HTTP)",
   "security.scelta_ma_non_ancora_attiva": "scelta, ma non ancora attiva: riavvia il servizio",
   "security.tolta_ma_ancora_attiva": "tolta, ma ancora attiva: riavvia il servizio",
+  "security.in_uso_adesso": "in uso adesso",
+  "security.dopo_il_riavvio": "dopo il riavvio",
+  "security.certificato_cambiato_riavvia":
+    "Hai scelto un altro certificato, ma è ancora in uso quello di prima: riavvia il servizio. Dopo il riavvio i dispositivi già accoppiati vanno accoppiati di nuovo.",
   "security.modalita_di_approvazione": "Modalità di approvazione",
   "security.domini_consentiti_a_web_e": "Domini consentiti a web e browser",
   "security.questo_dispositivo_2": "Questo dispositivo",

@@ -212,10 +212,11 @@ async fn v1_requests_stream_live_entries_with_metrics_and_clear() {
     let (st, _, snap) = send(&app, req("GET", "/api/gateway/logs", None, &[], None)).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(snap["capture_payloads"], false);
+    assert_eq!(snap["capacity"], 500);
     assert_eq!(snap["entries"].as_array().unwrap().len(), 5);
 
-    let (st, _, _) = send(&app, req("DELETE", "/api/gateway/logs", None, &[], None)).await;
-    assert_eq!(st, StatusCode::OK);
+    let (st, _, v) = send(&app, req("DELETE", "/api/gateway/logs", None, &[], None)).await;
+    assert_eq!((st, &v), (StatusCode::OK, &json!({ "cleared": 5 })));
     let (_, _, snap2) = send(&app, req("GET", "/api/gateway/logs", None, &[], None)).await;
     assert_eq!(snap2["entries"].as_array().unwrap().len(), 0);
 }
@@ -443,6 +444,40 @@ async fn a_client_that_hangs_up_is_logged_as_disconnected() {
     stream_and_hang_up(&app, "/v1/chat/completions", 3).await;
     let last = entries(&app).await.pop().unwrap();
     assert!(last["status"] == 200 && last.get("error").is_none(), "{last}");
+}
+
+/// Turning capture off while an answer is still streaming forgets that exchange for good: turning it on again before the
+/// end does not bring it back, in the log or to who is watching it live.
+#[tokio::test]
+async fn a_stream_running_while_capture_is_turned_off_and_on_again_is_not_captured() {
+    let (app, e, _d, _w) = fixture(vec![]).await;
+    e.register_native_runtime("llama-embedded", Arc::new(FakeRuntime(Some(vec![ChatDelta::Text("risposta segreta".into())]))));
+    let live = tower::ServiceExt::oneshot(app.clone(), req("GET", "/api/gateway/logs/stream", None, &[], None)).await.unwrap();
+    let mut live = live.into_body();
+    let body = json!({ "model": "default", "max_tokens": 9, "stream": true, "messages": [{ "role": "user", "content": PROMPT }] });
+    let secret = |v: &Value| v.to_string().contains("segret");
+    let input = json!({ "model": "default", "input": PROMPT, "stream": true });
+    for (path, frames, body) in [("/v1/chat/completions", 2, &body), ("/v1/messages", 3, &body), ("/v1/responses", 5, &input)] {
+        for interrupted in [false, true] {
+            set_capture(&app, true).await;
+            let r = req("POST", path, Some(LOOPBACK), &[("host", "127.0.0.1:7777")], Some(body.clone()));
+            let mut answer = tower::ServiceExt::oneshot(app.clone(), r).await.unwrap().into_body();
+            for _ in 0..frames {
+                tokio::time::timeout(Duration::from_secs(5), answer.frame()).await.unwrap().unwrap().unwrap();
+            }
+            if interrupted {
+                set_capture(&app, false).await;
+                set_capture(&app, true).await;
+            }
+            drop(answer);
+            let logged = entries(&app).await.pop().unwrap();
+            let sent = read_entries_until(&mut live, |evs| !evs.is_empty()).await.pop().unwrap();
+            for entry in [logged, sent] {
+                assert_eq!(entry["path"], path);
+                assert_eq!(secret(&entry), !interrupted, "{entry}");
+            }
+        }
+    }
 }
 
 fn outcome(entry: &Value) -> (&str, &str, u64) {

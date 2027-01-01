@@ -13,7 +13,7 @@
 //! data folder; the data export and trace export only write what they select).
 
 use crate::Engine;
-use aiw_core::api::TlsStatus;
+use aiw_core::api::{TlsPending, TlsStatus};
 use aiw_core::tlspin::{display_fingerprint, fingerprint_hex};
 use aiw_core::{Error, Result};
 use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, SanType};
@@ -381,8 +381,7 @@ impl Engine {
         let cfg = self.config().effective;
         let lan = if n.port != 0 || n.active { n.lan } else { cfg.get("server.lan").and_then(|v| v.as_bool()).unwrap_or(false) };
         let port = if n.port != 0 { n.port } else { cfg.get("server.port").and_then(|v| v.as_u64()).unwrap_or(7777) as u16 };
-        // Not serving TLS in this process (the desktop app over IPC, a CLI command, a service not
-        // restarted yet): show what is on disk.
+        // What the saved setting would serve, from the files on disk.
         let from_disk = || match mode {
             TlsMode::Off => None,
             TlsMode::SelfSigned => {
@@ -394,7 +393,20 @@ impl Engine {
                 Some((m.fingerprint, m.fingerprint_of, m.names, m.expires_at))
             }
         };
-        let material = n.material.clone().or_else(from_disk);
+        let saved = from_disk();
+        // Another certificate is in use until the restart: both are shown, each with its own fingerprint.
+        let pending = match (&n.material, &saved) {
+            (Some(now), Some(next)) if now.0 != next.0 => Some(TlsPending {
+                fingerprint: display_fingerprint(&next.0),
+                fingerprint_of: next.1.into(),
+                names: next.2.clone(),
+                expires_at: Some(next.3.clone()).filter(|e| !e.is_empty()),
+            }),
+            _ => None,
+        };
+        // Not serving TLS in this process (the desktop app over IPC, a CLI command, a service not
+        // restarted yet): show what is on disk.
+        let material = n.material.clone().or(saved);
         let (fingerprint, of, names, expires) = match material {
             Some((f, of, names, exp)) => (Some(display_fingerprint(&f)), Some(of.to_string()), names, Some(exp).filter(|e| !e.is_empty())),
             None => (None, None, vec![], None),
@@ -408,6 +420,7 @@ impl Engine {
             fingerprint_of: of,
             names,
             expires_at: expires,
+            pending,
             error: n.error,
             ca_available: mode == TlsMode::SelfSigned && self.tls_dir().join("ca.pem").exists(),
             warning: lan && !n.active,

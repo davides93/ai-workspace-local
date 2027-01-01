@@ -849,10 +849,11 @@ mod tests {
         .unwrap();
     }
 
+    /// Waits until the group is over and the session is free again: its registration goes away just after the status.
     async fn wait_compare_done(e: &Engine, sid: &str, gid: &str) -> CompareGroup {
         for _ in 0..200 {
             let g = e.0.store.compare_group(sid, gid).unwrap();
-            if g.status != "running" {
+            if g.status != "running" && e.active_compare_for_session(sid).is_none() {
                 return g;
             }
             tokio::time::sleep(Duration::from_millis(15)).await;

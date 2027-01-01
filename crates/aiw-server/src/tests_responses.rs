@@ -395,6 +395,50 @@ async fn a_token_cannot_read_continue_or_delete_the_conversation_of_another() {
     assert_eq!(call("GET", uri, a, None).await.0, 404);
 }
 
+/// Over plain HTTP from the network the owner token is not the person at this computer: knowing the id is not enough.
+#[tokio::test]
+async fn the_owner_token_from_the_network_does_not_reach_local_conversations() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let (app, e, seen) = make_app(data.path(), ws.path(), vec![]).await;
+    let owner = format!("Bearer {}", e.token());
+    let call = |method: &'static str, uri: String, local: bool, auth: bool, body: Option<Value>| {
+        let (app, owner) = (app.clone(), owner.clone());
+        async move {
+            let (from, host) = if local { (LOOPBACK, "127.0.0.1:7777") } else { (LAN, "192.168.1.5:7777") };
+            let mut headers = vec![("host", host)];
+            if auth {
+                headers.push(("authorization", owner.as_str()));
+            }
+            let (st, _, v) = send(&app, req(method, &uri, Some(from), &headers, body)).await;
+            (st.as_u16(), v)
+        }
+    };
+    let create = || "/v1/responses".to_string();
+    let new = |input: &str| Some(json!({"model": "default", "input": input}));
+
+    for auth in [false, true] {
+        let (st, out) = call("POST", create(), true, auth, new("private")).await;
+        assert_eq!(st, 200, "{out}");
+        let id = out["id"].as_str().unwrap();
+        let uri = format!("/v1/responses/{id}");
+        let asked = seen.lock().unwrap().len();
+        assert_eq!(call("GET", uri.clone(), false, true, None).await.0, 404);
+        assert_eq!(call("DELETE", uri.clone(), false, true, None).await.0, 404);
+        let next = json!({"model": "default", "input": "go on", "previous_response_id": id});
+        assert_eq!(call("POST", create(), false, true, Some(next)).await.0, 404);
+        assert_eq!(seen.lock().unwrap().len(), asked, "a refused request never reaches the model");
+        assert_eq!(call("GET", uri, true, auth, None).await.0, 200, "it is still there for the person at this computer");
+    }
+
+    // What it creates from the network it can use again, and so can the person at this computer.
+    let (_, out) = call("POST", create(), false, true, new("from the network")).await;
+    let uri = format!("/v1/responses/{}", out["id"].as_str().unwrap());
+    assert_eq!(call("GET", uri.clone(), true, false, None).await.0, 200);
+    assert_eq!(call("GET", uri.clone(), false, true, None).await.0, 200);
+    assert_eq!(call("DELETE", uri, false, true, None).await.0, 200);
+}
+
 #[tokio::test]
 async fn tools_are_echoed_and_a_truncated_stream_ends_as_incomplete() {
     let data = tempfile::tempdir().unwrap();

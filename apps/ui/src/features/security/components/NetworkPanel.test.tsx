@@ -4,7 +4,7 @@ import { MockTransport } from "../../../shared/api/mock";
 import type { TlsStatus } from "../../../shared/api/types";
 import { setLanguageSetting, t } from "../../../shared/i18n";
 import { setStoredUiMode } from "../../../shared/lib/uiMode";
-import { renderIn, screen, waitFor } from "../../../test-utils/render";
+import { renderIn, screen, waitFor, within } from "../../../test-utils/render";
 import { SecurityView } from "../SecurityView";
 import { NetworkPanel } from "./NetworkPanel";
 
@@ -110,6 +110,54 @@ describe("NetworkPanel when the saved settings and the running listener differ",
     expect(screen.getByText(t("security.spenta_http"))).toBeInTheDocument();
     expect(screen.getByText(t("security.scelta_ma_non_ancora_attiva"))).toBeInTheDocument();
     expect(screen.getByDisplayValue(FINGERPRINT)).toBeInTheDocument();
+  });
+
+  const NEXT = "B0:5D:E9:34";
+  const nextCa = { fingerprint: NEXT, fingerprint_of: "ca" as const, names: ["studio-pc"] };
+  const cert = (fingerprint: string) =>
+    screen.getByDisplayValue(fingerprint).closest<HTMLElement>(".net-cert-section")!;
+
+  it("offers the CA next to its own fingerprint, not next to the certificate still in use", async () => {
+    await renderWith(true, {
+      lan: true,
+      mode: "self_signed",
+      active: true,
+      fingerprint: FINGERPRINT,
+      fingerprint_of: "certificate",
+      ca_available: true,
+      pending: nextCa,
+    });
+    expect(screen.getByText(t("security.certificato_cambiato_riavvia"))).toBeInTheDocument();
+    const download = { name: t("security.scarica_il_certificato") };
+    expect(within(cert(FINGERPRINT)).queryByRole("button", download)).not.toBeInTheDocument();
+    expect(cert(FINGERPRINT)).toHaveTextContent(t("security.in_uso_adesso"));
+    expect(within(cert(NEXT)).getByRole("button", download)).toBeInTheDocument();
+    expect(cert(NEXT)).toHaveTextContent(t("security.dopo_il_riavvio"));
+  });
+
+  it("asks for the restart also when the chosen certificate cannot be read yet", async () => {
+    await renderWith(true, {
+      lan: true,
+      mode: "files",
+      active: true,
+      fingerprint: FINGERPRINT,
+      fingerprint_of: "ca",
+      ca_available: false,
+    });
+    expect(screen.getByText(t("security.certificato_cambiato_riavvia"))).toBeInTheDocument();
+  });
+
+  it("says nothing when the saved certificate is the one in use", async () => {
+    await renderWith(true, {
+      lan: true,
+      mode: "self_signed",
+      active: true,
+      fingerprint: FINGERPRINT,
+      fingerprint_of: "ca",
+      ca_available: true,
+    });
+    expect(screen.queryByText(t("security.certificato_cambiato_riavvia"))).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: t("security.scarica_il_certificato") })).toHaveLength(1);
   });
 });
 

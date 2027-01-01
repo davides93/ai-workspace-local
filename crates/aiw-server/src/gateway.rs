@@ -21,27 +21,30 @@ pub async fn models(State(s): State<AppState>, headers: HeaderMap) -> Json<Value
     let data: Vec<Value> =
         s.engine.gateway_models().into_iter().map(|id| json!({"id": id, "object": "model", "owned_by": "ai-workspace-local"})).collect();
     let body = json!({"object": "list", "data": data});
-    s.gateway_logs.push(GatewayLogEntry {
-        id: aiw_core::ids::new_id("gwlog"),
-        timestamp: jiff::Timestamp::now().to_string(),
-        protocol: GatewayProtocol::Openai,
-        method: "GET".into(),
-        path: "/v1/models".into(),
-        status: StatusCode::OK.as_u16(),
-        requested_model: None,
-        resolved_model: None,
-        latency_ms: started.elapsed().as_millis() as u64,
-        ttft_ms: None,
-        prompt_tokens: None,
-        completion_tokens: None,
-        tokens_per_sec: None,
-        stream: false,
-        error: None,
-        headers: sanitize_headers(&headers),
-        request_body: None,
-        response_body: capture_if_enabled(&s.gateway_logs, &body),
-        truncated: false,
-    });
+    s.gateway_logs.push(
+        started,
+        GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: GatewayProtocol::Openai,
+            method: "GET".into(),
+            path: "/v1/models".into(),
+            status: StatusCode::OK.as_u16(),
+            requested_model: None,
+            resolved_model: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            ttft_ms: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            tokens_per_sec: None,
+            stream: false,
+            error: None,
+            headers: sanitize_headers(&headers),
+            request_body: None,
+            response_body: capture_if_enabled(&s.gateway_logs, &body),
+            truncated: false,
+        },
+    );
     Json(body)
 }
 
@@ -78,27 +81,30 @@ pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw
     let raw = match raw {
         Ok(v) => v,
         Err(e) => {
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/chat/completions".into(),
-                status: e.status().as_u16(),
-                requested_model: None,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: None,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/chat/completions".into(),
+                    status: e.status().as_u16(),
+                    requested_model: None,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: None,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
@@ -109,27 +115,30 @@ pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw
     let b: CompletionBody = match raw.parse() {
         Ok(b) => b,
         Err(e) => {
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/chat/completions".into(),
-                status: e.status().as_u16(),
-                requested_model: req_model_hint,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: stream_hint,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/chat/completions".into(),
+                    status: e.status().as_u16(),
+                    requested_model: req_model_hint,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: stream_hint,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
@@ -137,27 +146,30 @@ pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw
     if let Some(rf) = &b.response_format {
         if let Err(e) = rf.validate() {
             let err = invalid(&e);
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/chat/completions".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: b.stream,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/chat/completions".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: b.stream,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     }
@@ -165,27 +177,30 @@ pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw
         Ok(v) => v,
         Err(e) => {
             let err = ApiError::from(e);
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/chat/completions".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: b.stream,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/chat/completions".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: b.stream,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     };
@@ -210,27 +225,30 @@ pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw
         Ok(st) => st,
         Err(e) => {
             let err = ApiError::from(e);
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/chat/completions".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: b.stream,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/chat/completions".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: b.stream,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     };
@@ -357,27 +375,30 @@ pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw
             Err(e) => {
                 let err = ApiError::from(e);
                 let latency_ms = started.elapsed().as_millis() as u64;
-                s.gateway_logs.push(GatewayLogEntry {
-                    id: aiw_core::ids::new_id("gwlog"),
-                    timestamp: jiff::Timestamp::now().to_string(),
-                    protocol: GatewayProtocol::Openai,
-                    method: "POST".into(),
-                    path: "/v1/chat/completions".into(),
-                    status: err.error.status(),
-                    requested_model,
-                    resolved_model,
-                    latency_ms,
-                    ttft_ms,
-                    prompt_tokens,
-                    completion_tokens,
-                    tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
-                    stream: false,
-                    error: Some(err.error.to_string()),
-                    headers: clean_headers,
-                    request_body: req_preview,
-                    response_body: None,
-                    truncated: false,
-                });
+                s.gateway_logs.push(
+                    started,
+                    GatewayLogEntry {
+                        id: aiw_core::ids::new_id("gwlog"),
+                        timestamp: jiff::Timestamp::now().to_string(),
+                        protocol: GatewayProtocol::Openai,
+                        method: "POST".into(),
+                        path: "/v1/chat/completions".into(),
+                        status: err.error.status(),
+                        requested_model,
+                        resolved_model,
+                        latency_ms,
+                        ttft_ms,
+                        prompt_tokens,
+                        completion_tokens,
+                        tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
+                        stream: false,
+                        error: Some(err.error.to_string()),
+                        headers: clean_headers,
+                        request_body: req_preview,
+                        response_body: None,
+                        truncated: false,
+                    },
+                );
                 return err.into_response();
             }
         }
@@ -391,27 +412,30 @@ pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw
     }
     let resp_body = json!({"id": id, "object": "chat.completion", "created": aiw_core::datetime::unix_seconds(jiff::Timestamp::now()), "model": shown_model, "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage});
     let latency_ms = started.elapsed().as_millis() as u64;
-    s.gateway_logs.push(GatewayLogEntry {
-        id: aiw_core::ids::new_id("gwlog"),
-        timestamp: jiff::Timestamp::now().to_string(),
-        protocol: GatewayProtocol::Openai,
-        method: "POST".into(),
-        path: "/v1/chat/completions".into(),
-        status: StatusCode::OK.as_u16(),
-        requested_model,
-        resolved_model,
-        latency_ms,
-        ttft_ms,
-        prompt_tokens,
-        completion_tokens,
-        tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
-        stream: false,
-        error: None,
-        headers: clean_headers,
-        request_body: req_preview,
-        response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
-        truncated: false,
-    });
+    s.gateway_logs.push(
+        started,
+        GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: GatewayProtocol::Openai,
+            method: "POST".into(),
+            path: "/v1/chat/completions".into(),
+            status: StatusCode::OK.as_u16(),
+            requested_model,
+            resolved_model,
+            latency_ms,
+            ttft_ms,
+            prompt_tokens,
+            completion_tokens,
+            tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
+            stream: false,
+            error: None,
+            headers: clean_headers,
+            request_body: req_preview,
+            response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
+            truncated: false,
+        },
+    );
     Json(resp_body).into_response()
 }
 
@@ -473,27 +497,30 @@ pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Resu
     let raw = match raw {
         Ok(v) => v,
         Err(e) => {
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/embeddings".into(),
-                status: e.status().as_u16(),
-                requested_model: None,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: None,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/embeddings".into(),
+                    status: e.status().as_u16(),
+                    requested_model: None,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: None,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
@@ -503,27 +530,30 @@ pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Resu
     let b: EmbeddingsBody = match raw.parse() {
         Ok(b) => b,
         Err(e) => {
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/embeddings".into(),
-                status: e.status().as_u16(),
-                requested_model: req_model_hint,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/embeddings".into(),
+                    status: e.status().as_u16(),
+                    requested_model: req_model_hint,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
@@ -533,54 +563,60 @@ pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Resu
         Some("base64") => true,
         Some(_) => {
             let err = invalid("`encoding_format` può essere float o base64");
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/embeddings".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/embeddings".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     };
     let texts = match embedding_inputs(b.input) {
         Ok(t) => t,
         Err(err) => {
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Openai,
-                method: "POST".into(),
-                path: "/v1/embeddings".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/embeddings".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     };
@@ -588,13 +624,44 @@ pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Resu
         Ok(v) => v,
         Err(e) => {
             let err = ApiError::from(e);
-            s.gateway_logs.push(GatewayLogEntry {
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/embeddings".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
+            return err.into_response();
+        }
+    }) else {
+        let msg = "Nessun modello di embedding è pronto: scarica un modello di embedding in Modelli e tienilo acceso, poi riprova.";
+        let resp = json!({"error": msg});
+        s.gateway_logs.push(
+            started,
+            GatewayLogEntry {
                 id: aiw_core::ids::new_id("gwlog"),
                 timestamp: jiff::Timestamp::now().to_string(),
                 protocol: GatewayProtocol::Openai,
                 method: "POST".into(),
                 path: "/v1/embeddings".into(),
-                status: err.error.status(),
+                status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
                 requested_model,
                 resolved_model: None,
                 latency_ms: started.elapsed().as_millis() as u64,
@@ -603,38 +670,13 @@ pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Resu
                 completion_tokens: None,
                 tokens_per_sec: None,
                 stream: false,
-                error: Some(err.error.to_string()),
+                error: Some(msg.into()),
                 headers: clean_headers,
                 request_body: req_preview,
-                response_body: None,
+                response_body: capture_if_enabled(&s.gateway_logs, &resp),
                 truncated: false,
-            });
-            return err.into_response();
-        }
-    }) else {
-        let msg = "Nessun modello di embedding è pronto: scarica un modello di embedding in Modelli e tienilo acceso, poi riprova.";
-        let resp = json!({"error": msg});
-        s.gateway_logs.push(GatewayLogEntry {
-            id: aiw_core::ids::new_id("gwlog"),
-            timestamp: jiff::Timestamp::now().to_string(),
-            protocol: GatewayProtocol::Openai,
-            method: "POST".into(),
-            path: "/v1/embeddings".into(),
-            status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
-            requested_model,
-            resolved_model: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            ttft_ms: None,
-            prompt_tokens: None,
-            completion_tokens: None,
-            tokens_per_sec: None,
-            stream: false,
-            error: Some(msg.into()),
-            headers: clean_headers,
-            request_body: req_preview,
-            response_body: capture_if_enabled(&s.gateway_logs, &resp),
-            truncated: false,
-        });
+            },
+        );
         return (StatusCode::SERVICE_UNAVAILABLE, Json(resp)).into_response();
     };
     let resolved_model = non_empty(&model);
@@ -647,27 +689,30 @@ pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Resu
     let tokens: usize = texts.iter().map(|t| t.chars().count().div_ceil(4).max(1)).sum();
     let shown = if b.model.is_empty() { model } else { b.model };
     let resp_body = json!({"object": "list", "data": data, "model": shown, "usage": {"prompt_tokens": tokens, "total_tokens": tokens}});
-    s.gateway_logs.push(GatewayLogEntry {
-        id: aiw_core::ids::new_id("gwlog"),
-        timestamp: jiff::Timestamp::now().to_string(),
-        protocol: GatewayProtocol::Openai,
-        method: "POST".into(),
-        path: "/v1/embeddings".into(),
-        status: StatusCode::OK.as_u16(),
-        requested_model,
-        resolved_model,
-        latency_ms: started.elapsed().as_millis() as u64,
-        ttft_ms: None,
-        prompt_tokens: Some(tokens as u64),
-        completion_tokens: None,
-        tokens_per_sec: None,
-        stream: false,
-        error: None,
-        headers: clean_headers,
-        request_body: req_preview,
-        response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
-        truncated: false,
-    });
+    s.gateway_logs.push(
+        started,
+        GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: GatewayProtocol::Openai,
+            method: "POST".into(),
+            path: "/v1/embeddings".into(),
+            status: StatusCode::OK.as_u16(),
+            requested_model,
+            resolved_model,
+            latency_ms: started.elapsed().as_millis() as u64,
+            ttft_ms: None,
+            prompt_tokens: Some(tokens as u64),
+            completion_tokens: None,
+            tokens_per_sec: None,
+            stream: false,
+            error: None,
+            headers: clean_headers,
+            request_body: req_preview,
+            response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
+            truncated: false,
+        },
+    );
     Json(resp_body).into_response()
 }
 

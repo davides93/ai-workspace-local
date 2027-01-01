@@ -5284,7 +5284,14 @@ impl Engine {
         let Some(item) = item else {
             return Err(Error::NotFound(format!("messaggio in coda {id} non trovato")));
         };
-        let effective_origin = origin.unwrap_or(RunOrigin { owner: item.origin_owner, questions: true, secrets: item.origin_owner });
+        // The run never gets more rights than whoever wrote the message: the client of the owner also sends the
+        // head of the queue by itself. Read from the item just taken, which may have been edited while waiting.
+        let caller = origin.unwrap_or(RunOrigin { owner: true, questions: true, secrets: true });
+        let effective_origin = RunOrigin {
+            owner: caller.owner && item.origin_owner,
+            questions: caller.questions,
+            secrets: caller.secrets && item.origin_owner,
+        };
         self.start_queued_message(item, effective_origin).await
     }
 

@@ -211,9 +211,12 @@ impl TemporarySession {
     }
 
     fn check_queue_room(&self, item: &StoredQueuedMessage) -> Result<()> {
-        let others = self.queued_messages.iter().filter(|m| m.id != item.id);
-        let (count, bytes) = others.fold((0, 0), |(n, b), m| (n + 1, b + m.stored_bytes()));
-        item.check_room(count, bytes)
+        let (mut count, mut bytes) = (0, 0);
+        for other in self.queued_messages.iter().filter(|m| m.id != item.id) {
+            count += 1;
+            bytes += other.stored_bytes()?;
+        }
+        StoredQueuedMessage::check_room(item.stored_bytes()?, count, bytes)
     }
 
     pub(crate) fn enqueue_message(&mut self, mut item: StoredQueuedMessage) -> Result<StoredQueuedMessage> {

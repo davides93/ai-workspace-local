@@ -164,6 +164,13 @@ export interface ApiTokenCreate {
   expires_in_days?: number;
   scopes?: string[];
 }
+/** A certificate that is chosen but not served until the restart. */
+export interface TlsPending {
+  fingerprint: string;
+  fingerprint_of: "ca" | "certificate";
+  names: string[];
+  expires_at?: string;
+}
 export interface TlsStatus {
   mode: "off" | "self_signed" | "files";
   active: boolean;
@@ -174,7 +181,10 @@ export interface TlsStatus {
   fingerprint_of?: "ca" | "certificate";
   names: string[];
   expires_at?: string;
+  /** The certificate of the saved setting, while the listener still serves another one (the fields above). */
+  pending?: TlsPending;
   error?: string;
+  /** The CA of the saved setting can be downloaded: with `pending`, its fingerprint is the one in there. */
   ca_available: boolean;
   /** Plain HTTP beyond this computer. */
   warning: boolean;
@@ -736,6 +746,8 @@ export interface InferenceParams {
   cache_type?: string;
   /** Per-profile CPU thread count override. */
   threads?: number;
+  /** Profile the run continues on when this one fails. */
+  fallback_profile_id?: string;
 }
 
 /** A LoRA adapter on disk: a GGUF file for llama.cpp, a folder for MLX and PEFT. */

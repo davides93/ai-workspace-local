@@ -271,6 +271,10 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.spenta_http": "off (HTTP)",
   "security.scelta_ma_non_ancora_attiva": "chosen, but not active yet: restart the service",
   "security.tolta_ma_ancora_attiva": "turned off, but still active: restart the service",
+  "security.in_uso_adesso": "in use now",
+  "security.dopo_il_riavvio": "after the restart",
+  "security.certificato_cambiato_riavvia":
+    "You chose another certificate, but the previous one is still in use: restart the service. After the restart, devices that are already paired need to be paired again.",
   "security.modalita_di_approvazione": "Approval mode",
   "security.domini_consentiti_a_web_e": "Domains allowed for web and browser",
   "security.questo_dispositivo_2": "This device",

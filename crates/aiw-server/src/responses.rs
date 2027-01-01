@@ -13,7 +13,7 @@ use crate::gateway_logs::{
 use crate::{ApiError, AppState, AuthContext};
 use aiw_core::Error;
 use aiw_engine::oai_responses::StoredResponse;
-use aiw_engine::tokens::OWNER_ID;
+use aiw_engine::tokens::{TokenKind, OWNER_ID};
 use aiw_engine::Engine;
 use aiw_runtimes::{
     ChatDelta, ChatRequest, ContentPart, ImageUrl, JsonSchemaFormat, Msg, MsgContent, OaiFunctionCall, OaiToolCall, ResponseFormat,
@@ -901,9 +901,17 @@ fn async_stream_events(
     head.chain(body)
 }
 
+/// The owner of what is stored through the owner token over plain HTTP from the network: whoever sends it is not
+/// trusted as the person at this computer, so it does not share their id. Random ids never look like this one.
+const REMOTE_OWNER_ID: &str = "tok_owner_remote";
+
 /// Who owns what this request stores: its token, or the person at this computer.
 fn caller_id(ctx: &AuthContext) -> &str {
-    ctx.token.as_ref().map_or(OWNER_ID, |t| t.id.as_str())
+    match &ctx.token {
+        Some(t) if t.kind == TokenKind::Owner && !ctx.full => REMOTE_OWNER_ID,
+        Some(t) => &t.id,
+        None => OWNER_ID,
+    }
 }
 
 /// Whose stored responses this request may use: its own. The person at this computer, who can already read every
@@ -948,7 +956,7 @@ fn log_and_answer(logs: &GatewayLogStore, mut entry: GatewayLogEntry, started: I
             entry.error = Some(e.error.to_string());
         }
     }
-    logs.push(entry);
+    logs.push(started, entry);
     result.map(Json).into_response()
 }
 
@@ -956,7 +964,7 @@ fn log_and_refuse(logs: &GatewayLogStore, mut entry: GatewayLogEntry, started: I
     entry.latency_ms = started.elapsed().as_millis() as u64;
     entry.status = rejection.status().as_u16();
     entry.error = Some(rejection.message().to_string());
-    logs.push(entry);
+    logs.push(started, entry);
     rejection.into_response()
 }
 

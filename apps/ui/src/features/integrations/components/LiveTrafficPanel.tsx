@@ -78,6 +78,11 @@ function prettyBody(raw: string): string {
   }
 }
 
+/** An entry without what exists only because capture was on: the bodies and the text of an error, which may quote them. */
+function withoutCapture(entry: GatewayLogEntry): GatewayLogEntry {
+  return { ...entry, request_body: undefined, response_body: undefined, error: undefined, truncated: false };
+}
+
 export function LiveTrafficPanel() {
   const api = useApi();
   const [entries, setEntries] = useState<GatewayLogEntry[]>([]);
@@ -159,8 +164,12 @@ export function LiveTrafficPanel() {
       const res = await api.setGatewayLogCapture(next);
       setCapturePayloads(res.capture_payloads);
       toast(res.capture_payloads ? t("integrations.live_capture_on") : t("integrations.live_capture_off"));
-      // The server has just deleted the captured bodies: drop them here too.
-      if (!res.capture_payloads) await loadSnapshot();
+      if (!res.capture_payloads) {
+        // The server has just deleted what it captured. Drop it here at once, even if the reload fails; the reload
+        // brings back the errors it can still show.
+        setEntries((prev) => prev.map(withoutCapture));
+        await loadSnapshot();
+      }
     } catch (err) {
       toast(errorMessage(err), "crit");
     } finally {

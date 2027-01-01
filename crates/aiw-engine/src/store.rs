@@ -12,6 +12,7 @@ use aiw_workflow::WorkflowState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -75,18 +76,18 @@ pub struct StoredQueuedMessage {
 }
 
 impl StoredQueuedMessage {
-    /// What the message takes in the queue: its text and its attachments as they are stored (base64).
-    pub(crate) fn stored_bytes(&self) -> usize {
-        self.input.len() + self.attachments.iter().map(|a| a.data.len()).sum::<usize>()
+    /// What the message takes in the queue: the bytes of its payload as it is stored, for temporary chats too.
+    pub(crate) fn stored_bytes(&self) -> Result<usize> {
+        Ok(self.to_payload_json()?.len())
     }
 
-    /// Refuses a message the queue has no room for; `count` and `bytes` are what the other messages already take.
-    pub(crate) fn check_room(&self, count: usize, bytes: usize) -> Result<()> {
+    /// Refuses a message of `own` bytes the queue has no room for; `count` and `bytes` are what the other messages take.
+    pub(crate) fn check_room(own: usize, count: usize, bytes: usize) -> Result<()> {
         if count >= MAX_QUEUED_MESSAGES {
             return Err(Error::Conflict(format!("la coda è piena: al massimo {MAX_QUEUED_MESSAGES} messaggi per chat")));
         }
-        if bytes.saturating_add(self.stored_bytes()) > MAX_QUEUED_BYTES {
-            return Err(Error::Conflict("la coda è piena: gli allegati in attesa occupano troppo spazio".into()));
+        if bytes.saturating_add(own) > MAX_QUEUED_BYTES {
+            return Err(Error::Conflict("la coda è piena: i messaggi in attesa occupano troppo spazio".into()));
         }
         Ok(())
     }
@@ -107,10 +108,11 @@ impl StoredQueuedMessage {
     }
 }
 
-/// How many messages the queue of a session holds besides `except`, and the bytes they take.
+/// How many messages the queue of a session holds besides `except`, and the bytes they take (`LENGTH` of a text counts
+/// its characters, of a blob its bytes).
 fn queue_usage(c: &Connection, session_id: &str, except: &str) -> Result<(usize, usize)> {
     c.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload_json)), 0) FROM queued_messages WHERE session_id = ?1 AND id <> ?2",
+        "SELECT COUNT(*), COALESCE(SUM(LENGTH(CAST(payload_json AS BLOB))), 0) FROM queued_messages WHERE session_id = ?1 AND id <> ?2",
         params![session_id, except],
         |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
     )
@@ -119,14 +121,14 @@ fn queue_usage(c: &Connection, session_id: &str, except: &str) -> Result<(usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct QueuedMessagePayload {
-    input: String,
+struct QueuedMessagePayload<'a> {
+    input: Cow<'a, str>,
     #[serde(default)]
-    attachments: Vec<AttachmentUpload>,
+    attachments: Cow<'a, [AttachmentUpload]>,
     #[serde(default)]
-    attachment_metas: Vec<QueuedAttachmentMeta>,
+    attachment_metas: Cow<'a, [QueuedAttachmentMeta]>,
     #[serde(default)]
-    knowledge_collections: Vec<String>,
+    knowledge_collections: Cow<'a, [String]>,
     #[serde(default)]
     thinking: Option<ThinkingMode>,
     #[serde(default)]
@@ -138,10 +140,10 @@ struct QueuedMessagePayload {
 impl StoredQueuedMessage {
     fn to_payload_json(&self) -> Result<String> {
         let payload = QueuedMessagePayload {
-            input: self.input.clone(),
-            attachments: self.attachments.clone(),
-            attachment_metas: self.attachment_metas.clone(),
-            knowledge_collections: self.knowledge_collections.clone(),
+            input: self.input.as_str().into(),
+            attachments: self.attachments.as_slice().into(),
+            attachment_metas: self.attachment_metas.as_slice().into(),
+            knowledge_collections: self.knowledge_collections.as_slice().into(),
             thinking: self.thinking,
             web_search: self.web_search,
             origin_owner: self.origin_owner,
@@ -155,10 +157,10 @@ impl StoredQueuedMessage {
             id,
             session_id,
             seq,
-            input: payload.input,
-            attachments: payload.attachments,
-            attachment_metas: payload.attachment_metas,
-            knowledge_collections: payload.knowledge_collections,
+            input: payload.input.into_owned(),
+            attachments: payload.attachments.into_owned(),
+            attachment_metas: payload.attachment_metas.into_owned(),
+            knowledge_collections: payload.knowledge_collections.into_owned(),
             thinking: payload.thinking,
             web_search: payload.web_search,
             origin_owner: payload.origin_owner,
@@ -1743,9 +1745,9 @@ impl Store {
             })
             .map_err(db)?;
         item.seq = next_seq;
-        let (count, bytes) = queue_usage(&tx, &item.session_id, &item.id)?;
-        item.check_room(count, bytes)?;
         let payload_json = item.to_payload_json()?;
+        let (count, bytes) = queue_usage(&tx, &item.session_id, &item.id)?;
+        StoredQueuedMessage::check_room(payload_json.len(), count, bytes)?;
         tx.execute(
             "INSERT INTO queued_messages(id, session_id, seq, payload_json, created_at, updated_at)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1761,7 +1763,7 @@ impl Store {
         let payload_json = item.to_payload_json()?;
         let c = self.conn.lock().unwrap();
         let (count, bytes) = queue_usage(&c, &item.session_id, &item.id)?;
-        item.check_room(count, bytes)?;
+        StoredQueuedMessage::check_room(payload_json.len(), count, bytes)?;
         let n = c
             .execute(
                 "UPDATE queued_messages SET payload_json = ?3, updated_at = ?4 WHERE session_id = ?1 AND id = ?2",

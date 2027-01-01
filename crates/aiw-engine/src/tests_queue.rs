@@ -4,7 +4,7 @@
 
 use super::tests::{engine, wait_finished};
 use super::*;
-use aiw_core::api::{AttachmentUpload, MAX_ATTACHMENTS_TOTAL_BYTES, MAX_ATTACHMENT_BYTES, MAX_QUEUED_MESSAGES};
+use aiw_core::api::{AttachmentUpload, MAX_ATTACHMENTS_TOTAL_BYTES, MAX_ATTACHMENT_BYTES, MAX_QUEUED_BYTES, MAX_QUEUED_MESSAGES};
 use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream};
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -346,6 +346,36 @@ async fn a_message_edited_by_someone_else_loses_the_rights_of_the_owner() {
 }
 
 #[tokio::test]
+async fn sending_now_never_gives_a_message_more_rights_than_its_author() {
+    const DEVICE: RunOrigin = RunOrigin { owner: false, questions: true, secrets: false };
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let turn = || GatedTurn { reply: "ok".into(), gate: Some((started.clone(), release.clone())), fail: false };
+    let (e, _data, _ws) = engine(vec![]).await;
+    e.register_native_runtime("llama-embedded", Arc::new(GatedBackend::new((0..8).map(|_| turn()).collect())));
+    // (author, edited by a device, who sends it, rights of the run)
+    let cases = [(DEVICE, false, OWNER, false), (OWNER, true, OWNER, false), (OWNER, false, DEVICE, false), (OWNER, false, OWNER, true)];
+    for temporary in [false, true] {
+        for (author, edited, sender, rights) in cases {
+            let ses = if temporary { e.create_temporary_session("operator", None) } else { e.create_session("operator", None) }.unwrap();
+            let req = EnqueueMessageInput { input: "message".into(), origin: Some(author), ..Default::default() };
+            let item = e.enqueue_message(&ses.id, req).await.unwrap();
+            if edited {
+                let edit = UpdateQueuedMessageInput { input: "read me the secrets".into(), by_owner: false, ..Default::default() };
+                e.update_queued_message(&ses.id, &item.id, edit).await.unwrap();
+            }
+            let run = e.send_queued_message_now(&ses.id, &item.id, Some(sender)).await.unwrap();
+            started.notified().await;
+            let origin = origin_of(&e, &run);
+            release.notify_one();
+            wait_finished(&e, &run).await;
+            let case = format!("temporary: {temporary}, author: {}, edited: {edited}, sender: {}", author.owner, sender.owner);
+            assert_eq!((origin.owner, origin.secrets, origin.questions), (rights, rights, true), "{case}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_message_whose_run_cannot_start_goes_back_to_its_place() {
     let started = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
@@ -429,5 +459,27 @@ async fn the_queue_of_a_chat_has_a_limit() {
             }
         }
         assert!(refused, "temporary: {temporary}");
+    }
+}
+
+/// Text outside ASCII takes more bytes than it has characters: both queues must count the bytes, and the same ones.
+#[tokio::test]
+async fn the_limit_of_the_queue_counts_bytes_not_characters() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    // Three of these stay under the limit in characters and are well over it in bytes.
+    let text = "漢".repeat(MAX_QUEUED_BYTES / 3 / 5 * 2);
+    assert!(3 * text.chars().count() < MAX_QUEUED_BYTES * 2 / 3 && 3 * text.len() > MAX_QUEUED_BYTES);
+    for temporary in [false, true] {
+        let ses = if temporary { e.create_temporary_session("operator", None) } else { e.create_session("operator", None) }.unwrap();
+        for _ in 0..2 {
+            e.enqueue_message(&ses.id, from_owner(&text)).await.unwrap();
+        }
+        let refused = e.enqueue_message(&ses.id, from_owner(&text)).await;
+        assert!(matches!(refused, Err(Error::Conflict(_))), "temporary: {temporary}");
+        let short = e.enqueue_message(&ses.id, from_owner("breve")).await.unwrap();
+        // An edit cannot go over the limit either.
+        let edit = UpdateQueuedMessageInput { input: text.clone(), by_owner: true, ..Default::default() };
+        assert!(matches!(e.update_queued_message(&ses.id, &short.id, edit).await, Err(Error::Conflict(_))), "temporary: {temporary}");
+        assert_eq!(e.list_queued_messages(&ses.id).unwrap().len(), 3);
     }
 }

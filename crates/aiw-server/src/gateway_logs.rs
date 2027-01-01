@@ -7,12 +7,13 @@
 //! - Request and response payload capture is disabled by default (`capture_payloads == false`)
 //!   until explicitly enabled for the active session, and previews are truncated at
 //!   [`MAX_PAYLOAD_BYTES`] (64 KiB). Turning it off deletes what was captured.
+//! - Only a request that started while capture was on, and ended before it was turned off, keeps its texts: turning it
+//!   off and on again does not bring back those of a request still running.
 //! - While capture is off an error is logged as a fixed category: its text may quote the prompt.
 
 use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::broadcast;
@@ -109,19 +110,24 @@ pub struct GatewayLogEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatewayLogSnapshot {
     pub capture_payloads: bool,
+    /// Most entries kept ([`MAX_LOG_ENTRIES`]).
+    pub capacity: usize,
     pub entries: Vec<GatewayLogEntry>,
 }
 
-struct Stored {
+/// An entry as it is kept and as it waits for the live subscribers.
+#[derive(Clone)]
+pub(crate) struct Stored {
     entry: GatewayLogEntry,
-    /// Pushed while capture was on: it holds bodies or the full text of an error.
-    captured: bool,
+    /// The capture it was pushed in (when that one was turned on): it holds bodies or the full text of an error.
+    captured: Option<Instant>,
 }
 
 struct Inner {
     entries: Mutex<VecDeque<Stored>>,
-    tx: broadcast::Sender<GatewayLogEntry>,
-    capture_payloads: AtomicBool,
+    tx: broadcast::Sender<Stored>,
+    /// When capture was last turned on, `None` while it is off. Changed only while `entries` is locked.
+    capture_since: Mutex<Option<Instant>>,
 }
 
 #[derive(Clone)]
@@ -139,51 +145,62 @@ impl GatewayLogStore {
     pub fn new() -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         Self {
-            inner: Arc::new(Inner {
-                entries: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
-                tx,
-                capture_payloads: AtomicBool::new(false),
-            }),
+            inner: Arc::new(Inner { entries: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)), tx, capture_since: Mutex::new(None) }),
         }
     }
 
+    fn capture_since(&self) -> Option<Instant> {
+        *self.inner.capture_since.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn capture_payloads(&self) -> bool {
-        self.inner.capture_payloads.load(Ordering::Relaxed)
+        self.capture_since().is_some()
+    }
+
+    /// The capture that covers a request started then: it was already on, and nobody has turned it off since.
+    fn capture_of(&self, started: Instant) -> Option<Instant> {
+        self.capture_since().filter(|since| *since <= started)
     }
 
     /// Turning capture off also deletes what it had captured.
     pub fn set_capture_payloads(&self, enabled: bool) -> bool {
         let mut guard = self.inner.entries.lock().unwrap_or_else(|e| e.into_inner());
-        self.inner.capture_payloads.store(enabled, Ordering::Relaxed);
+        if enabled != self.capture_payloads() {
+            *self.inner.capture_since.lock().unwrap_or_else(|e| e.into_inner()) = enabled.then(Instant::now);
+        }
         if !enabled {
-            for stored in guard.iter_mut().filter(|s| s.captured) {
-                drop_captured(&mut stored.entry);
-                stored.captured = false;
+            for stored in guard.iter_mut() {
+                if stored.captured.take().is_some() {
+                    drop_captured(&mut stored.entry);
+                }
             }
         }
         enabled
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<GatewayLogEntry> {
+    /// What is broadcast goes through [`Self::live_entry`] before it leaves.
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Stored> {
         self.inner.tx.subscribe()
     }
 
     pub fn snapshot(&self) -> GatewayLogSnapshot {
         let entries = self.inner.entries.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|s| s.entry.clone()).collect();
-        GatewayLogSnapshot { capture_payloads: self.capture_payloads(), entries }
+        GatewayLogSnapshot { capture_payloads: self.capture_payloads(), capacity: MAX_LOG_ENTRIES, entries }
     }
 
-    pub fn clear(&self) {
-        self.inner.entries.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    /// Empties the log and says how many entries it held.
+    pub fn clear(&self) -> usize {
+        self.inner.entries.lock().unwrap_or_else(|e| e.into_inner()).drain(..).count()
     }
 
-    /// Stores a sanitized entry in the bounded ring buffer and broadcasts it to live subscribers.
-    pub fn push(&self, entry: GatewayLogEntry) {
-        self.store(entry, false);
+    /// Stores a sanitized entry in the bounded ring buffer and broadcasts it to live subscribers. `started`: when the
+    /// request came in, which decides whether its texts may be kept.
+    pub fn push(&self, started: Instant, entry: GatewayLogEntry) {
+        self.store(entry, Some(started));
     }
 
-    /// `fixed_error`: the error is one of our own sentences, so it is safe to log with capture off.
-    fn store(&self, mut entry: GatewayLogEntry, fixed_error: bool) {
+    /// Without `started` the error is one of our own sentences, safe to log with capture off.
+    fn store(&self, mut entry: GatewayLogEntry, started: Option<Instant>) {
         // Defense in depth, even if a caller built the headers by hand.
         entry.headers.retain(|k, _| is_logged_header(k));
         for text in entry.headers.values_mut().chain([&mut entry.path, &mut entry.method]) {
@@ -199,26 +216,31 @@ impl GatewayLogStore {
                 entry.truncated = true;
             }
         }
-        {
+        let stored = {
             let mut guard = self.inner.entries.lock().unwrap_or_else(|e| e.into_inner());
             // Read under the lock: an entry cannot slip in after `set_capture_payloads(false)` cleaned the buffer.
-            let captured = self.capture_payloads() && !fixed_error;
-            if !captured && !fixed_error {
+            let captured = started.and_then(|at| self.capture_of(at));
+            if started.is_some() && captured.is_none() {
                 drop_captured(&mut entry);
             }
             if guard.len() >= MAX_LOG_ENTRIES {
                 guard.pop_front();
             }
-            guard.push_back(Stored { entry: entry.clone(), captured });
-        }
-        let _ = self.inner.tx.send(entry);
+            let stored = Stored { entry, captured };
+            guard.push_back(stored.clone());
+            stored
+        };
+        let _ = self.inner.tx.send(stored);
     }
 
-    /// An entry captured before capture was turned off may still wait in a slow subscriber's queue.
-    pub(crate) fn drop_stale_capture(&self, entry: &mut GatewayLogEntry) {
-        if !self.capture_payloads() && (entry.request_body.is_some() || entry.response_body.is_some()) {
-            drop_captured(entry);
+    /// The entry to send to a live subscriber. It may have waited in a slow reader's queue while its capture was turned
+    /// off: then it loses its texts here too, even if capture is on again.
+    pub(crate) fn live_entry(&self, stored: Stored) -> GatewayLogEntry {
+        let Stored { mut entry, captured } = stored;
+        if captured.is_some() && captured != self.capture_since() {
+            drop_captured(&mut entry);
         }
+        entry
     }
 
     /// Records a rejected `/v1/*` request (e.g. 401 unauthorized or 403 CORS/origin/scope denial).
@@ -247,7 +269,7 @@ impl GatewayLogStore {
             response_body: None,
             truncated: false,
         };
-        self.store(entry, true);
+        self.store(entry, None);
     }
 }
 
@@ -288,7 +310,7 @@ impl StreamTracker {
             requested_model,
             resolved_model,
             request_body,
-            response_preview: store.capture_payloads().then(|| (String::new(), false)),
+            response_preview: store.capture_of(started).map(|_| (String::new(), false)),
             ttft_ms: None,
             prompt_tokens: None,
             completion_tokens: None,
@@ -304,9 +326,14 @@ impl StreamTracker {
         }
     }
 
-    /// Text sent to the client: the first token, and the preview when capture is on.
+    /// Text sent to the client: the first token, and the preview when capture is on. Once capture is turned off what was
+    /// kept so far goes, and nothing more is kept until the end.
     pub(crate) fn text(&mut self, chunk: &str) {
         self.mark_first_token();
+        if self.response_preview.is_some() && self.store.capture_of(self.started).is_none() {
+            self.response_preview = None;
+            self.request_body = None;
+        }
         push_stream_preview(&mut self.response_preview, chunk);
     }
 
@@ -330,27 +357,30 @@ impl StreamTracker {
             (None, true) => 200,
             (None, false) => CLIENT_CLOSED,
         };
-        self.store.push(GatewayLogEntry {
-            id: aiw_core::ids::new_id("gwlog"),
-            timestamp: jiff::Timestamp::now().to_string(),
-            protocol: GatewayProtocol::from_path(self.path),
-            method: "POST".into(),
-            path: self.path.into(),
-            status,
-            requested_model: self.requested_model.take(),
-            resolved_model: self.resolved_model.take(),
-            latency_ms,
-            ttft_ms: self.ttft_ms,
-            prompt_tokens: self.prompt_tokens,
-            completion_tokens: self.completion_tokens,
-            tokens_per_sec: compute_tokens_per_sec(self.completion_tokens, latency_ms),
-            stream: true,
-            error: self.error.take().or_else(|| (status == CLIENT_CLOSED).then(|| error_category(status).to_string())),
-            headers: std::mem::take(&mut self.headers),
-            request_body: self.request_body.take(),
-            response_body,
-            truncated,
-        });
+        self.store.push(
+            self.started,
+            GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::from_path(self.path),
+                method: "POST".into(),
+                path: self.path.into(),
+                status,
+                requested_model: self.requested_model.take(),
+                resolved_model: self.resolved_model.take(),
+                latency_ms,
+                ttft_ms: self.ttft_ms,
+                prompt_tokens: self.prompt_tokens,
+                completion_tokens: self.completion_tokens,
+                tokens_per_sec: compute_tokens_per_sec(self.completion_tokens, latency_ms),
+                stream: true,
+                error: self.error.take().or_else(|| (status == CLIENT_CLOSED).then(|| error_category(status).to_string())),
+                headers: std::mem::take(&mut self.headers),
+                request_body: self.request_body.take(),
+                response_body,
+                truncated,
+            },
+        );
     }
 }
 
@@ -501,7 +531,7 @@ mod tests {
     fn ring_buffer_caps_at_500_entries() {
         let store = GatewayLogStore::new();
         for i in 0..525 {
-            store.push(sample_entry(i));
+            store.push(Instant::now(), sample_entry(i));
         }
         let snap = store.snapshot();
         assert_eq!(snap.entries.len(), MAX_LOG_ENTRIES);
@@ -531,7 +561,7 @@ mod tests {
     fn payload_capture_is_off_by_default_and_truncates_at_64_kib() {
         let store = GatewayLogStore::new();
         assert!(!store.capture_payloads());
-        store.push(sample_entry(1));
+        store.push(Instant::now(), sample_entry(1));
         let snap = store.snapshot();
         assert!(snap.entries[0].request_body.is_none());
         assert!(snap.entries[0].response_body.is_none());
@@ -540,7 +570,7 @@ mod tests {
         let mut big = sample_entry(2);
         big.request_body = Some("a".repeat(MAX_PAYLOAD_BYTES + 1024));
         big.response_body = Some("€".repeat(MAX_PAYLOAD_BYTES)); // multi-byte UTF-8
-        store.push(big);
+        store.push(Instant::now(), big);
         let snap = store.snapshot();
         let last = snap.entries.last().unwrap();
         assert!(last.truncated);
@@ -555,7 +585,7 @@ mod tests {
         for filler in ["a", "€"] {
             let mut entry = sample_entry(1);
             entry.request_body = capture_if_enabled(&store, &serde_json::json!({ "text": filler.repeat(MAX_PAYLOAD_BYTES) }));
-            store.push(entry);
+            store.push(Instant::now(), entry);
             let last = store.snapshot().entries.pop().unwrap();
             assert!(last.truncated, "{filler}");
             assert!(last.request_body.unwrap().len() <= MAX_PAYLOAD_BYTES);
@@ -572,7 +602,7 @@ mod tests {
         entry.error = Some(long.clone());
         entry.path = long.clone();
         entry.headers = BTreeMap::from([("user-agent".to_string(), long)]);
-        store.push(entry);
+        store.push(Instant::now(), entry);
         let last = store.snapshot().entries.pop().unwrap();
         for text in [last.requested_model.unwrap(), last.error.unwrap(), last.path, last.headers["user-agent"].clone()] {
             assert!(text.len() <= MAX_TEXT_BYTES + '…'.len_utf8() && text.ends_with('…'), "{} bytes", text.len());
@@ -583,20 +613,58 @@ mod tests {
     fn turning_capture_off_deletes_what_was_captured() {
         let store = GatewayLogStore::new();
         store.set_capture_payloads(true);
+        let mut slow_reader = store.subscribe();
         let mut failed = sample_entry(1);
         failed.status = 400;
         failed.error = Some("invalid type: string \"my prompt\"".into());
-        store.push(failed.clone());
+        store.push(Instant::now(), failed.clone());
+        // No body to recognize it by: only the text of its error.
+        store.push(Instant::now(), GatewayLogEntry { request_body: None, response_body: None, ..failed });
         store.record_rejection("POST", "/v1/messages", &HeaderMap::new(), 401, "il token è scaduto", 1);
 
         store.set_capture_payloads(false);
-        let entries = store.snapshot().entries;
-        assert!(entries[0].request_body.is_none() && entries[0].response_body.is_none());
-        assert_eq!(entries[0].error.as_deref(), Some("richiesta non valida"));
-        assert_eq!(entries[1].error.as_deref(), Some("il token è scaduto"), "our own sentences stay");
-        // The copy that a slow subscriber has not read yet.
-        store.drop_stale_capture(&mut failed);
-        assert!(failed.request_body.is_none() && !failed.error.unwrap().contains("prompt"));
+        let kept = store.snapshot().entries;
+        // What a slow subscriber has not read yet loses it too, even if it reads once capture is on again.
+        store.set_capture_payloads(true);
+        let sent: Vec<_> = std::iter::from_fn(|| slow_reader.try_recv().ok()).map(|s| store.live_entry(s)).collect();
+        for entries in [kept, sent] {
+            assert_eq!(entries.len(), 3);
+            assert!(entries.iter().all(|e| e.request_body.is_none() && e.response_body.is_none()));
+            let errors: Vec<_> = entries.iter().map(|e| e.error.as_deref().unwrap()).collect();
+            assert_eq!(errors, ["richiesta non valida", "richiesta non valida", "il token è scaduto"], "our own sentences stay");
+        }
+
+        // What is captured now reaches it whole, also if capture is turned on twice.
+        store.push(Instant::now(), sample_entry(2));
+        store.set_capture_payloads(true);
+        assert!(store.live_entry(slow_reader.try_recv().unwrap()).request_body.is_some());
+    }
+
+    #[test]
+    fn a_request_running_while_capture_changes_keeps_nothing() {
+        let store = GatewayLogStore::new();
+        let started = Instant::now();
+        store.set_capture_payloads(true);
+        store.push(started, sample_entry(1));
+        assert!(store.snapshot().entries[0].request_body.is_none(), "it started with capture off");
+
+        let started = Instant::now();
+        let body = capture_if_enabled(&store, &serde_json::json!("my prompt"));
+        assert!(body.is_some());
+        let mut stream = StreamTracker::new(&store, "/v1/messages", started, BTreeMap::new(), None, None, body.clone());
+        stream.text("before");
+        store.set_capture_payloads(false);
+        stream.text("while off");
+        assert!(stream.request_body.is_none() && stream.response_preview.is_none(), "nothing is held until the end either");
+        store.set_capture_payloads(true);
+        stream.text("after");
+        stream.error = Some("my prompt again".into());
+        drop(stream);
+        store.push(started, GatewayLogEntry { request_body: body, ..sample_entry(2) });
+        for entry in &store.snapshot().entries[1..] {
+            assert!(entry.request_body.is_none() && entry.response_body.is_none(), "{entry:?}");
+            assert!(!entry.error.as_deref().unwrap_or_default().contains("prompt"), "{entry:?}");
+        }
     }
 
     #[test]

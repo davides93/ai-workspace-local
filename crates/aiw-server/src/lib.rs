@@ -1931,8 +1931,7 @@ async fn gateway_logs_snapshot(State(s): State<AppState>) -> ApiResult<gateway_l
 }
 
 async fn gateway_logs_clear(State(s): State<AppState>) -> ApiResult<Value> {
-    s.gateway_logs.clear();
-    ok(json!({ "cleared": true }))
+    ok(json!({ "cleared": s.gateway_logs.clear() }))
 }
 
 async fn gateway_logs_set_capture(State(s): State<AppState>, Json(body): Json<GatewayCaptureBody>) -> ApiResult<Value> {
@@ -1947,9 +1946,8 @@ async fn gateway_logs_sse(State(s): State<AppState>) -> Sse<impl Stream<Item = R
     let store = s.gateway_logs;
     let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |item| {
         std::future::ready(match item {
-            Ok(mut entry) => {
-                store.drop_stale_capture(&mut entry);
-                let data = serde_json::to_string(&entry).unwrap_or_default();
+            Ok(stored) => {
+                let data = serde_json::to_string(&store.live_entry(stored)).unwrap_or_default();
                 Some(Ok(Event::default().data(data)))
             }
             Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(skipped)) => {
@@ -2334,27 +2332,30 @@ async fn audio_speech(
     let raw = match raw {
         Ok(v) => v,
         Err(e) => {
-            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: gateway_logs::GatewayProtocol::Audio,
-                method: "POST".into(),
-                path: "/v1/audio/speech".into(),
-                status: e.status().as_u16(),
-                requested_model: None,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: None,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                gateway_logs::GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: gateway_logs::GatewayProtocol::Audio,
+                    method: "POST".into(),
+                    path: "/v1/audio/speech".into(),
+                    status: e.status().as_u16(),
+                    requested_model: None,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: None,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
@@ -2364,85 +2365,39 @@ async fn audio_speech(
     let body: SpeakBody = match raw.parse() {
         Ok(b) => b,
         Err(e) => {
-            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: gateway_logs::GatewayProtocol::Audio,
-                method: "POST".into(),
-                path: "/v1/audio/speech".into(),
-                status: e.status().as_u16(),
-                requested_model,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                gateway_logs::GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: gateway_logs::GatewayProtocol::Audio,
+                    method: "POST".into(),
+                    path: "/v1/audio/speech".into(),
+                    status: e.status().as_u16(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
     if body.response_format.as_deref().is_some_and(|f| !f.eq_ignore_ascii_case("wav")) {
         let msg = "formato non supportato: questo dispositivo produce solo audio WAV (response_format: \"wav\")";
         let err = ApiError::new(Error::Invalid(msg.into()));
-        s.gateway_logs.push(gateway_logs::GatewayLogEntry {
-            id: aiw_core::ids::new_id("gwlog"),
-            timestamp: jiff::Timestamp::now().to_string(),
-            protocol: gateway_logs::GatewayProtocol::Audio,
-            method: "POST".into(),
-            path: "/v1/audio/speech".into(),
-            status: err.error.status(),
-            requested_model,
-            resolved_model: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            ttft_ms: None,
-            prompt_tokens: None,
-            completion_tokens: None,
-            tokens_per_sec: None,
-            stream: false,
-            error: Some(msg.into()),
-            headers: clean_headers,
-            request_body: req_preview,
-            response_body: None,
-            truncated: false,
-        });
-        return err.into_response();
-    }
-    match s.engine.speak(body.request(), &tokio_util::sync::CancellationToken::new()).await {
-        Ok(out) => {
-            let wav_len = out.wav.len();
-            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: gateway_logs::GatewayProtocol::Audio,
-                method: "POST".into(),
-                path: "/v1/audio/speech".into(),
-                status: StatusCode::OK.as_u16(),
-                requested_model,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: None,
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: s.gateway_logs.capture_payloads().then(|| format!("[audio/wav; {wav_len} bytes]")),
-                truncated: false,
-            });
-            ([(axum::http::header::CONTENT_TYPE, "audio/wav")], out.wav).into_response()
-        }
-        Err(e) => {
-            let err = ApiError::new(e);
-            s.gateway_logs.push(gateway_logs::GatewayLogEntry {
+        s.gateway_logs.push(
+            started,
+            gateway_logs::GatewayLogEntry {
                 id: aiw_core::ids::new_id("gwlog"),
                 timestamp: jiff::Timestamp::now().to_string(),
                 protocol: gateway_logs::GatewayProtocol::Audio,
@@ -2457,12 +2412,70 @@ async fn audio_speech(
                 completion_tokens: None,
                 tokens_per_sec: None,
                 stream: false,
-                error: Some(err.error.to_string()),
+                error: Some(msg.into()),
                 headers: clean_headers,
                 request_body: req_preview,
                 response_body: None,
                 truncated: false,
-            });
+            },
+        );
+        return err.into_response();
+    }
+    match s.engine.speak(body.request(), &tokio_util::sync::CancellationToken::new()).await {
+        Ok(out) => {
+            let wav_len = out.wav.len();
+            s.gateway_logs.push(
+                started,
+                gateway_logs::GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: gateway_logs::GatewayProtocol::Audio,
+                    method: "POST".into(),
+                    path: "/v1/audio/speech".into(),
+                    status: StatusCode::OK.as_u16(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: None,
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: s.gateway_logs.capture_payloads().then(|| format!("[audio/wav; {wav_len} bytes]")),
+                    truncated: false,
+                },
+            );
+            ([(axum::http::header::CONTENT_TYPE, "audio/wav")], out.wav).into_response()
+        }
+        Err(e) => {
+            let err = ApiError::new(e);
+            s.gateway_logs.push(
+                started,
+                gateway_logs::GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: gateway_logs::GatewayProtocol::Audio,
+                    method: "POST".into(),
+                    path: "/v1/audio/speech".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             err.into_response()
         }
     }
@@ -2495,27 +2508,30 @@ async fn audio_transcriptions(
     let started = std::time::Instant::now();
     let clean_headers = gateway_logs::sanitize_headers(&headers);
     let record = |status: u16, model: Option<String>, err: Option<String>, resp_body: Option<String>| {
-        s.gateway_logs.push(gateway_logs::GatewayLogEntry {
-            id: aiw_core::ids::new_id("gwlog"),
-            timestamp: jiff::Timestamp::now().to_string(),
-            protocol: gateway_logs::GatewayProtocol::Audio,
-            method: "POST".into(),
-            path: "/v1/audio/transcriptions".into(),
-            status,
-            requested_model: model,
-            resolved_model: None,
-            latency_ms: started.elapsed().as_millis() as u64,
-            ttft_ms: None,
-            prompt_tokens: None,
-            completion_tokens: None,
-            tokens_per_sec: None,
-            stream: false,
-            error: err,
-            headers: clean_headers.clone(),
-            request_body: s.gateway_logs.capture_payloads().then(|| "[multipart/form-data; audio]".into()),
-            response_body: resp_body,
-            truncated: false,
-        });
+        s.gateway_logs.push(
+            started,
+            gateway_logs::GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: gateway_logs::GatewayProtocol::Audio,
+                method: "POST".into(),
+                path: "/v1/audio/transcriptions".into(),
+                status,
+                requested_model: model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: err,
+                headers: clean_headers.clone(),
+                request_body: s.gateway_logs.capture_payloads().then(|| "[multipart/form-data; audio]".into()),
+                response_body: resp_body,
+                truncated: false,
+            },
+        );
     };
     let Ok(mut form) = form else {
         let msg = "serve una richiesta multipart/form-data con il campo file";

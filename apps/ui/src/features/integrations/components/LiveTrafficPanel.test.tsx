@@ -199,6 +199,24 @@ describe("LiveTrafficPanel", () => {
     expect(paths()).toEqual(["/v1/captured"]);
   });
 
+  it("removes what was captured at once when capture is turned off, even if the reload then fails", async () => {
+    const mock = new MockTransport();
+    await mock.clearGatewayLogs();
+    await mock.setGatewayLogCapture(true);
+    mock.emitGatewayLog(
+      entry("failed", { status: 502, request_body: '"my prompt"', response_body: '"my answer"', error: "my detail" }),
+    );
+    renderPanel(mock);
+    fireEvent.click(await screen.findByText("/v1/failed"));
+    for (const text of ["my prompt", "my answer", "my detail"]) expect(document.body).toHaveTextContent(text);
+    vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
+    const toggle = screen.getByRole("switch", { name: t("integrations.live_capture_payloads") });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    for (const text of ["my prompt", "my answer", "my detail"]) expect(document.body).not.toHaveTextContent(text);
+    expect(paths()).toEqual(["/v1/failed"]);
+  });
+
   it("says so when capture or clear fails, and changes nothing", async () => {
     const mock = new MockTransport();
     vi.spyOn(mock, "setGatewayLogCapture").mockRejectedValue(new Error("capture failed"));

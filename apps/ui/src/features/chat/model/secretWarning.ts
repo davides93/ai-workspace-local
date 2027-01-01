@@ -12,13 +12,24 @@ export interface SecretWarningState {
   maskingActive: boolean;
 }
 
+/** Where the text of one profile can end up outside this device. */
+interface Destinations {
+  /** The runtime the profile itself targets, when it is external. */
+  own?: RuntimeInfo;
+  /** Runtimes the engine may turn to instead: the fallback of the profile and, in hybrid routing, any configured one. */
+  others: RuntimeInfo[];
+  /** A profile or a runtime that is not in the lists: nothing can be promised about it. */
+  uncertain: boolean;
+}
+
 /**
  * Computes pre-send `SecretWarning` props across the primary profile and any selected compare
  * profiles (`compareProfileIds`).
  *
- * - When any selected profile targets an external runtime, `remote` is `true` and `maskingActive`
- *   is `true` only when every external profile in the compare set has active masking (worst-case).
- * - Otherwise falls back to single-profile hybrid/local routing semantics.
+ * - `remote` is `true` when a selected profile targets an external runtime.
+ * - `maskingActive` is `true` only when every runtime the text can reach has active masking: the
+ *   selected ones and, unless routing is `local_only`, their fallbacks and the escalations of local
+ *   and automatic profiles. A destination that cannot be resolved counts as not masked.
  */
 export function resolveSecretWarningState(opts: {
   primaryProfile: InferenceProfile | null | undefined;
@@ -42,51 +53,43 @@ export function resolveSecretWarningState(opts: {
     return { remote: false, hybrid: false, maskingActive: false };
   }
 
-  const hybridMaskingActive = () => {
-    const remotes = configuredRemoteRuntimes(runtimes);
-    if (remotes.length > 0) return remotes.every((r) => isMaskingActiveForRuntime(r, effectiveConfig));
-    return cloudMaskingMode(effectiveConfig) !== "off";
+  const hybridRouting = effectiveChatRouting !== "local_only";
+  const findProfile = (id: string) => profiles?.find((p) => p.id === id);
+  const findRuntime = (id: string) => runtimes?.find((r) => r.id === id);
+
+  const destinationsOf = (profile: InferenceProfile, runtime: RuntimeInfo | undefined): Destinations => {
+    const auto = profile.runtime_id === "auto";
+    const own = runtime && isExternalRuntime(runtime) ? runtime : undefined;
+    const found: Destinations = { own, others: [], uncertain: !runtime && !auto };
+    if (!hybridRouting) return found;
+    // Only a profile that names an external runtime stays there: the others can escalate to any configured one.
+    if (!own || own.id !== profile.runtime_id) found.others.push(...configuredRemoteRuntimes(runtimes));
+    const explicit = profile.params.fallback_profile_id?.trim();
+    const configured = effectiveConfig?.["routing.cloud_fallback_profile"];
+    const fallbackId = explicit || (auto && typeof configured === "string" ? configured.trim() : "");
+    // The engine ignores these two as a fallback.
+    if (!fallbackId || fallbackId === profile.id || fallbackId.startsWith("auto:")) return found;
+    const fallback = findProfile(fallbackId);
+    if (fallback?.runtime_id === "auto") return found;
+    const target = fallback && findRuntime(fallback.runtime_id);
+    if (!target) found.uncertain = true;
+    else if (isExternalRuntime(target)) found.others.push(target);
+    return found;
   };
 
-  if (compareProfileIds.length === 0) {
-    const remote = !!activeRuntime && isExternalRuntime(activeRuntime);
-    const hybrid = !remote && effectiveChatRouting !== "local_only";
-    const maskingActive = remote
-      ? isMaskingActiveForRuntime(activeRuntime, effectiveConfig)
-      : hybrid
-        ? hybridMaskingActive()
-        : false;
-    return { remote, hybrid, maskingActive };
+  const selected = [destinationsOf(primaryProfile, activeRuntime)];
+  for (const id of new Set(compareProfileIds)) {
+    if (id === primaryProfile.id) continue;
+    const profile = findProfile(id);
+    selected.push(profile ? destinationsOf(profile, findRuntime(profile.runtime_id)) : { others: [], uncertain: true });
   }
 
-  const seenProfileIds = new Set<string>([primaryProfile.id]);
-  const externalRuntimes: RuntimeInfo[] = [];
-  if (activeRuntime && isExternalRuntime(activeRuntime)) {
-    externalRuntimes.push(activeRuntime);
-  }
-  for (const id of compareProfileIds) {
-    if (seenProfileIds.has(id)) continue;
-    seenProfileIds.add(id);
-    const p = profiles?.find((prof) => prof.id === id);
-    if (!p || p.runtime_id === "auto") continue;
-    const rt = runtimes?.find((r) => r.id === p.runtime_id);
-    if (rt && isExternalRuntime(rt)) {
-      externalRuntimes.push(rt);
-    }
-  }
-
-  if (externalRuntimes.length > 0) {
-    return {
-      remote: true,
-      hybrid: false,
-      maskingActive: externalRuntimes.every((r) => isMaskingActiveForRuntime(r, effectiveConfig)),
-    };
-  }
-
-  const hybrid = effectiveChatRouting !== "local_only";
-  return {
-    remote: false,
-    hybrid,
-    maskingActive: hybrid ? hybridMaskingActive() : false,
-  };
+  const remote = selected.some((d) => d.own);
+  const hybrid = !remote && hybridRouting;
+  const reachable = selected.flatMap((d) => (d.own ? [d.own, ...d.others] : d.others));
+  const masked =
+    reachable.length > 0
+      ? reachable.every((r) => isMaskingActiveForRuntime(r, effectiveConfig))
+      : cloudMaskingMode(effectiveConfig) !== "off";
+  return { remote, hybrid, maskingActive: (remote || hybrid) && masked && !selected.some((d) => d.uncertain) };
 }

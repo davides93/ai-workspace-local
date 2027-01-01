@@ -1,5 +1,6 @@
 import { Link } from "../../../app/router";
 import { useApi } from "../../../shared/api/context";
+import type { TlsStatus } from "../../../shared/api/types";
 import { t, tNode, t as tr } from "../../../shared/i18n";
 import { currentLocaleTag } from "../../../shared/lib/format";
 import { toast } from "../../../shared/lib/toast";
@@ -29,6 +30,62 @@ const MODES = [
   },
 ] as const;
 
+/** What to say when the saved encryption is not the one being served. */
+function restartNotice(s: TlsStatus): string | undefined {
+  if (!s.active) return s.mode === "off" ? undefined : t("security.scelta_ma_non_ancora_attiva");
+  if (s.mode === "off") return t("security.tolta_ma_ancora_attiva");
+  const served = s.fingerprint_of === "ca" ? "self_signed" : "files";
+  return s.pending || s.mode !== served ? t("security.certificato_cambiato_riavvia") : undefined;
+}
+
+/** A certificate with the fingerprint to compare; `download` only for the authority that has this fingerprint. */
+function Certificate({
+  fingerprint,
+  of,
+  names,
+  expiresAt,
+  when,
+  download,
+}: {
+  fingerprint: string;
+  of?: "ca" | "certificate";
+  names: string[];
+  expiresAt?: string;
+  when?: string;
+  download?: { pending: boolean; run: () => Promise<unknown> };
+}) {
+  const label =
+    of === "ca" ? t("security.impronta_sha_256_dell_autorita") : t("security.impronta_sha_256_del_certificato");
+  return (
+    <div className="stack net-cert-section">
+      <div className="net-cert-row">
+        <div className="grow min-w-0">
+          <CopyField label={when ? `${label} · ${when}` : label} value={fingerprint} />
+        </div>
+        {download && (
+          <Button icon="download" disabled={download.pending} onClick={() => void download.run()}>
+            {t("security.scarica_il_certificato")}
+          </Button>
+        )}
+      </div>
+      <p className="faint text-sm">{t("security.fingerprint_pairing_note")}</p>
+      {names.length > 0 && (
+        <p className="faint text-xs">
+          {t(expiresAt ? "security.valid_for_renewed" : "security.valid_for", {
+            names: names.join(", "),
+            date: expiresAt ? new Date(expiresAt).toLocaleDateString(currentLocaleTag()) : "",
+          })}
+        </p>
+      )}
+      {download && (
+        <p className="faint text-sm">
+          <b>{t("security.browser_su_un_altro_dispositivo")}</b> {t("security.browser_cannot_pin_note")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Where the server listens, whether it is encrypted, and what to compare when pairing. */
 export function NetworkPanel() {
   const api = useApi();
@@ -52,6 +109,7 @@ export function NetworkPanel() {
   const lanPendingRestart = configuredLan !== s.lan;
   // TLS is loaded only by the LAN listener.
   const lanOff = !s.lan && !configuredLan;
+  const tlsNotice = restartNotice(s);
   const formatListening = (lan: boolean) =>
     lan
       ? tr("security.tutta_la_rete_locale_porta", { port: s.port })
@@ -123,9 +181,9 @@ export function NetworkPanel() {
               })}
             </p>
           ) : (
-            (s.mode !== "off") !== s.active && (
+            tlsNotice && (
               <div className="notice warn net-notice" role="status">
-                {s.active ? t("security.tolta_ma_ancora_attiva") : t("security.scelta_ma_non_ancora_attiva")}
+                {tlsNotice}
               </div>
             )
           )}
@@ -137,39 +195,24 @@ export function NetworkPanel() {
             </p>
           )}
           {s.fingerprint && (
-            <div className="stack net-cert-section">
-              <div className="net-cert-row">
-                <div className="grow min-w-0">
-                  <CopyField
-                    label={
-                      s.fingerprint_of === "ca"
-                        ? t("security.impronta_sha_256_dell_autorita")
-                        : t("security.impronta_sha_256_del_certificato")
-                    }
-                    value={s.fingerprint}
-                  />
-                </div>
-                {s.ca_available && (
-                  <Button icon="download" disabled={download.pending} onClick={() => void download.run()}>
-                    {t("security.scarica_il_certificato")}
-                  </Button>
-                )}
-              </div>
-              <p className="faint text-sm">{t("security.fingerprint_pairing_note")}</p>
-              {s.names.length > 0 && (
-                <p className="faint text-xs">
-                  {t(s.expires_at ? "security.valid_for_renewed" : "security.valid_for", {
-                    names: s.names.join(", "),
-                    date: s.expires_at ? new Date(s.expires_at).toLocaleDateString(currentLocaleTag()) : "",
-                  })}
-                </p>
-              )}
-              {s.ca_available && (
-                <p className="faint text-sm">
-                  <b>{t("security.browser_su_un_altro_dispositivo")}</b> {t("security.browser_cannot_pin_note")}
-                </p>
-              )}
-            </div>
+            <Certificate
+              fingerprint={s.fingerprint}
+              of={s.fingerprint_of}
+              names={s.names}
+              expiresAt={s.expires_at}
+              when={s.pending && t("security.in_uso_adesso")}
+              download={s.ca_available && !s.pending && s.fingerprint_of === "ca" ? download : undefined}
+            />
+          )}
+          {s.pending && (
+            <Certificate
+              fingerprint={s.pending.fingerprint}
+              of={s.pending.fingerprint_of}
+              names={s.pending.names}
+              expiresAt={s.pending.expires_at}
+              when={t("security.dopo_il_riavvio")}
+              download={s.ca_available && s.pending.fingerprint_of === "ca" ? download : undefined}
+            />
           )}
         </div>
       </Panel>

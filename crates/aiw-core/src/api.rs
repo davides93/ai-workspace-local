@@ -1825,7 +1825,8 @@ pub struct QueuedAttachmentMeta {
 
 /// Most follow-up messages one session can hold in its queue.
 pub const MAX_QUEUED_MESSAGES: usize = 20;
-/// Most bytes (text plus base64 attachments) one session can hold in its queue: two messages with the largest attachments.
+/// Most bytes one session can hold in its queue, counted on the messages as they are stored (text, base64 attachments,
+/// options): room for two messages with the largest attachments.
 pub const MAX_QUEUED_BYTES: usize = 2 * (MAX_ATTACHMENTS_TOTAL_BYTES / 3 * 4 + (2 << 20));
 
 /// A follow-up user message queued for a session while a run is active.
@@ -3987,6 +3988,18 @@ pub struct ApiTokenCreate {
     pub scopes: Option<Vec<String>>,
 }
 
+/// A certificate that is chosen but not served yet (see [`TlsStatus::pending`]).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TlsPending {
+    pub fingerprint: String,
+    /// `ca` | `certificate`.
+    pub fingerprint_of: String,
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
 /// `GET /api/tls`: how this device is served.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TlsStatus {
@@ -4008,10 +4021,15 @@ pub struct TlsStatus {
     pub names: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    /// The certificate of the saved setting, when the listener is still serving another one: it takes over at the
+    /// restart. The fields above stay those of the certificate in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<TlsPending>,
     /// A problem to show the person (missing files, certificate that does not load…).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// The CA certificate can be downloaded (`GET /api/tls/ca.pem`).
+    /// The CA certificate can be downloaded (`GET /api/tls/ca.pem`). It is the one of the saved setting: with `pending`,
+    /// its fingerprint is the one in there.
     pub ca_available: bool,
     /// Plain HTTP beyond this computer: the warning of the Security page.
     pub warning: bool,
