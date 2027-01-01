@@ -1384,3 +1384,44 @@ describe("MCP approval and isolation (demo)", () => {
     ).rejects.toBeDefined();
   });
 });
+
+describe("MockTransport.setModelLoadConfig", () => {
+  it("normalizes numeric bounds and drops unsupported cache_type strings", async () => {
+    const api = new MockTransport();
+    const list = await api.models();
+    const localModel = list.find((m) => m.origin !== "system" && m.format !== "system")!;
+    try {
+      const clamped = await api.setModelLoadConfig(localModel.id, {
+        ctx_size: 2_000_000.9,
+        gpu_layers: -50.8,
+        threads: 512.7,
+        cache_type: "invalid_quant",
+      });
+      expect(clamped).toEqual({
+        ctx_size: 1_048_576,
+        gpu_layers: -1,
+        threads: 256,
+      });
+
+      const truncated = await api.setModelLoadConfig(localModel.id, {
+        ctx_size: 4096.9,
+        gpu_layers: 24.9,
+        threads: 8.9,
+        cache_type: " q8_0 ",
+      });
+      expect(truncated).toEqual({
+        ctx_size: 4096,
+        gpu_layers: 24,
+        threads: 8,
+        cache_type: "q8_0",
+      });
+
+      const onlyInvalidCache = await api.setModelLoadConfig(localModel.id, {
+        cache_type: "q2_k",
+      });
+      expect(onlyInvalidCache).toBeNull();
+    } finally {
+      await api.deleteModelLoadConfig(localModel.id);
+    }
+  });
+});
