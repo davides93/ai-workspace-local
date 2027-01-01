@@ -635,6 +635,7 @@ impl Engine {
         };
         self.0.store.kb_collection_insert(&col)?;
         self.audit_user("kb.collection.create", &col.name);
+        self.notify(crate::WorkspaceTopic::Kb);
         Ok(col)
     }
 
@@ -665,6 +666,7 @@ impl Engine {
             crate::store::KbRagParams { chunk_size, chunk_overlap, top_k, min_similarity },
         )?;
         self.audit_user("kb.collection.update", &name);
+        self.notify(crate::WorkspaceTopic::Kb);
         self.kb_collection(&cur.id)
     }
 
@@ -679,6 +681,7 @@ impl Engine {
         }
         self.0.store.kb_collection_delete(&cur.id)?;
         self.audit_user("kb.collection.delete", &cur.name);
+        self.notify(crate::WorkspaceTopic::Kb);
         Ok(())
     }
 
@@ -691,6 +694,7 @@ impl Engine {
         let d = self.0.store.kb_document(id)?.ok_or_else(|| Error::NotFound(format!("Il documento {id} non esiste.")))?;
         self.0.store.kb_document_delete(id)?;
         self.audit_user("kb.document.delete", &d.name);
+        self.notify(crate::WorkspaceTopic::Kb);
         Ok(())
     }
 
@@ -798,6 +802,7 @@ impl Engine {
         }
         self.0.store.kb_watched_folder_update(&cur.id, auto_sync, interval_secs)?;
         self.audit_user("kb.folder.update", &cur.path);
+        self.notify(crate::WorkspaceTopic::Kb);
         self.0.store.kb_watched_folder(&cur.id)?.ok_or_else(|| Error::NotFound(format!("La cartella collegata {id} non esiste.")))
     }
 
@@ -813,6 +818,7 @@ impl Engine {
         }
         self.0.store.kb_watched_folder_delete(&cur.id)?;
         self.audit_user("kb.folder.unlink", &cur.path);
+        self.notify(crate::WorkspaceTopic::Kb);
         Ok(())
     }
 
@@ -873,6 +879,7 @@ impl Engine {
             skipped_total: 0,
         };
         self.0.kb_jobs.lock().unwrap().add(job.clone(), cancel.clone());
+        self.notify(crate::WorkspaceTopic::Kb);
         let handle = tokio::runtime::Handle::try_current().map_err(|_| Error::Other("il motore non è in esecuzione".into()))?;
         let engine = self.clone();
         let job_id = id.clone();
@@ -893,6 +900,7 @@ impl Engine {
                 j.state = "done".into();
                 j.failed += 1;
             });
+            self.notify(crate::WorkspaceTopic::Kb);
             return;
         }
 
@@ -908,6 +916,7 @@ impl Engine {
                     j.state = "done".into();
                     j.failed += 1;
                 });
+                self.notify(crate::WorkspaceTopic::Kb);
                 return;
             }
         };
@@ -929,6 +938,7 @@ impl Engine {
                         j.state = "done".into();
                         j.failed += 1;
                     });
+                    self.notify(crate::WorkspaceTopic::Kb);
                     return;
                 }
             };
@@ -1176,6 +1186,7 @@ impl Engine {
         if needs_embedding {
             self.schedule_embedding();
         }
+        self.notify(crate::WorkspaceTopic::Kb);
     }
 
     // ------------------------------------------------------------ ingestion
@@ -1436,6 +1447,7 @@ impl Engine {
             skipped_total,
         };
         self.0.kb_jobs.lock().unwrap().add(job.clone(), cancel.clone());
+        self.notify(crate::WorkspaceTopic::Kb);
         if items.is_empty() {
             // Nothing to read, but vectors may have been cleared.
             self.schedule_embedding();
@@ -1504,6 +1516,7 @@ impl Engine {
             j.state = if cancelled { "cancelled" } else { "done" }.into();
         });
         self.schedule_embedding();
+        self.notify(crate::WorkspaceTopic::Kb);
     }
 
     fn kb_flush_batch(&self, job_id: &str, collection_id: &str, pending: &mut Vec<(String, KbPreparedDocument)>, force_rechunk: bool) {
@@ -1547,6 +1560,7 @@ impl Engine {
         let (_, cancel) =
             jobs.list.iter().find(|(j, _)| j.id == job_id).ok_or_else(|| Error::NotFound("Operazione non trovata.".into()))?;
         cancel.cancel();
+        self.notify(crate::WorkspaceTopic::Kb);
         Ok(())
     }
 

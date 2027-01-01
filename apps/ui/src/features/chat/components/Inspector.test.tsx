@@ -145,6 +145,9 @@ describe("InspectorBody session controls feedback", () => {
     const alerts = await screen.findAllByRole("alert");
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toHaveTextContent("Patch failed on server");
+    expect(alerts[0].id).toBeTruthy();
+    expect(modeSelect).toHaveAttribute("aria-invalid", "true");
+    expect(modeSelect).toHaveAttribute("aria-describedby", alerts[0].id);
     expect(toastSpy).not.toHaveBeenCalled();
   });
 });

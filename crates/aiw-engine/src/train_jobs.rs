@@ -249,6 +249,7 @@ impl Engine {
             j.error = Some("interrotto: l'applicazione è stata chiusa durante l'addestramento".into());
             j.finished_at = Some(now_rfc3339());
             self.save_train_job(&j);
+            self.notify(crate::WorkspaceTopic::Train);
         }
         Ok(())
     }
@@ -374,6 +375,7 @@ impl Engine {
             running.insert(id.clone(), token.clone());
         }
         self.save_train_job(&job);
+        self.notify(crate::WorkspaceTopic::Train);
         self.audit_user("train.start", &format!("{} {} su {}", req.method, trainer.name, job.base_model));
         let engine = self.clone();
         tokio::spawn(async move {
@@ -428,6 +430,7 @@ impl Engine {
         match token {
             Some(t) => {
                 t.cancel();
+                self.notify(crate::WorkspaceTopic::Train);
                 self.audit_user("train.cancel", &format!("{} ({})", job.method, job.base_model));
                 Ok(job)
             }
@@ -448,6 +451,7 @@ impl Engine {
             j.error = Some(why);
             j.finished_at = Some(now_rfc3339());
         });
+        self.notify(crate::WorkspaceTopic::Train);
     }
 
     /// Writes the TRL script into `~/.aiw/scripts/train/` (when it changed) and returns its path.
@@ -468,6 +472,7 @@ impl Engine {
             j.status = "running".into();
             j.started_at = Some(now_rfc3339());
         });
+        self.notify(crate::WorkspaceTopic::Train);
         let Some(python) = self.0.runtimes.trainer_python(&trainer.id).await else {
             return self.fail_job(
                 &id,
@@ -535,6 +540,7 @@ impl Engine {
                     j.status = "cancelled".into();
                     j.finished_at = Some(now_rfc3339());
                 });
+                self.notify(crate::WorkspaceTopic::Train);
             }
             Ok(JobEnd::Exited(code)) if code != Some(0) => {
                 let _ = std::fs::remove_dir_all(&adapter_dir);
@@ -598,6 +604,7 @@ impl Engine {
                     j.metrics = Some(metrics);
                     j.finished_at = Some(now_rfc3339());
                 });
+                self.notify(crate::WorkspaceTopic::Train);
             }
         }
     }

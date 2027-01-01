@@ -85,7 +85,7 @@ impl EngineRunMcp {
     }
 
     fn audit(&self, server: &str, decision: &str, detail: String) {
-        let _ = self.engine.0.store.add_audit(&AuditEntry {
+        self.engine.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(self.run_id.clone()),
@@ -393,7 +393,7 @@ impl Engine {
             .unwrap()
             .remove(id)
             .ok_or_else(|| Error::NotFound(format!("richiesta {id} non trovata (forse già gestita)")))?;
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(req.run_id.clone()),

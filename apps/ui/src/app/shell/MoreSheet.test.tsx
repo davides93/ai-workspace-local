@@ -272,3 +272,67 @@ describe("MoreSheet effective-layer writes, inline cloud unlock, and workspace c
     expect(within(dialog).getByTestId("cloud-images-workspace-notice")).toHaveTextContent("Rimuovi");
   });
 });
+
+describe("MoreSheet Quick tools narrowing and mobile overflow", () => {
+  beforeEach(() => {
+    setStoredUiMode("simple");
+    mockRects();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows only Quick tools, ProactiveControls, Privacy and cloud, and a single All settings link on desktop Simple mode", async () => {
+    renderIn(<MoreSheet onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />);
+
+    const dialog = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
+    expect(within(dialog).getByRole("button", { name: /Dal tuo assistente/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Documenti" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Lavori in background" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Assistente proattivo" })).toBeInTheDocument();
+    expect(within(dialog).getByTestId("privacy-panel")).toBeInTheDocument();
+
+    const links = within(dialog).getAllByRole("link");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveTextContent("Tutte le impostazioni");
+    expect(links[0]).toHaveAttribute("href", "#/settings");
+
+    // Repeated route grid, Theme, Language, Advanced mode switch, and ContainerSetup are absent.
+    expect(within(dialog).queryByTestId("more-overflow-routes")).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: "Tema" })).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: "Lingua" })).toBeNull();
+    expect(within(dialog).queryByText("Avanzate")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Un computer per i tuoi agenti" })).toBeNull();
+  });
+
+  it("shows only non-tabbar overflow routes (Assistants and Settings) when opened from mobile TabBar in Simple mode", async () => {
+    renderIn(<MoreSheet showOverflowRoutes onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />);
+
+    const dialog = await screen.findByRole("dialog", { name: "Altro" });
+    const overflow = within(dialog).getByTestId("more-overflow-routes");
+    const overflowLinks = within(overflow)
+      .getAllByRole("link")
+      .map((a) => a.textContent);
+    expect(overflowLinks).toEqual(["Assistenti", "Impostazioni"]);
+
+    // TabBar routes (Home, Chat, Models) are not repeated, nor are Theme/Language/ContainerSetup.
+    expect(within(dialog).queryByRole("link", { name: "Panoramica" })).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: "Chat" })).toBeNull();
+    expect(within(dialog).queryByRole("link", { name: "Modelli" })).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: "Tema" })).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: "Lingua" })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Un computer per i tuoi agenti" })).toBeNull();
+  });
+
+  it("retains ContainerSetup, full route grid, and theme/language/mode controls in Developer mode", async () => {
+    setStoredUiMode("developer");
+    renderIn(<MoreSheet showOverflowRoutes onKill={() => {}} onClose={() => {}} onOpenPalette={() => {}} />);
+
+    const dialog = await screen.findByRole("dialog", { name: "Altre sezioni" });
+    expect(within(dialog).getByRole("button", { name: "Un computer per i tuoi agenti" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Tema" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Lingua" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Modalità dell'interfaccia" })).toBeInTheDocument();
+  });
+});

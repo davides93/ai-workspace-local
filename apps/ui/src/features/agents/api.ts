@@ -5,6 +5,7 @@ import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { upsert } from "../../shared/query/cache";
 import { qk } from "../../shared/query/keys";
+import { readRuntimes } from "../../shared/query/runtimes";
 export function useAgents() {
   const api = useApi();
   return useQuery({ queryKey: qk.agents(), queryFn: () => api.agents() });
@@ -47,7 +48,8 @@ export function useInstalledModels() {
 
 export function useRuntimeList() {
   const api = useApi();
-  return useQuery({ queryKey: qk.runtimes.list(), queryFn: () => api.runtimes() });
+  const qc = useQueryClient();
+  return useQuery({ queryKey: qk.runtimes.list(), queryFn: () => readRuntimes(qc, () => api.runtimes()) });
 }
 
 export function useSaveAgent() {

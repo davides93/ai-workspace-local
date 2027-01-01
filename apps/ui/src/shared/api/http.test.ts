@@ -23,6 +23,7 @@ class FakeEventSource {
   constructor(public url: string) {
     FakeEventSource.instances.push(this);
   }
+  addEventListener() {}
   close() {
     this.closed = true;
   }
@@ -589,6 +590,49 @@ describe("HttpTransport knowledge base", () => {
     expect(JSON.parse(calls[4].body!)).toEqual({ files: [{ name: "a.txt", mime: "text/plain", data: "Y2lhbw==" }] });
     expect(JSON.parse(calls[5].body!)).toEqual({ path: "/home/g/Documenti" });
     expect(JSON.parse(calls[8].body!)).toEqual({ query: "affitto", collection: "Casa" });
+  });
+});
+
+describe("HttpTransport.subscribeGatewayLogs", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("tells entries and skipped entries apart", () => {
+    const sources: EventTarget[] = [];
+    class NamedEventSource extends EventTarget {
+      constructor() {
+        super();
+        sources.push(this);
+      }
+      close() {}
+    }
+    vi.stubGlobal("EventSource", NamedEventSource);
+    const onEntry = vi.fn();
+    const onLagged = vi.fn();
+    const stop = new HttpTransport("", null).subscribeGatewayLogs(onEntry, undefined, onLagged);
+    sources[0].dispatchEvent(new MessageEvent("gateway_log", { data: '{"id":"gw_1"}' }));
+    expect(onEntry).toHaveBeenCalledWith({ id: "gw_1" });
+    sources[0].dispatchEvent(new MessageEvent("lagged", { data: '{"skipped":3}' }));
+    expect(onLagged).toHaveBeenCalledTimes(1);
+    expect(onEntry).toHaveBeenCalledTimes(1);
+    stop();
+    sources[0].dispatchEvent(new MessageEvent("lagged", { data: '{"skipped":3}' }));
+    expect(onLagged).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that entries may be missing each time it connects again", () => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.useFakeTimers();
+    const onLagged = vi.fn();
+    const stop = new HttpTransport("", null).subscribeGatewayLogs(() => undefined, undefined, onLagged);
+    FakeEventSource.instances[0].onopen?.();
+    expect(onLagged).not.toHaveBeenCalled();
+    FakeEventSource.instances[0].onerror?.();
+    vi.advanceTimersByTime(1_000);
+    FakeEventSource.instances[1].onopen?.();
+    expect(onLagged).toHaveBeenCalledTimes(1);
+    stop();
+    vi.useRealTimers();
   });
 });
 

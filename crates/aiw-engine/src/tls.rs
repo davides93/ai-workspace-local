@@ -13,7 +13,7 @@
 //! data folder; the data export and trace export only write what they select).
 
 use crate::Engine;
-use aiw_core::api::TlsStatus;
+use aiw_core::api::{TlsPending, TlsStatus};
 use aiw_core::tlspin::{display_fingerprint, fingerprint_hex};
 use aiw_core::{Error, Result};
 use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose, SanType};
@@ -292,6 +292,8 @@ pub fn server_config(m: &TlsMaterial) -> Result<rustls::ServerConfig> {
 #[derive(Default)]
 pub(crate) struct NetState {
     inner: Mutex<NetInner>,
+    /// Held while the files of `self_signed` are made: two writers would mix two authorities.
+    files: Mutex<()>,
 }
 
 #[derive(Default, Clone)]
@@ -323,10 +325,21 @@ impl Engine {
             TlsMode::Off => Ok(None),
             TlsMode::SelfSigned => {
                 let device = self.device();
+                let _files = self.0.net.files.lock().unwrap();
                 let names = certificate_names(&device.name, &aiw_hw::local_ips());
                 Ok(Some(ensure_self_signed(&self.tls_dir(), &names, Timestamp::now())?))
             }
             TlsMode::Files => Ok(Some(load_files(&self.config_str("server.tls.cert_file"), &self.config_str("server.tls.key_file"))?)),
+        }
+    }
+
+    /// Makes the local authority as soon as `self_signed` is saved, so its fingerprint can be read and
+    /// compared before the restart. A failure is only logged: the listener reports it when it starts.
+    pub(crate) fn tls_prepare(&self) {
+        if self.tls_mode() == TlsMode::SelfSigned {
+            if let Err(e) = self.tls_material() {
+                tracing::warn!("TLS certificates not prepared: {e}");
+            }
         }
     }
 
@@ -368,12 +381,33 @@ impl Engine {
         let cfg = self.config().effective;
         let lan = if n.port != 0 || n.active { n.lan } else { cfg.get("server.lan").and_then(|v| v.as_bool()).unwrap_or(false) };
         let port = if n.port != 0 { n.port } else { cfg.get("server.port").and_then(|v| v.as_u64()).unwrap_or(7777) as u16 };
-        // Not serving in this process (the desktop app over IPC, a CLI command): show what is on disk.
-        let from_disk = (|| {
-            let meta: Meta = serde_json::from_slice(&std::fs::read(self.tls_dir().join("meta.json")).ok()?).ok()?;
-            Some((meta.ca_fingerprint, "ca", meta.leaf_sans, meta.leaf_not_after))
-        })();
-        let material = n.material.clone().or_else(|| from_disk.filter(|_| mode == TlsMode::SelfSigned));
+        // What the saved setting would serve, from the files on disk; `unusable`: why it cannot be served.
+        let mut unusable = None;
+        let mut from_disk = || match mode {
+            TlsMode::Off => None,
+            TlsMode::SelfSigned => {
+                let meta: Meta = serde_json::from_slice(&std::fs::read(self.tls_dir().join("meta.json")).ok()?).ok()?;
+                Some((meta.ca_fingerprint, "ca", meta.leaf_sans, meta.leaf_not_after))
+            }
+            TlsMode::Files => {
+                let m = self.tls_material().map_err(|e| unusable = Some(e.to_string())).ok()??;
+                Some((m.fingerprint, m.fingerprint_of, m.names, m.expires_at))
+            }
+        };
+        let saved = from_disk();
+        // Another certificate is in use until the restart: both are shown, each with its own fingerprint.
+        let pending = match (&n.material, &saved) {
+            (Some(now), Some(next)) if now.0 != next.0 => Some(TlsPending {
+                fingerprint: display_fingerprint(&next.0),
+                fingerprint_of: next.1.into(),
+                names: next.2.clone(),
+                expires_at: Some(next.3.clone()).filter(|e| !e.is_empty()),
+            }),
+            _ => None,
+        };
+        // Not serving TLS in this process (the desktop app over IPC, a CLI command, a service not
+        // restarted yet): show what is on disk.
+        let material = n.material.clone().or(saved);
         let (fingerprint, of, names, expires) = match material {
             Some((f, of, names, exp)) => (Some(display_fingerprint(&f)), Some(of.to_string()), names, Some(exp).filter(|e| !e.is_empty())),
             None => (None, None, vec![], None),
@@ -387,7 +421,8 @@ impl Engine {
             fingerprint_of: of,
             names,
             expires_at: expires,
-            error: n.error,
+            pending,
+            error: n.error.or(unusable),
             ca_available: mode == TlsMode::SelfSigned && self.tls_dir().join("ca.pem").exists(),
             warning: lan && !n.active,
         }

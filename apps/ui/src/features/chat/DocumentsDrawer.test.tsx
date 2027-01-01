@@ -51,7 +51,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     // 6. Open DocumentsDrawer from MoreSheet
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
-    const more = await screen.findByRole("dialog", { name: "Altro" });
+    const more = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
     await user.click(within(more).getByRole("button", { name: "Documenti" }));
     expect(await screen.findByRole("dialog", { name: "Documenti" })).toBeInTheDocument();
   }, 30_000);
@@ -165,7 +165,7 @@ describe("Simple-mode DocumentsDrawer, composer knowledge picker, and MoreSheet 
     const footerPrivacy = await screen.findByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
     await user.click(footerPrivacy);
 
-    const more = await screen.findByRole("dialog", { name: "Altro" });
+    const more = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
     const privacy = within(more).getByTestId("privacy-panel");
     expect(privacy).toBeVisible();
     const toggle = within(privacy).getByRole("switch", { name: "Modalità offline rigorosa" });

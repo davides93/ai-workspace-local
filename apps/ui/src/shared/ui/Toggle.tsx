@@ -8,25 +8,30 @@ export function Toggle({
   onChange,
   label,
   disabled,
+  required,
   id,
   className,
   "aria-labelledby": ariaLabelledBy,
   "aria-describedby": ariaDescribedBy,
   "aria-invalid": ariaInvalid,
+  "aria-required": ariaRequired,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   /** Accessible name; omitted when `aria-labelledby` is provided or inherited from `<Field>`. */
   label?: string;
   disabled?: boolean;
+  required?: boolean;
   id?: string;
   className?: string;
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
   "aria-invalid"?: AriaAttributes["aria-invalid"];
+  "aria-required"?: AriaAttributes["aria-required"];
 }) {
   const field = useFieldIds();
   const labelledBy = ariaLabelledBy ?? field.labelId;
+  const isRequired = required !== undefined ? required : field.required || undefined;
   return (
     <button
       type="button"
@@ -37,6 +42,7 @@ export function Toggle({
       aria-label={labelledBy ? undefined : label}
       aria-describedby={mergeDescribedBy(field.errorId, ariaDescribedBy, field.hintId)}
       aria-invalid={ariaInvalid !== undefined ? ariaInvalid : field.invalid ? true : undefined}
+      aria-required={ariaRequired !== undefined ? ariaRequired : isRequired ? true : undefined}
       disabled={disabled}
       className={cx("switch", className)}
       onClick={(e) => {
