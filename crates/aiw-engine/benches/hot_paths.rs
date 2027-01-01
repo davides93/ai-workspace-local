@@ -7,8 +7,8 @@
 //! The corpus comes from a fixed-seed generator, so two runs measure the same data.
 
 use aiw_core::api::{
-    Attachment, AttachmentKind, AttachmentUpload, AuditEntry, ChatImportRequest, ChatMessage, InferenceParams, InferenceProfile, KbAddBody,
-    KbCollectionCreate, RouteMessageRequest, Session,
+    Attachment, AttachmentKind, AttachmentUpload, AuditEntry, BackgroundTask, ChatImportRequest, ChatMessage, InferenceParams,
+    InferenceProfile, KbAddBody, KbCollectionCreate, Proposal, RouteMessageRequest, Session, TaskInstruction, TaskNote,
 };
 use aiw_core::events::{AgEvent, SeqEvent, TimedEvent};
 use aiw_core::paths::DataDirs;
@@ -1149,6 +1149,119 @@ fn turn_versions(c: &mut Criterion) {
     g.finish();
 }
 
+// ------------------------------------------------------------------------- proposals_refresh
+
+fn proposals_refresh(c: &mut Criterion) {
+    let rt = runtime();
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let dirs = DataDirs::at(data.path());
+    dirs.ensure().unwrap();
+    {
+        let st = Store::open(&dirs.db_file()).unwrap();
+        // Seed 10 open proposals (future expiry) so filtered open reads return realistic rows.
+        for i in 0..10usize {
+            st.proposal_insert(&Proposal {
+                id: format!("prp_open_{i:03}"),
+                kind: "proposal".into(),
+                title: format!("Proposta aperta {i}"),
+                noticed: format!("Elemento rilevato {i}"),
+                instruction: format!("Controlla elemento {i}"),
+                source: format!("bench:open:{i}"),
+                agent_id: "operator".into(),
+                status: "open".into(),
+                created_at: "2026-01-01T10:00:00Z".into(),
+                expires_at: "2099-01-01T00:00:00Z".into(),
+                decided_at: None,
+                run_id: None,
+                session_id: None,
+            })
+            .unwrap();
+        }
+        // Seed 50 approved proposals backed by non-terminal bg_task records so every iteration refreshes all 50.
+        for i in 0..50usize {
+            let pid = format!("prp_appr_{i:03}");
+            st.proposal_insert(&Proposal {
+                id: pid.clone(),
+                kind: "proposal".into(),
+                title: format!("Proposta approvata {i}"),
+                noticed: format!("Elemento approvato {i}"),
+                instruction: format!("Esegui attivita {i}"),
+                source: format!("bench:approved:{i}"),
+                agent_id: "operator".into(),
+                status: "approved".into(),
+                created_at: "2026-01-01T10:00:00Z".into(),
+                expires_at: "2099-01-01T00:00:00Z".into(),
+                decided_at: Some("2026-01-01T10:05:00Z".into()),
+                run_id: Some(format!("run_appr_{i:03}")),
+                session_id: Some(format!("ses_appr_{i:03}")),
+            })
+            .unwrap();
+        }
+        // Seed 100 bg_task documents (50 linked to the approved proposals + 50 finished user tasks),
+        // each carrying notes and instructions similar to KEEP_FINISHED workloads.
+        for i in 0..100usize {
+            let linked = i < 50;
+            let notes = (0..20usize)
+                .map(|n| TaskNote {
+                    at: "2026-01-01T10:10:00Z".into(),
+                    text: format!("Nota operativa {n} del lavoro {i}: verifica completata sul documento."),
+                })
+                .collect();
+            let instructions = (0..10usize)
+                .map(|k| TaskInstruction {
+                    id: format!("ins_{i:03}_{k:02}"),
+                    text: format!("Istruzione aggiuntiva {k} per il lavoro {i}."),
+                    source: "user".into(),
+                    created_at: "2026-01-01T10:10:00Z".into(),
+                    status: "delivered".into(),
+                    delivered_at: Some("2026-01-01T10:11:00Z".into()),
+                    delivered_in: Some(1),
+                    note: None,
+                })
+                .collect();
+            let task = BackgroundTask {
+                id: format!("tsk_{i:03}"),
+                title: format!("Lavoro {i}"),
+                instruction: format!("Esegui attivita {i}"),
+                agent_id: "operator".into(),
+                session_id: format!("ses_tsk_{i:03}"),
+                origin: if linked { "proposal" } else { "user" }.into(),
+                proposal_id: linked.then(|| format!("prp_appr_{i:03}")),
+                status: if linked { "paused" } else { "succeeded" }.into(),
+                segments: 2,
+                notes,
+                instructions,
+                created_at: "2026-01-01T10:05:00Z".into(),
+                updated_at: "2026-01-01T10:15:00Z".into(),
+                ..Default::default()
+            };
+            st.put_doc("bg_task", &task.id, &task).unwrap();
+        }
+    }
+    let engine = rt.block_on(async {
+        Engine::new(EngineOptions {
+            data_dir: Some(data.path().to_path_buf()),
+            workspace_root: Some(ws.path().to_path_buf()),
+            mode: "embedded".into(),
+            offline: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+    });
+    assert_eq!(engine.proposals(None, None).unwrap().len(), 60);
+    assert_eq!(engine.proposals(Some("open"), Some("proposal")).unwrap().len(), 10);
+
+    let mut g = c.benchmark_group("proposals_refresh");
+    g.sample_size(20);
+    g.bench_function("all_50_approved_100_tasks", |b| b.iter(|| black_box(engine.proposals(None, None).unwrap())));
+    g.bench_function("open_proposals_50_approved_100_tasks", |b| {
+        b.iter(|| black_box(engine.proposals(Some("open"), Some("proposal")).unwrap()))
+    });
+    g.finish();
+}
+
 criterion_group!(
     benches,
     kb_search,
@@ -1162,6 +1275,7 @@ criterion_group!(
     memory_semantic_search,
     run_lifecycle,
     chat_io_bulk,
-    turn_versions
+    turn_versions,
+    proposals_refresh
 );
 criterion_main!(benches);
