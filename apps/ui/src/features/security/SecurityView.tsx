@@ -9,8 +9,8 @@ import "./security.css";
 
 import { t as tr } from "../../shared/i18n";
 
-type Tab = "policy" | "hooks" | "sandbox" | "access" | "network";
-const TABS: Tab[] = ["policy", "hooks", "sandbox", "access", "network"];
+type Tab = "policy" | "hooks" | "sandbox" | "access";
+const TABS: Tab[] = ["policy", "hooks", "sandbox", "access"];
 
 export function SecurityView() {
   const raw = useParams().tab;
@@ -31,8 +31,7 @@ export function SecurityView() {
           { id: "policy", label: tr("security.policy") },
           { id: "hooks", label: tr("security.hook") },
           { id: "sandbox", label: tr("security.sandbox") },
-          { id: "access", label: tr("security.accessi") },
-          { id: "network", label: tr("security.rete") },
+          { id: "access", label: tr("security.accessi_e_rete") },
         ]}
       />
       <TabPanel idPrefix="sec" id={tab}>
@@ -48,14 +47,10 @@ export function SecurityView() {
         )}
         {tab === "sandbox" && <SandboxPanel />}
         {tab === "access" && (
-          <Section title={tr("security.accessi")} hint={tr("security.chi_puo_usare_questo_computer")}>
-            <AccessPanel />
-          </Section>
-        )}
-        {tab === "network" && (
-          <Section title={tr("security.rete")} hint={tr("security.come_questo_computer_e_raggiungibile")}>
+          <div className="stack">
             <NetworkPanel />
-          </Section>
+            <AccessPanel />
+          </div>
         )}
       </TabPanel>
     </Page>

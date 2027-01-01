@@ -36,7 +36,7 @@ export function AccessPanel({
             <Icon name="alert" size={15} />
             <span>
               {tNode("integrations.il_server_ascolta_solo_su", {
-                link: <Link to="/settings">{t("integrations.impostazioni")}</Link>,
+                link: <Link to="/security/access">{t("integrations.sicurezza_accessi_e_rete")}</Link>,
                 code: <code>{t("integrations.aiw_serve_lan")}</code>,
               })}
             </span>
@@ -81,6 +81,7 @@ export function AccessPanel({
                 code: <code>{t("integrations.authorization_bearer")}</code>,
                 code2: <code>{t("integrations.x_api_key")}</code>,
                 link: <Link to="/devices">{t("integrations.dispositivi")}</Link>,
+                link2: <Link to="/security/access">{t("integrations.sicurezza_accessi_e_rete")}</Link>,
               })}
             </p>
           </section>

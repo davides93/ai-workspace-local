@@ -292,7 +292,7 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 "auth.owner_token_over_lan",
             ),
             (Some(a), Required::Scope(Scope::Gateway | Scope::A2a | Scope::Mcp)) if a.kind == TokenKind::Gateway => (
-                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi",
+                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi e rete",
                 "auth.gateway_scope_denied",
             ),
             _ => ("questo token non ha il permesso per questa funzione: serve l'accesso completo di questo computer", "auth.insufficient_scope"),

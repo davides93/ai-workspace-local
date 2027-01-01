@@ -4341,6 +4341,9 @@ export class MockTransport implements Transport {
     if (value === null) delete l.values[key];
     else l.values[key] = value;
     if (key === "proactive.level") proactiveState.killed = false;
+    if (key === "server.tls" && (value === "off" || value === "self_signed" || value === "files")) {
+      this.tlsMode = value;
+    }
     return this.config();
   }
   async audit() {
