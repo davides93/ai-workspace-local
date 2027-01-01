@@ -14,7 +14,7 @@ export const errorsEn: Record<keyof typeof errorsIt, string> = {
   "error.auth.owner_token_over_lan":
     "This computer's token, when used from another device without TLS, only has paired-device permissions: open AI Workspace on this computer, enable TLS (server.tls), or pair the device again.",
   "error.auth.gateway_scope_denied":
-    "This app token lacks permission for this service: create one with the required scope in Security → Access.",
+    "This app token lacks permission for this service: create one with the required scope in Security → Access & network.",
   "error.auth.insufficient_scope":
     "This token lacks permission for this action: full access from this computer is required.",
   "error.auth.direct_url_denied":

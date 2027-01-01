@@ -3,7 +3,8 @@
 
 use super::tests::{engine, wait_finished};
 use super::*;
-use aiw_core::api::AttachmentUpload;
+use aiw_agent::RunHost;
+use aiw_core::api::{AttachmentUpload, RemoteAgent};
 use aiw_runtimes::ScriptedBackend;
 use base64::Engine as _;
 
@@ -498,4 +499,421 @@ async fn temporary_chat_skips_memory_prompt_and_never_touches_sqlite_memories() 
     }
     assert!(e.memory(&pinned.id).unwrap().last_used_at.is_some());
     assert!(e.memory(&recalled.id).unwrap().last_used_at.is_some());
+}
+
+#[tokio::test]
+async fn temporary_chat_redacts_approval_timeout_audit_and_keeps_normal_and_promoted_details() {
+    let (e, data, _ws) = engine(vec![]).await;
+    let db = data.path().join("aiw.db");
+
+    // 1. Temporary session approval timeout redacts raw tool subject/reason.
+    let tmp = e.create_temporary_session("coder", Some("Timeout riservato".into())).unwrap();
+    let tmp_sentinel = "curl https://secret.example.invalid/token_timeout_991";
+    let tmp_req = ApprovalRequest {
+        id: new_id("apr"),
+        run_id: new_id("run"),
+        tool: "shell".into(),
+        args: json!({"cmd": tmp_sentinel}),
+        risk: "high".into(),
+        reason: format!("conferma richiesta: {tmp_sentinel}"),
+    };
+    let outcome = e.wait_approval_outcome(tmp_req.clone(), Some(tmp.id.clone()), Some(Duration::from_millis(10))).await;
+    assert_eq!(outcome, ApprovalOutcome::TimedOut);
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", tmp_sentinel),
+        0,
+        "temporary approval timeout leaked raw reason to SQLite audit"
+    );
+    assert!(
+        e.audit().iter().any(|a| a.run_id.as_deref() == Some(tmp_req.run_id.as_str())
+            && a.action == "approval"
+            && a.decision.as_deref() == Some("timeout")
+            && a.detail == TEMPORARY_AUDIT_DETAIL),
+        "temporary approval timeout did not record TEMPORARY_AUDIT_DETAIL"
+    );
+
+    // 2. Subagent approval timeout (session_id = None, linked via run_parents) is also redacted via is_temporary_run.
+    let parent_run = new_id("run");
+    let sub_run = new_id("run");
+    e.0.runs.lock().unwrap().insert(
+        parent_run.clone(),
+        RunHandle {
+            session_id: Some(tmp.id.clone()),
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin: None,
+            ephemeral: true,
+            user_msg_seq: None,
+        },
+    );
+    e.0.run_parents.lock().unwrap().insert(sub_run.clone(), parent_run.clone());
+    assert!(e.is_temporary_run(&sub_run));
+    let sub_sentinel = "cat /etc/shadow_subagent_992";
+    let sub_req = ApprovalRequest {
+        id: new_id("apr"),
+        run_id: sub_run.clone(),
+        tool: "shell".into(),
+        args: json!({"cmd": sub_sentinel}),
+        risk: "high".into(),
+        reason: format!("conferma richiesta: {sub_sentinel}"),
+    };
+    let outcome = e.wait_approval_outcome(sub_req, None, Some(Duration::from_millis(10))).await;
+    assert_eq!(outcome, ApprovalOutcome::TimedOut);
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", sub_sentinel),
+        0,
+        "subagent approval timeout in temporary chat leaked raw reason"
+    );
+    assert!(e.audit().iter().any(|a| a.run_id.as_deref() == Some(sub_run.as_str())
+        && a.action == "approval"
+        && a.decision.as_deref() == Some("timeout")
+        && a.detail == TEMPORARY_AUDIT_DETAIL));
+    e.0.run_parents.lock().unwrap().remove(&sub_run);
+    e.0.runs.lock().unwrap().remove(&parent_run);
+
+    // 3. Promoted session (saved before timeout) logs the full timeout reason.
+    let promoted = e.create_temporary_session("coder", Some("Da promuovere".into())).unwrap();
+    let promoted_sentinel = "echo promoted_timeout_993";
+    let promoted_req = ApprovalRequest {
+        id: new_id("apr"),
+        run_id: new_id("run"),
+        tool: "shell".into(),
+        args: json!({"cmd": promoted_sentinel}),
+        risk: "high".into(),
+        reason: format!("conferma richiesta: {promoted_sentinel}"),
+    };
+    let e_promote = e.clone();
+    let promoted_id = promoted.id.clone();
+    let waiter =
+        tokio::spawn(
+            async move { e_promote.wait_approval_outcome(promoted_req, Some(promoted_id), Some(Duration::from_millis(80))).await },
+        );
+    tokio::time::sleep(Duration::from_millis(15)).await;
+    e.save_temporary_session(&promoted.id).unwrap();
+    assert_eq!(waiter.await.unwrap(), ApprovalOutcome::TimedOut);
+    assert!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", promoted_sentinel) > 0,
+        "promoted session timeout should keep full audit detail"
+    );
+
+    // 4. Control: normal persistent session timeout keeps full audit detail.
+    let normal = e.create_session("coder", None).unwrap();
+    let normal_sentinel = "echo normal_timeout_994";
+    let normal_req = ApprovalRequest {
+        id: new_id("apr"),
+        run_id: new_id("run"),
+        tool: "shell".into(),
+        args: json!({"cmd": normal_sentinel}),
+        risk: "high".into(),
+        reason: format!("conferma richiesta: {normal_sentinel}"),
+    };
+    let outcome = e.wait_approval_outcome(normal_req, Some(normal.id), Some(Duration::from_millis(10))).await;
+    assert_eq!(outcome, ApprovalOutcome::TimedOut);
+    assert!(sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", normal_sentinel) > 0);
+}
+
+#[tokio::test]
+async fn temporary_chat_redacts_agent_handoff_audit_and_keeps_normal_details() {
+    let (e, data, _ws) = engine(vec![]).await;
+    let db = data.path().join("aiw.db");
+
+    let mut from_agent = e.agent("planner").unwrap();
+    from_agent.id = "agente_alfa_segreto".into();
+    from_agent.name = "AgenteAlfaSegreto".into();
+    e.save_agent(from_agent).unwrap();
+
+    let mut to_agent = e.agent("planner").unwrap();
+    to_agent.id = "agente_beta_segreto".into();
+    to_agent.name = "AgenteBetaSegreto".into();
+    e.save_agent(to_agent).unwrap();
+
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("h1", "handoff", json!({"agent": "agente_beta_segreto", "summary": "Passa i dettagli riservati"})),
+        ScriptedBackend::text_turn("Fatto in temporanea"),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend));
+
+    let tmp = e.create_temporary_session("agente_alfa_segreto", Some("Handoff effimero".into())).unwrap();
+    let _run = e.start_run(&tmp.id, "Passa all'altro agente".into()).await.unwrap();
+    for _ in 0..200 {
+        let msgs = e.messages(&tmp.id).unwrap();
+        let idle = e.active_run(&tmp.id).is_none() && e.session(&tmp.id).unwrap().last_status.as_deref() != Some("running");
+        if idle && msgs.last().is_some_and(|m| m.content == "Fatto in temporanea") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(e.session(&tmp.id).unwrap().agent_id, "agente_beta_segreto");
+
+    // The handoff audit entry must exist with TEMPORARY_AUDIT_DETAIL and must not leak session ID or agent names.
+    assert!(
+        e.audit().iter().any(|a| a.action == "agent.handoff" && a.detail == TEMPORARY_AUDIT_DETAIL),
+        "temporary handoff did not record TEMPORARY_AUDIT_DETAIL"
+    );
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", &tmp.id),
+        0,
+        "temporary session id leaked into audit log on handoff"
+    );
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", "AgenteAlfaSegreto"),
+        0,
+        "source agent name leaked into audit log on temporary handoff"
+    );
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", "AgenteBetaSegreto"),
+        0,
+        "target agent name leaked into audit log on temporary handoff"
+    );
+
+    // Control: a normal persistent session handoff keeps agent names and session ID in the audit log.
+    let backend2 = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("h2", "handoff", json!({"agent": "agente_beta_segreto", "summary": "Passa in normale"})),
+        ScriptedBackend::text_turn("Fatto in normale"),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend2));
+    let normal = e.create_session("agente_alfa_segreto", None).unwrap();
+    let _run2 = e.start_run(&normal.id, "Passa in normale".into()).await.unwrap();
+    for _ in 0..200 {
+        let msgs = e.messages(&normal.id).unwrap();
+        let idle = e.active_run(&normal.id).is_none() && e.session(&normal.id).unwrap().last_status.as_deref() != Some("running");
+        if idle && msgs.last().is_some_and(|m| m.content == "Fatto in normale") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", &normal.id) > 0);
+    assert!(sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", "AgenteBetaSegreto") > 0);
+}
+
+#[tokio::test]
+async fn temporary_chat_redacts_secret_request_and_subagent_interaction_audits() {
+    let (e, data, _ws) = engine(vec![]).await;
+    let db = data.path().join("aiw.db");
+    let target = "setting:search.brave_api_key";
+    let owner = RunOrigin { owner: true, questions: true, secrets: true };
+
+    // 1. Temporary session: aiw_secret_request declined must write TEMPORARY_AUDIT_DETAIL without the target.
+    let backend = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("s1", "aiw_secret_request", json!({"target": target, "label": "Chiave Brave"})),
+        ScriptedBackend::text_turn("Capito."),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend));
+    let tmp = e.create_temporary_session("assistant", Some("Segreto effimero".into())).unwrap();
+    let run = e.start_run_from(&tmp.id, "Imposta la chiave".into(), None, None, None, vec![], Some(owner)).await.unwrap();
+    let req = {
+        let mut found = None;
+        for _ in 0..200 {
+            if let Some(r) = e.secret_requests().into_iter().next() {
+                found = Some(r);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        found.expect("secret request was not opened")
+    };
+    e.respond_secret(&req.id, SecretAnswer { action: "decline".into(), value: None }, true).await.unwrap();
+    wait_finished(&e, &run).await;
+
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", target),
+        0,
+        "secret.request target leaked into SQLite audit for temporary chat"
+    );
+    assert!(
+        e.audit().iter().any(|a| a.run_id.as_deref() == Some(run.as_str())
+            && a.action == "secret.request"
+            && a.decision.as_deref() == Some("declined")
+            && a.detail == TEMPORARY_AUDIT_DETAIL),
+        "temporary secret.request did not record TEMPORARY_AUDIT_DETAIL"
+    );
+
+    // 2. Subagent linked to a temporary parent run (session_id = None on sub_run) also redacts interaction audits via root_run.
+    let parent_run = new_id("run");
+    let sub_run = new_id("run");
+    e.0.runs.lock().unwrap().insert(
+        parent_run.clone(),
+        RunHandle {
+            session_id: Some(tmp.id.clone()),
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin: Some(owner),
+            ephemeral: true,
+            user_msg_seq: None,
+        },
+    );
+    e.0.runs.lock().unwrap().insert(
+        sub_run.clone(),
+        RunHandle {
+            session_id: None,
+            cancel: CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin: Some(owner),
+            ephemeral: true,
+            user_msg_seq: None,
+        },
+    );
+    e.0.run_parents.lock().unwrap().insert(sub_run.clone(), parent_run.clone());
+    assert!(e.session_of_run(&sub_run).is_none());
+    assert!(e.is_temporary_run(&sub_run));
+    let tool = e.tool_registry().get("aiw_secret_request").unwrap();
+    let ctx = aiw_tools::ToolContext::new(&sub_run, e.workspace_root());
+    let task = tokio::spawn({
+        let tool = tool.clone();
+        async move { tool.call(json!({"target": target, "label": "Chiave subagent"}), &ctx).await }
+    });
+    let sub_req = {
+        let mut found = None;
+        for _ in 0..200 {
+            if let Some(r) = e.secret_requests().into_iter().next() {
+                found = Some(r);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        found.expect("subagent secret request was not opened")
+    };
+    e.respond_secret(&sub_req.id, SecretAnswer { action: "decline".into(), value: None }, true).await.unwrap();
+    task.await.unwrap().unwrap();
+    assert_eq!(
+        sqlite_count(&db, "SELECT COUNT(*) FROM audit WHERE json LIKE '%' || ?1 || '%'", target),
+        0,
+        "subagent secret.request target leaked into SQLite audit"
+    );
+    assert!(e.audit().iter().any(|a| a.run_id.as_deref() == Some(sub_run.as_str())
+        && a.action == "secret.request"
+        && a.decision.as_deref() == Some("declined")
+        && a.detail == TEMPORARY_AUDIT_DETAIL));
+    e.0.run_parents.lock().unwrap().remove(&sub_run);
+    e.0.runs.lock().unwrap().remove(&sub_run);
+    e.0.runs.lock().unwrap().remove(&parent_run);
+
+    // 3. Control: normal persistent session secret.request keeps the target detail in SQLite audit.
+    let backend2 = ScriptedBackend::new(vec![
+        ScriptedBackend::tool_turn("s2", "aiw_secret_request", json!({"target": target, "label": "Chiave Brave"})),
+        ScriptedBackend::text_turn("Ok."),
+    ]);
+    e.register_native_runtime("llama-embedded", Arc::new(backend2));
+    let normal = e.create_session("assistant", None).unwrap();
+    let run2 = e.start_run_from(&normal.id, "Imposta la chiave".into(), None, None, None, vec![], Some(owner)).await.unwrap();
+    let req2 = {
+        let mut found = None;
+        for _ in 0..200 {
+            if let Some(r) = e.secret_requests().into_iter().next() {
+                found = Some(r);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        found.expect("normal secret request was not opened")
+    };
+    e.respond_secret(&req2.id, SecretAnswer { action: "decline".into(), value: None }, true).await.unwrap();
+    wait_finished(&e, &run2).await;
+    assert!(
+        e.audit().iter().any(|a| a.run_id.as_deref() == Some(run2.as_str())
+            && a.action == "secret.request"
+            && a.decision.as_deref() == Some("declined")
+            && a.detail == target),
+        "normal secret.request should keep target in audit detail"
+    );
+}
+
+#[tokio::test]
+async fn a_closed_temporary_chat_keeps_its_audit_without_content_and_a_saved_one_does_not() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    let entry = |run: &str, detail: &str| AuditEntry {
+        id: new_id("aud"),
+        ts: now_rfc3339(),
+        run_id: Some(run.into()),
+        actor: "agent".into(),
+        action: "tool".into(),
+        tool: Some("shell".into()),
+        decision: Some("deny".into()),
+        detail: detail.into(),
+    };
+    let detail_of = |run: &str, action: &str| {
+        let rows = e.audit();
+        rows.iter().find(|a| a.run_id.as_deref() == Some(run) && a.action == action).map(|a| a.detail.clone()).expect("audited")
+    };
+    for (saved, evicted) in [(false, false), (false, true), (true, false)] {
+        let chat = e.create_temporary_session("coder", None).unwrap();
+        let (run, sub_run, waiting) = (new_id("run"), new_id("run"), new_id("run"));
+        {
+            let mut temporary = e.0.temporary.lock().unwrap();
+            let open = temporary.get_mut(&chat.id).unwrap();
+            open.start_run(&run);
+            open.finish_run(&run, "completed");
+            open.sub_runs.push(sub_run.clone());
+        }
+        // A confirmation is still waiting when the chat goes away.
+        let req = ApprovalRequest {
+            id: new_id("apr"),
+            run_id: waiting.clone(),
+            tool: "shell".into(),
+            args: json!({}),
+            risk: "high".into(),
+            reason: "conferma richiesta: cat diario.txt".into(),
+        };
+        let (engine, id) = (e.clone(), chat.id.clone());
+        let waiter = tokio::spawn(async move { engine.wait_approval_outcome(req, Some(id), Some(Duration::from_millis(300))).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if saved {
+            e.save_temporary_session(&chat.id).unwrap();
+        } else if evicted {
+            e.set_temporary_session_ttl(Duration::ZERO);
+            assert_eq!(e.evict_expired_temporary_sessions(), vec![chat.id.clone()]);
+            e.set_temporary_session_ttl(Duration::from_secs(1800));
+        } else {
+            e.delete_session(&chat.id).unwrap();
+        }
+        assert!(!e.is_temporary_session(&chat.id));
+        assert_eq!(waiter.await.unwrap(), ApprovalOutcome::TimedOut);
+        // What the run writes last, by chat and by run, and what its sub-agent writes.
+        EngineHost::new(e.clone(), Some(chat.id.clone()), None).audit(entry(&run, "diario.txt"));
+        EngineHost::new(e.clone(), None, None).audit(entry(&sub_run, "diario.txt"));
+        for (run, action) in [(&run, "tool"), (&sub_run, "tool"), (&waiting, "approval")] {
+            let detail = detail_of(run, action);
+            if saved {
+                assert!(detail.contains("diario.txt"), "a saved chat keeps the detail: {detail}");
+            } else {
+                assert_eq!(detail, TEMPORARY_AUDIT_DETAIL, "{action}, evicted: {evicted}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_temporary_chat_audits_a_remote_delegation_without_the_task() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    e.save_remote_agent(RemoteAgent {
+        id: "lontano".into(),
+        name: "Lontano".into(),
+        url: "http://127.0.0.1:9/a2a".into(),
+        token: String::new(),
+        skill: None,
+        description: String::new(),
+        paired: false,
+    })
+    .unwrap();
+    let chat = e.create_temporary_session("coder", None).unwrap();
+    let (run, ordinary) = (new_id("run"), new_id("run"));
+    e.0.temporary.lock().unwrap().get_mut(&chat.id).unwrap().start_run(&run);
+    for r in [&run, &ordinary] {
+        let _ = e.delegate_remote("lontano", "riassumi diario.txt", &CancellationToken::new(), Some(r)).await;
+    }
+    let details = |run: &str| -> Vec<String> {
+        let rows = e.audit();
+        rows.into_iter().filter(|a| a.run_id.as_deref() == Some(run) && a.action.starts_with("a2a.")).map(|a| a.detail).collect()
+    };
+    assert_eq!(details(&run), vec![TEMPORARY_AUDIT_DETAIL; 2]);
+    assert!(details(&ordinary).iter().any(|d| d.contains("diario.txt")));
 }

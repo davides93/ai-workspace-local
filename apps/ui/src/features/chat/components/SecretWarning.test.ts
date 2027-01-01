@@ -29,9 +29,11 @@ describe("SecretWarning", () => {
     expect(html).toContain("modello cloud remoto");
     expect(html).toContain(BUTTON);
   });
-  it("a secret targeting a remote cloud model with masking active: explains local privacy masking will redact it", () => {
+  it("a secret targeting a remote cloud model with masking active: says that local privacy masking tries to redact it, without promising it", () => {
     const html = render(`Usa ${FAKE_HF}`, () => {}, true, true);
-    expect(html).toContain("mascheramento locale lo oscurerà prima dell&#x27;invio al cloud");
+    expect(html).toContain(
+      "mascheramento locale prova a oscurarlo prima dell&#x27;invio al cloud, ma può non riconoscerlo",
+    );
     expect(html).toContain('data-masked=""');
     expect(html).toContain(BUTTON);
   });
@@ -45,7 +47,7 @@ describe("SecretWarning", () => {
   it("a secret in a hybrid conversation with masking active: explains hybrid cloud risk and local privacy masking", () => {
     const html = render(`Usa ${FAKE_HF}`, () => {}, false, true, true);
     expect(html).toContain("routing ibrido può inviare il messaggio a un modello cloud");
-    expect(html).toContain("mascheramento locale lo oscurerà prima dell&#x27;invio");
+    expect(html).toContain("mascheramento locale prova a oscurarlo, ma può non riconoscerlo");
     expect(html).toContain('data-remote=""');
     expect(html).toContain('data-masked=""');
     expect(html).toContain(BUTTON);

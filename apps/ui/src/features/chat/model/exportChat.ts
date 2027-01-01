@@ -1,5 +1,6 @@
 import {
   type ChatMessage,
+  CLOUD_BUDGET_NOTICE_MESSAGE,
   CLOUD_NOTICE_MESSAGE,
   PRIVACY_NOTICE_MESSAGE,
   RUN_ERROR_MESSAGE,
@@ -7,7 +8,12 @@ import {
 } from "../../../shared/api/types";
 
 /** Stored system messages that hold UI notices as JSON: not part of the printed chat. */
-const INTERNAL_MESSAGES = [RUN_ERROR_MESSAGE, CLOUD_NOTICE_MESSAGE, PRIVACY_NOTICE_MESSAGE];
+const INTERNAL_MESSAGES = [
+  RUN_ERROR_MESSAGE,
+  CLOUD_NOTICE_MESSAGE,
+  PRIVACY_NOTICE_MESSAGE,
+  CLOUD_BUDGET_NOTICE_MESSAGE,
+];
 
 function escapeHtml(raw: string): string {
   return raw

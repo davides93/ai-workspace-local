@@ -335,7 +335,7 @@ impl Engine {
     }
 
     fn channel_audit(&self, channel: &Channel, action: &str, detail: String) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,
@@ -392,19 +392,65 @@ impl Engine {
 
     // ------------------------------------------------------------------ the API
 
-    fn channel_info(&self, ch: &Channel) -> ChannelInfo {
-        let agent_mode = self.agent(&ch.agent_id).map(|a| a.mode).unwrap_or_default();
+    fn channel_live_status(&self, id: &str) -> Option<ChannelStatus> {
+        self.0.channels.entries.lock().unwrap().get(id).map(|e| e.status.lock().unwrap().clone())
+    }
+
+    fn channel_conversation_count(&self, id: &str) -> u32 {
+        self.0.store.list_docs::<ConvDoc>("channel_conv").unwrap_or_default().iter().filter(|c| c.channel_id == id).count() as u32
+    }
+
+    fn channel_info_with(
+        &self,
+        ch: &Channel,
+        agent_mode: &str,
+        st: &State,
+        live: Option<ChannelStatus>,
+        conversations: u32,
+    ) -> ChannelInfo {
         let mut shown = ch.clone();
         shown.secrets = mask(&ch.secrets);
         ChannelInfo {
-            downgraded: ch.mode == MODE_ASK && crate::host::mode_rank(&agent_mode) > crate::host::mode_rank("ask"),
-            status: self.channel_status_of(ch),
+            downgraded: ch.mode == MODE_ASK && crate::host::mode_rank(agent_mode) > crate::host::mode_rank("ask"),
+            status: self.channel_status_with(ch, st, live, conversations),
             channel: shown,
         }
     }
 
+    fn channel_info(&self, ch: &Channel) -> ChannelInfo {
+        let agent_mode = self.agent(&ch.agent_id).map(|a| a.mode).unwrap_or_default();
+        let st = self.channel_state(&ch.id);
+        let live = self.channel_live_status(&ch.id);
+        let conversations = self.channel_conversation_count(&ch.id);
+        self.channel_info_with(ch, &agent_mode, &st, live, conversations)
+    }
+
     pub fn channels(&self) -> Result<Vec<ChannelInfo>> {
-        Ok(self.channels_raw().iter().map(|c| self.channel_info(c)).collect())
+        let raw = self.channels_raw();
+        if raw.is_empty() {
+            return Ok(Vec::new());
+        }
+        let agents = self.0.store.list_docs_map::<AgentProfile>("agent").unwrap_or_default();
+        let states = self.0.store.list_docs_map::<State>("channel_state").unwrap_or_default();
+        let mut conv_counts: HashMap<String, u32> = HashMap::new();
+        for c in self.0.store.list_docs::<ConvDoc>("channel_conv").unwrap_or_default() {
+            *conv_counts.entry(c.channel_id).or_insert(0) += 1;
+        }
+        let mut live_statuses: HashMap<String, ChannelStatus> = {
+            let entries = self.0.channels.entries.lock().unwrap();
+            entries.iter().map(|(id, e)| (id.clone(), e.status.lock().unwrap().clone())).collect()
+        };
+        let default_state = State::default();
+        Ok(raw
+            .iter()
+            .map(|c| {
+                let agent_mode = agents.get(&c.agent_id).map(|a| a.mode.as_str()).unwrap_or("");
+                let st = states.get(&c.id).unwrap_or(&default_state);
+                let live = live_statuses.remove(&c.id);
+                let conversations = conv_counts.get(&c.id).copied().unwrap_or(0);
+                self.channel_info_with(c, agent_mode, st, live, conversations)
+            })
+            .collect())
     }
 
     pub fn channel(&self, id: &str) -> Result<ChannelInfo> {
@@ -415,30 +461,35 @@ impl Engine {
         Ok(self.channel_status_of(&self.channel_doc(id)?))
     }
 
-    fn channel_status_of(&self, ch: &Channel) -> ChannelStatus {
-        let st = self.channel_state(&ch.id);
-        let live = self.0.channels.entries.lock().unwrap().get(&ch.id).map(|e| e.status.lock().unwrap().clone());
+    fn channel_status_with(&self, ch: &Channel, st: &State, live: Option<ChannelStatus>, conversations: u32) -> ChannelStatus {
         let mut s = live.unwrap_or_else(|| {
+            let unavailable = self.channels_unavailable();
             let detail = if !ch.enabled {
                 "Spento: lo accendi tu quando vuoi.".to_string()
-            } else if let Some(why) = self.channels_unavailable() {
-                why
+            } else if let Some(ref why) = unavailable {
+                why.clone()
             } else if let Err(why) = self.channel_ready(ch) {
                 why
             } else {
                 "Spento.".into()
             };
             ChannelStatus {
-                state: if ch.enabled && self.channels_unavailable().is_some() { "unavailable" } else { "off" }.into(),
+                state: if ch.enabled && unavailable.is_some() { "unavailable" } else { "off" }.into(),
                 detail,
                 ..Default::default()
             }
         });
         s.ignored = st.ignored;
         s.handled = st.handled;
-        s.conversations =
-            self.0.store.list_docs::<ConvDoc>("channel_conv").unwrap_or_default().iter().filter(|c| c.channel_id == ch.id).count() as u32;
+        s.conversations = conversations;
         s
+    }
+
+    fn channel_status_of(&self, ch: &Channel) -> ChannelStatus {
+        let st = self.channel_state(&ch.id);
+        let live = self.channel_live_status(&ch.id);
+        let conversations = self.channel_conversation_count(&ch.id);
+        self.channel_status_with(ch, &st, live, conversations)
     }
 
     /// Is everything a channel needs to connect there?

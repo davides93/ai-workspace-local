@@ -9,8 +9,8 @@
 use crate::traces::Redactor;
 use aiw_core::{
     api::{
-        Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, CLOUD_NOTICE_MESSAGE,
-        PRIVACY_NOTICE_MESSAGE, RUN_ERROR_MESSAGE,
+        Attachment, ChatExportFile, ChatImportFailure, ChatImportReport, ChatMessage, Session, ToolCall, CLOUD_BUDGET_NOTICE_MESSAGE,
+        CLOUD_NOTICE_MESSAGE, PRIVACY_NOTICE_MESSAGE, RUN_ERROR_MESSAGE,
     },
     datetime::{format_rfc3339_utc, parse_rfc3339, SecondsFormat},
     error::{Error, Result},
@@ -152,7 +152,11 @@ fn slugify_filename(title: &str) -> String {
 
 /// Stored system messages that hold UI notices as JSON: not part of the readable exports.
 fn is_internal_message(m: &ChatMessage) -> bool {
-    m.role == "system" && matches!(m.name.as_deref(), Some(RUN_ERROR_MESSAGE | CLOUD_NOTICE_MESSAGE | PRIVACY_NOTICE_MESSAGE))
+    m.role == "system"
+        && matches!(
+            m.name.as_deref(),
+            Some(RUN_ERROR_MESSAGE | CLOUD_NOTICE_MESSAGE | PRIVACY_NOTICE_MESSAGE | CLOUD_BUDGET_NOTICE_MESSAGE)
+        )
 }
 
 fn role_label(role: &str) -> &str {
@@ -1136,9 +1140,10 @@ mod tests {
         assert!(md.content.contains("deploy.pdf"));
         assert!(!md.content.contains("internal transient error"));
 
-        // The stored cloud and privacy notices are internal JSON: not part of the readable text.
+        // The stored cloud, cloud budget, and privacy notices are internal JSON: not part of the readable text.
         let mut with_notices = msgs.clone();
-        for name in [aiw_core::api::CLOUD_NOTICE_MESSAGE, aiw_core::api::PRIVACY_NOTICE_MESSAGE] {
+        for name in [aiw_core::api::CLOUD_NOTICE_MESSAGE, aiw_core::api::PRIVACY_NOTICE_MESSAGE, aiw_core::api::CLOUD_BUDGET_NOTICE_MESSAGE]
+        {
             with_notices.push(ChatMessage { role: "system".into(), name: Some(name.into()), ..msgs[0].clone() });
             with_notices.last_mut().unwrap().content = format!("{{\"notice\":\"{name}\"}}");
         }
