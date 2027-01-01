@@ -1,5 +1,5 @@
 import { formatRouteExclusion } from "../../../shared/api/errors";
-import { type AgEvent, type AiwImage, type ApprovalRequest, CLOUD_NOTICE_MESSAGE } from "../../../shared/api/types";
+import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import {
   asQuestionOutcome,
@@ -108,6 +108,29 @@ export function parseCloudNotice(value: unknown): { provider: string; model?: st
   };
 }
 
+/**
+ * Formats a cloud token budget fallback notice (`aiw.cloud_budget` live event or persisted system message).
+ * Uses localized copy when `used` and `limit` are present, falling back to `message` otherwise.
+ */
+export function parseCloudBudgetNotice(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  const nonNegInt = (k: string): number | undefined =>
+    typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? Math.floor(v[k] as number) : undefined;
+  const str = (k: string): string | undefined =>
+    typeof v[k] === "string" && v[k].trim().length > 0 ? v[k].trim() : undefined;
+  const used = nonNegInt("used");
+  const limit = nonNegInt("limit");
+  const role = str("role");
+  const message = str("message");
+  if (used !== undefined && limit !== undefined) {
+    return role
+      ? tr("chat.cloud_budget_fallback_role", { used, limit, role })
+      : tr("chat.cloud_budget_fallback", { used, limit });
+  }
+  return message ?? null;
+}
+
 /** A well-formed `aiw.privacy` custom event (count-only telemetry, never raw secrets/PII/image bytes). */
 export function parsePrivacyEvent(value: unknown): PrivacyNotice | null {
   if (!value || typeof value !== "object") return null;
@@ -128,22 +151,6 @@ export function parsePrivacyEvent(value: unknown): PrivacyNotice | null {
     ...(typeof v.runtime === "string" && v.runtime ? { runtime: v.runtime } : {}),
     ...(typeof v.model === "string" && v.model ? { model: v.model } : {}),
   };
-}
-
-/** A well-formed `aiw.cloud_budget` custom event (count-only token budget exhaustion notice). */
-export function parseCloudBudgetEvent(value: unknown): string | null {
-  if (!value || typeof value !== "object") return null;
-  const v = value as Record<string, unknown>;
-  if (typeof v.message === "string" && v.message.trim().length > 0) {
-    return v.message.trim();
-  }
-  const used = typeof v.used === "number" && Number.isFinite(v.used) && v.used >= 0 ? Math.floor(v.used) : undefined;
-  const limit =
-    typeof v.limit === "number" && Number.isFinite(v.limit) && v.limit >= 0 ? Math.floor(v.limit) : undefined;
-  if (used === undefined && limit === undefined) return null;
-  return tr("chat.budget_exhausted_reason", {
-    reason: used !== undefined && limit !== undefined ? `${used}/${limit} tok` : `${limit ?? used} tok`,
-  });
 }
 
 /** A well-formed `aiw.message_stats` custom event carrying per-message inference telemetry. */
@@ -462,16 +469,17 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case "aiw.runtime":
       append(state, ...runtimeRows(items.length, value));
       return;
-    case ESCALATION_EVENT:
-    case CLOUD_NOTICE_MESSAGE: {
+    case ESCALATION_EVENT: {
       const notice = parseCloudNotice(value);
       if (!notice) return;
       append(state, { kind: "cloud_notice", id: `cn-${items.length}`, ...notice });
       return;
     }
     case CLOUD_BUDGET_EVENT: {
-      const text = parseCloudBudgetEvent(value);
+      const text = parseCloudBudgetNotice(value);
       if (!text) return;
+      const last = items[items.length - 1];
+      if (last?.kind === "note" && last.text === text) return;
       append(state, { kind: "note", id: `cb-${items.length}`, text });
       return;
     }
@@ -531,16 +539,13 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case "aiw.format_error":
       append(state, { kind: "note", id: `fe-${items.length}`, text: tr("chat.la_risposta_non_rispetta_lo") });
       return;
-    case "aiw.approval_request": {
-      const req = value as ApprovalRequest;
-      if (!req?.id || items.some((x) => x.kind === "approval" && x.req.id === req.id)) return;
+    case "aiw.approval_request":
       append(state, {
         kind: "approval",
-        req,
+        req: value as ApprovalRequest,
         ...(readsExternalContent(items) ? { afterExternal: true } : {}),
       });
       return;
-    }
     case QUESTION_EVENT: {
       const q = parseQuestion(value);
       // The same question again (the events of a run replayed on re-attach): the row is already there.

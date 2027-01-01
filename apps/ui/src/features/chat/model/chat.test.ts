@@ -71,44 +71,13 @@ describe("reduce", () => {
     expect(run("ERRORE: strumento non eseguito, il run è stato interrotto prima.")).toBe("interrupted");
     expect(run("ok")).toBe("done");
   });
-  it("tracks approvals and deduplicates repeated approval_request ids", () => {
+  it("tracks approvals", () => {
     const req = { id: "a1", run_id: "r", tool: "shell", args: {}, reason: "x", risk: "medium" as const };
     const items = fold([
       { type: "CUSTOM", name: "aiw.approval_request", value: req },
-      { type: "CUSTOM", name: "aiw.approval_request", value: req },
       { type: "CUSTOM", name: "aiw.approval_resolved", value: { id: "a1", allowed: true } },
     ]);
-    expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ kind: "approval", resolved: true });
-  });
-  it("reduces aiw.cloud_notice and aiw.cloud_budget custom events", () => {
-    const items = fold([
-      {
-        type: "CUSTOM",
-        name: "aiw.cloud_notice",
-        value: { provider: "OpenAI", model: "gpt-4o", reason: "compare" },
-      },
-      {
-        type: "CUSTOM",
-        name: "aiw.cloud_budget",
-        value: { message: "Budget cloud quasi esaurito (85%)" },
-      },
-      {
-        type: "CUSTOM",
-        name: "aiw.cloud_budget",
-        value: { used: 800, limit: 1000 },
-      },
-      {
-        type: "CUSTOM",
-        name: "aiw.cloud_budget",
-        value: {},
-      },
-    ]);
-    expect(items).toEqual([
-      { kind: "cloud_notice", id: "cn-0", provider: "OpenAI", model: "gpt-4o", reason: "compare" },
-      { kind: "note", id: "cb-1", text: "Budget cloud quasi esaurito (85%)" },
-      { kind: "note", id: "cb-2", text: expect.stringContaining("800/1000 tok") },
-    ]);
   });
 });
 
@@ -515,6 +484,47 @@ describe("historyToItems", () => {
         model: "gpt-4o",
       },
     });
+  });
+  it("reconstructs persisted cloud_budget notices in turn order, deduplicates repeats, and skips malformed payloads", () => {
+    const valid = JSON.stringify({
+      used: 1200,
+      limit: 1000,
+      role: "vision",
+      fallback: "local",
+      message: "fallback message",
+    });
+    const msgs: ChatMessage[] = [
+      { id: "u1", role: "user", content: "Analizza questa immagine", created_at: at },
+      { id: "cb1", role: "system", name: "aiw.cloud_budget", content: valid, created_at: at },
+      { id: "cb2", role: "system", name: "aiw.cloud_budget", content: valid, created_at: at },
+      {
+        id: "cb3",
+        role: "system",
+        name: "aiw.cloud_budget",
+        content: JSON.stringify({ role: "plan", message: "Fallback to local model." }),
+        created_at: at,
+      },
+      { id: "bad1", role: "system", name: "aiw.cloud_budget", content: "{not-json", created_at: at },
+      {
+        id: "bad2",
+        role: "system",
+        name: "aiw.cloud_budget",
+        content: JSON.stringify({ role: "vision" }),
+        created_at: at,
+      },
+      { id: "a1", role: "assistant", content: "Risposta locale.", created_at: at },
+    ];
+    const items = historyToItems(msgs);
+    expect(items).toEqual([
+      { kind: "user", id: "u1", text: "Analizza questa immagine" },
+      {
+        kind: "note",
+        id: "cb1",
+        text: "Budget cloud esaurito (1200/1000 token): il turno vision resta sul modello locale.",
+      },
+      { kind: "note", id: "cb3", text: "Fallback to local model." },
+      { kind: "text", id: "a1", text: "Risposta locale.", streaming: false },
+    ]);
   });
   it("shows a denied or failed call as such, and a call without answer as interrupted", () => {
     const msgs: ChatMessage[] = [

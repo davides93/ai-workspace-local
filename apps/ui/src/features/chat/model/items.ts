@@ -6,6 +6,7 @@ import type {
   QuestionOutcome,
   SecretOutcome,
   SecretRequest,
+  TurnVersionsResponse,
 } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import type { SurfaceState } from "../a2ui";
@@ -152,9 +153,26 @@ export function reasoningLabel(it: Extract<Item, { kind: "reasoning" }>): string
   return t("chat.ha_ragionato_per", { seconds });
 }
 
-/** Stable React key of a row. */
-export const itemKey = (it: Item, index: number): string =>
-  `${it.kind}-${it.kind === "approval" ? it.req.id : it.id}-${index}`;
+/**
+ * Stable React keys of the rows. Each version of a reply has its own message id: its row is named after the turn
+ * (and its place from the end of it), so that switching version does not remount the buttons being used.
+ */
+export function itemKeys(items: Item[], versions?: Record<string, TurnVersionsResponse>): string[] {
+  const fromEnd = new Map<string, number>();
+  const keys: string[] = new Array(items.length);
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    const anchor = it.kind === "text" ? versions?.[it.id]?.anchor_message_id : undefined;
+    if (anchor === undefined) {
+      keys[i] = `${it.kind}-${it.kind === "approval" ? it.req.id : it.id}-${i}`;
+      continue;
+    }
+    const n = fromEnd.get(anchor) ?? 0;
+    fromEnd.set(anchor, n + 1);
+    keys[i] = `version-${anchor}-${n}`;
+  }
+  return keys;
+}
 
 /** Stored user messages written by the agent loop's self-check (not typed by the user). */
 export const SELF_CHECK = "aiw.self_check";
@@ -171,7 +189,7 @@ export const PRIVACY_EVENT = "aiw.privacy";
 /** `name` of the custom event emitted on pre-turn hybrid cloud escalation (`vision`, `long_context`). */
 export const ESCALATION_EVENT = "aiw.escalation";
 
-/** `name` of the custom event emitted when a run hits `routing.cloud_budget_tokens`. */
+/** `name` of the custom event emitted when a run's cloud token budget forces a turn onto the local model. */
 export const CLOUD_BUDGET_EVENT = "aiw.cloud_budget";
 
 /** `name` of the custom event carrying per-message inference telemetry. */

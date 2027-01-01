@@ -374,12 +374,33 @@ pub enum WorkspaceTopic {
     Proposals,
     Tasks,
     Update,
+    Audit,
+    Contexts,
+    Mesh,
+    Memories,
+    Kb,
+    Train,
 }
 
 impl WorkspaceTopic {
     /// Topics that require owner (`FULL`) access and must be filtered out for `DEVICE`-scoped streams.
     pub fn is_owner_only(self) -> bool {
-        matches!(self, Self::Browser | Self::BrowserView | Self::Channels)
+        matches!(self, Self::Browser | Self::BrowserView | Self::Channels | Self::Contexts | Self::Mesh)
+    }
+}
+
+/// Minimum interval between emitted [`WorkspaceTopic::Audit`] notifications during tool bursts.
+const AUDIT_NOTIFY_MIN_INTERVAL: Duration = Duration::from_secs(5);
+
+pub(crate) struct AuditNotifyState {
+    min_interval: Duration,
+    last_sent: Option<Instant>,
+    trailing_scheduled: bool,
+}
+
+impl Default for AuditNotifyState {
+    fn default() -> Self {
+        Self { min_interval: AUDIT_NOTIFY_MIN_INTERVAL, last_sent: None, trailing_scheduled: false }
     }
 }
 
@@ -389,8 +410,6 @@ pub struct WorkspaceEvent {
     pub topic: WorkspaceTopic,
     pub ts: u64,
 }
-
-type SessionApprovalGates = HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
 
 pub(crate) struct Inner {
     pub mode: String,
@@ -455,9 +474,6 @@ pub(crate) struct Inner {
     pub turn_knowledge: Mutex<HashMap<String, Vec<String>>>,
     pub approvals: Mutex<HashMap<String, PendingApproval>>,
     pub session_allow: Mutex<HashMap<String, Arc<Mutex<HashSet<String>>>>>,
-    /// Per-(session, approval tool) async mutexes serializing concurrent cloud approval prompts
-    /// (e.g., parallel compare slots) so a session-wide allow resolves waiting slots without duplicates.
-    pub(crate) session_approval_gates: Mutex<SessionApprovalGates>,
     /// Bounded per-session cache of cloud image consent decisions, keyed by `(runtime_id, image_fingerprint) -> allowed`.
     pub(crate) session_image_consent: Mutex<HashMap<String, Arc<Mutex<SessionImageConsentCache>>>>,
     /// Sessions a reflection is being made for (see `learning`).
@@ -473,6 +489,7 @@ pub(crate) struct Inner {
     pub kb_jobs: Mutex<kb::Jobs>,
     pub bus: broadcast::Sender<RunEventMsg>,
     pub workspace_bus: broadcast::Sender<WorkspaceEvent>,
+    pub(crate) audit_notify: Mutex<AuditNotifyState>,
     pub workflow_runs: Mutex<Vec<WorkflowRun>>,
     pub workflow_cancels: Mutex<HashMap<String, CancellationToken>>,
     pub scheduler: Mutex<aiw_workflow::Scheduler>,
@@ -602,6 +619,12 @@ impl SessionPatch {
             && self.topic.is_none()
             && self.dismiss_topic_suggestion.is_none()
     }
+}
+
+struct ValidatedSessionFields {
+    routing_mode: Option<Option<String>>,
+    inference_overrides: Option<Option<aiw_core::api::InferenceOverrides>>,
+    system_prompt: Option<Option<String>>,
 }
 
 const SESSION_META_DOC_KINDS: [&str; 7] = [
@@ -798,7 +821,6 @@ impl Engine {
             runtime_gates: Default::default(),
             approvals: Default::default(),
             session_allow: Default::default(),
-            session_approval_gates: Default::default(),
             session_image_consent: Default::default(),
             reflecting: Default::default(),
             embedding_busy: Default::default(),
@@ -807,6 +829,7 @@ impl Engine {
             kb_jobs: Default::default(),
             bus,
             workspace_bus,
+            audit_notify: Default::default(),
             workflow_runs: Default::default(),
             workflow_cancels: Default::default(),
             scheduler: Default::default(),
@@ -1067,8 +1090,75 @@ impl Engine {
         self.0.workspace_bus.subscribe()
     }
     pub fn notify(&self, topic: WorkspaceTopic) {
+        if topic == WorkspaceTopic::Audit {
+            self.notify_audit();
+            return;
+        }
+        Self::emit_workspace_event(&self.0, topic);
+    }
+
+    fn emit_workspace_event(inner: &Inner, topic: WorkspaceTopic) {
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        let _ = self.0.workspace_bus.send(WorkspaceEvent { topic, ts });
+        let _ = inner.workspace_bus.send(WorkspaceEvent { topic, ts });
+    }
+
+    /// Leading-edge + trailing-edge rate-limiter for [`WorkspaceTopic::Audit`]: emits immediately
+    /// when idle, and coalesces high-frequency bursts into at most one notification per interval.
+    fn notify_audit(&self) {
+        if self.0.workspace_bus.receiver_count() == 0 {
+            return;
+        }
+        let delay = {
+            let mut state = self.0.audit_notify.lock().unwrap();
+            let now = Instant::now();
+            match state.last_sent {
+                Some(prev) if now.saturating_duration_since(prev) < state.min_interval => {
+                    if state.trailing_scheduled {
+                        return;
+                    }
+                    state.trailing_scheduled = true;
+                    state.min_interval.saturating_sub(now.saturating_duration_since(prev))
+                }
+                _ => {
+                    state.last_sent = Some(now);
+                    state.trailing_scheduled = false;
+                    Duration::ZERO
+                }
+            }
+        };
+        if delay.is_zero() {
+            Self::emit_workspace_event(&self.0, WorkspaceTopic::Audit);
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.0.audit_notify.lock().unwrap().trailing_scheduled = false;
+            return;
+        };
+        let weak = Arc::downgrade(&self.0);
+        handle.spawn(async move {
+            tokio::time::sleep(delay).await;
+            let Some(inner) = weak.upgrade() else { return };
+            {
+                let mut state = inner.audit_notify.lock().unwrap();
+                state.last_sent = Some(Instant::now());
+                state.trailing_scheduled = false;
+            }
+            Self::emit_workspace_event(&inner, WorkspaceTopic::Audit);
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_audit_notify_interval(&self, interval: Duration) {
+        let mut state = self.0.audit_notify.lock().unwrap();
+        state.min_interval = interval;
+        state.last_sent = None;
+        state.trailing_scheduled = false;
+    }
+
+    pub(crate) fn record_audit(&self, entry: &AuditEntry) {
+        if self.0.store.add_audit(entry).is_ok() {
+            self.notify(WorkspaceTopic::Audit);
+        }
     }
     /// Docker/Podman on this computer: installed, running, with compose. Read-only (nothing is installed, started or
     /// pulled); the probe launches the engines' command line with timeouts, so it runs off the async threads.
@@ -1291,7 +1381,7 @@ impl Engine {
     }
 
     pub(crate) fn audit_system(&self, action: &str, detail: &str) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,
@@ -1303,7 +1393,7 @@ impl Engine {
         });
     }
     fn audit_user(&self, action: &str, detail: &str) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,
@@ -2127,6 +2217,28 @@ impl Engine {
         self.0.temporary.lock().unwrap().contains(id)
     }
 
+    /// Whether `run_id` (or its root run, for sub-agents) belongs to a temporary session, open or already closed.
+    pub(crate) fn is_temporary_run(&self, run_id: &str) -> bool {
+        let root = self.root_run(run_id);
+        let session_id = self.session_of_run(run_id).or_else(|| self.session_of_run(&root));
+        let temporary = self.0.temporary.lock().unwrap();
+        session_id.as_deref().is_some_and(|s| temporary.was_temporary(s))
+            || temporary.was_temporary_run(run_id)
+            || temporary.was_temporary_run(&root)
+    }
+
+    /// What the audit may say of something that happened in a chat or in a run: `detail`, or only that the chat was a
+    /// temporary one. A temporary chat promises that nothing of it reaches the disk, and that holds after it is closed too.
+    pub(crate) fn audit_detail(&self, session_id: Option<&str>, run_id: Option<&str>, detail: String) -> String {
+        let temporary = session_id.is_some_and(|s| self.0.temporary.lock().unwrap().was_temporary(s))
+            || run_id.is_some_and(|r| self.is_temporary_run(r));
+        if temporary {
+            TEMPORARY_AUDIT_DETAIL.into()
+        } else {
+            detail
+        }
+    }
+
     /// Sets the idle TTL used for evicting inactive temporary sessions from memory.
     pub fn set_temporary_session_ttl(&self, ttl: Duration) {
         self.0.temporary.lock().unwrap().set_ttl(ttl);
@@ -2347,9 +2459,24 @@ impl Engine {
         }
         Ok(cleaned)
     }
+    fn validate_session_patch_fields(&self, agent_id: &str, patch: &mut SessionPatch, owner: bool) -> Result<ValidatedSessionFields> {
+        if let Some(profile) = &patch.profile {
+            self.validate_session_profile(agent_id, profile.as_deref())?;
+        }
+        if let Some(mode) = &patch.mode {
+            self.validate_session_mode(agent_id, mode.as_deref(), owner)?;
+        }
+        let routing_mode = match &patch.routing_mode {
+            Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
+            None => None,
+        };
+        let inference_overrides = patch.inference_overrides.take().map(Self::validate_session_overrides).transpose()?;
+        let system_prompt = patch.system_prompt.take().map(Self::validate_session_prompt).transpose()?;
+        Ok(ValidatedSessionFields { routing_mode, inference_overrides, system_prompt })
+    }
     /// Applies multiple session updates in one call, validating all fields and hydrating the
     /// returned [`Session`] once at the end instead of once per field.
-    pub fn patch_session(&self, id: &str, patch: SessionPatch, owner: bool) -> Result<Session> {
+    pub fn patch_session(&self, id: &str, mut patch: SessionPatch, owner: bool) -> Result<Session> {
         if patch.is_empty() {
             return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()));
         }
@@ -2367,18 +2494,7 @@ impl Engine {
         self.evict_expired_temporary_sessions();
         let temp_agent_id = { self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone()) };
         if let Some(agent_id) = temp_agent_id {
-            if let Some(profile) = &patch.profile {
-                self.validate_session_profile(&agent_id, profile.as_deref())?;
-            }
-            if let Some(mode) = &patch.mode {
-                self.validate_session_mode(&agent_id, mode.as_deref(), owner)?;
-            }
-            let next_routing = match &patch.routing_mode {
-                Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
-                None => None,
-            };
-            let next_overrides = patch.inference_overrides.map(Self::validate_session_overrides).transpose()?;
-            let next_system_prompt = patch.system_prompt.map(Self::validate_session_prompt).transpose()?;
+            let validated = self.validate_session_patch_fields(&agent_id, &mut patch, owner)?;
             if patch.pinned.is_some() {
                 return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per fissarla".into()));
             }
@@ -2396,13 +2512,13 @@ impl Engine {
             if let Some(mode) = patch.mode {
                 entry.session.mode = mode;
             }
-            if let Some(rm) = next_routing {
+            if let Some(rm) = validated.routing_mode {
                 entry.session.routing_mode = rm;
             }
-            if let Some(ov) = next_overrides {
+            if let Some(ov) = validated.inference_overrides {
                 entry.session.inference_overrides = ov;
             }
-            if let Some(sp) = next_system_prompt {
+            if let Some(sp) = validated.system_prompt {
                 entry.session.system_prompt = sp;
             }
             if let Some(topic) = cleaned_topic {
@@ -2416,18 +2532,7 @@ impl Engine {
         }
 
         let base = self.0.store.session(id)?;
-        if let Some(profile) = &patch.profile {
-            self.validate_session_profile(&base.agent_id, profile.as_deref())?;
-        }
-        if let Some(mode) = &patch.mode {
-            self.validate_session_mode(&base.agent_id, mode.as_deref(), owner)?;
-        }
-        let next_routing = match &patch.routing_mode {
-            Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
-            None => None,
-        };
-        let next_overrides = patch.inference_overrides.map(Self::validate_session_overrides).transpose()?;
-        let next_system_prompt = patch.system_prompt.map(Self::validate_session_prompt).transpose()?;
+        let validated = self.validate_session_patch_fields(&base.agent_id, &mut patch, owner)?;
 
         if let Some(title) = cleaned_title {
             self.0.store.rename_session(id, &title)?;
@@ -2448,7 +2553,7 @@ impl Engine {
                 }
             }
         }
-        if let Some(rm) = next_routing {
+        if let Some(rm) = validated.routing_mode {
             match rm {
                 Some(val) => self.0.store.put_doc("session_routing_mode", id, &val)?,
                 None => {
@@ -2456,7 +2561,7 @@ impl Engine {
                 }
             }
         }
-        if let Some(ov) = next_overrides {
+        if let Some(ov) = validated.inference_overrides {
             match ov {
                 Some(val) => self.0.store.put_doc("session_inference_overrides", id, &val)?,
                 None => {
@@ -2464,7 +2569,7 @@ impl Engine {
                 }
             }
         }
-        if let Some(sp) = next_system_prompt {
+        if let Some(sp) = validated.system_prompt {
             match sp {
                 Some(val) => self.0.store.put_doc("session_system_prompt", id, &val)?,
                 None => {
@@ -2491,51 +2596,14 @@ impl Engine {
     /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
     /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
     pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        self.evict_expired_temporary_sessions();
-        let is_temp = self.0.temporary.lock().unwrap().contains(id);
-        if !is_temp && !self.0.store.session_exists(id)? {
-            return Err(Error::NotFound(format!("sessione {id} non trovata")));
-        }
-        let next = self.validate_session_routing_mode(mode)?;
-        if is_temp {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.routing_mode = next;
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match next {
-            Some(val) => self.0.store.put_doc("session_routing_mode", id, &val)?,
-            None => {
-                self.0.store.delete_doc("session_routing_mode", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { routing_mode: Some(mode.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
     pub fn set_session_profile(&self, id: &str, profile_id: Option<&str>) -> Result<Session> {
-        self.evict_expired_temporary_sessions();
-        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
-        let (agent_id, ephemeral) = match temp_agent_id {
-            Some(aid) => (aid, true),
-            None => (self.0.store.session(id)?.agent_id, false),
-        };
-        self.validate_session_profile(&agent_id, profile_id)?;
-        if ephemeral {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.profile = profile_id.map(String::from);
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match profile_id {
-            Some(p) => self.0.store.put_doc("session_profile", id, &p.to_string())?,
-            None => {
-                self.0.store.delete_doc("session_profile", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { profile: Some(profile_id.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     /// Overrides the approval mode of a single conversation (`plan` | `ask` | `auto-edit` | `auto` | `yolo`);
     /// `None` clears the override and returns to the agent's own mode.
@@ -2544,67 +2612,23 @@ impl Engine {
     /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
     /// stricter of the effective `policy.mode` and the session's agent mode).
     pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
-        self.evict_expired_temporary_sessions();
-        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
-        let (agent_id, ephemeral) = match temp_agent_id {
-            Some(aid) => (aid, true),
-            None => (self.0.store.session(id)?.agent_id, false),
-        };
-        self.validate_session_mode(&agent_id, mode, owner)?;
-        if ephemeral {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.mode = mode.map(String::from);
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match mode {
-            Some(m) => self.0.store.put_doc("session_mode", id, &m.to_string())?,
-            None => {
-                self.0.store.delete_doc("session_mode", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { mode: Some(mode.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, owner)
     }
     /// Sets or clears sampling and context overrides for a single conversation.
     /// `None` or an empty `InferenceOverrides` clears all overrides and returns to the profile defaults.
     pub fn set_session_inference_overrides(&self, id: &str, overrides: Option<aiw_core::api::InferenceOverrides>) -> Result<Session> {
-        let is_temporary = self.known_session_is_temporary(id)?;
-        let next = Self::validate_session_overrides(overrides)?;
-        if is_temporary {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.inference_overrides = next;
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match next {
-            Some(ov) => self.0.store.put_doc("session_inference_overrides", id, &ov)?,
-            None => {
-                self.0.store.delete_doc("session_inference_overrides", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { inference_overrides: Some(overrides), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     /// Sets or clears the system prompt override for a single conversation.
     /// `None` or an empty/whitespace-only string clears the override and returns to the agent's own system prompt.
+    ///
+    /// Delegates to [`Engine::patch_session`] with owner privileges (`owner = true`); non-owner HTTP
+    /// requests (`PATCH /api/sessions/{id}`) enforce owner checks directly through [`Engine::patch_session`].
     pub fn set_session_system_prompt(&self, id: &str, prompt: Option<&str>) -> Result<Session> {
-        let is_temporary = self.known_session_is_temporary(id)?;
-        let next = Self::validate_session_prompt(prompt.map(str::to_owned))?;
-        if is_temporary {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.system_prompt = next;
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match next {
-            Some(p) => self.0.store.put_doc("session_system_prompt", id, &p)?,
-            None => {
-                self.0.store.delete_doc("session_system_prompt", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { system_prompt: Some(prompt.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     pub fn create_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
         self.create_session_with(agent_id, title, None)
@@ -3000,7 +3024,7 @@ impl Engine {
     pub fn delete_session(&self, id: &str) -> Result<()> {
         if self.is_temporary_session(id) {
             self.cancel_session_runs(id);
-            self.0.temporary.lock().unwrap().remove(id);
+            self.0.temporary.lock().unwrap().discard(id);
             self.0.runs.lock().unwrap().retain(|_, h| h.session_id.as_deref() != Some(id));
             self.0.session_allow.lock().unwrap().remove(id);
             self.0.session_image_consent.lock().unwrap().remove(id);
@@ -3088,7 +3112,7 @@ impl Engine {
         Ok(())
     }
     fn audit_worktree(&self, session_id: &str, action: &str, detail: String) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,
@@ -3974,6 +3998,30 @@ impl Engine {
                 m.insert("model".into(), json!(model));
             }
             (PRIVACY_NOTICE_MESSAGE, Value::Object(m))
+        } else if name == aiw_agent::CLOUD_BUDGET_EVENT {
+            let used = obj.get("used").and_then(Value::as_u64);
+            let limit = obj.get("limit").and_then(Value::as_u64);
+            let role = str_field("role");
+            let fallback = str_field("fallback");
+            let message = str_field("message");
+            if (used.is_none() || limit.is_none()) && message.is_none() {
+                return None;
+            }
+            let mut m = Map::new();
+            if let Some(used) = used {
+                m.insert("used".into(), json!(used));
+            }
+            if let Some(limit) = limit {
+                m.insert("limit".into(), json!(limit));
+            }
+            if let Some(role) = role {
+                m.insert("role".into(), json!(role));
+            }
+            m.insert("fallback".into(), json!(fallback.unwrap_or("local")));
+            if let Some(message) = message {
+                m.insert("message".into(), json!(message));
+            }
+            (CLOUD_BUDGET_NOTICE_MESSAGE, Value::Object(m))
         } else {
             return None;
         };
@@ -4001,23 +4049,6 @@ impl Engine {
 
     fn session_allow(&self, session_id: &str) -> Arc<Mutex<HashSet<String>>> {
         self.0.session_allow.lock().unwrap().entry(session_id.to_string()).or_default().clone()
-    }
-
-    pub(crate) fn session_approval_gate(&self, session_id: &str, tool: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.0
-            .session_approval_gates
-            .lock()
-            .unwrap()
-            .entry((session_id.to_string(), tool.to_string()))
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone()
-    }
-
-    pub(crate) fn run_cancel_token(&self, run_id: &str) -> Option<CancellationToken> {
-        if run_id.is_empty() {
-            return None;
-        }
-        self.0.runs.lock().unwrap().get(run_id).map(|h| h.cancel.clone())
     }
 
     pub(crate) fn session_image_consent(&self, scope_id: &str) -> Arc<Mutex<SessionImageConsentCache>> {
@@ -5050,21 +5081,27 @@ impl Engine {
         if from_apart || self.kept_apart(&target) {
             return note(format!("Passaggio a «{}» rifiutato: la conversazione non passa da o verso un agente isolato.", target.name));
         }
-        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+        let temporary = if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
             entry.session.agent_id = to.to_string();
             entry.session.updated_at = now_rfc3339();
             entry.touch();
+            true
         } else {
             match self.0.store.session(session_id) {
                 Ok(mut s) => {
                     s.agent_id = to.to_string();
                     s.updated_at = now_rfc3339();
                     let _ = self.0.store.upsert_session(&s);
+                    false
                 }
                 Err(_) => return, // the session was deleted meanwhile
             }
+        };
+        if temporary {
+            self.audit_user("agent.handoff", TEMPORARY_AUDIT_DETAIL);
+        } else {
+            self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         }
-        self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         let input = format!("[Passaggio da {from_name}] {summary}");
         // The next agent starts without an origin: a handoff does not carry the person's rights over.
         if let Err(e) = self
@@ -5193,117 +5230,37 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         let _withdraw = Withdraw(self, req.id.clone());
         let (run_id, tool, reason) = (req.run_id.clone(), req.tool.clone(), req.reason.clone());
-        let cancel = self.run_cancel_token(&run_id);
-        if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
-            return ApprovalOutcome::Denied;
-        }
+        let audit_session_id = session_id.clone();
         self.0.approvals.lock().unwrap().insert(req.id.clone(), PendingApproval { req, tx, session_id });
         self.notify(WorkspaceTopic::Approvals);
-        let wait_answer = async {
-            match timeout {
-                Some(limit) => match tokio::time::timeout(limit, rx).await {
-                    Ok(a) => Ok(a),
-                    Err(_) => Err(limit),
-                },
-                None => Ok(rx.await),
-            }
-        };
-        let result = if let Some(cancel) = cancel {
-            tokio::select! {
-                _ = cancel.cancelled() => return ApprovalOutcome::Denied,
-                r = wait_answer => r,
-            }
-        } else {
-            wait_answer.await
-        };
-        let answer = match result {
-            Ok(a) => a,
-            Err(limit) => {
-                let _ = self.0.store.add_audit(&AuditEntry {
-                    id: new_id("aud"),
-                    ts: now_rfc3339(),
-                    run_id: Some(run_id),
-                    actor: "system".into(),
-                    action: "approval".into(),
-                    tool: Some(tool),
-                    decision: Some("timeout".into()),
-                    detail: format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
-                });
-                return ApprovalOutcome::TimedOut;
-            }
+        let answer = match timeout {
+            Some(limit) => match tokio::time::timeout(limit, rx).await {
+                Ok(a) => a,
+                Err(_) => {
+                    let detail = self.audit_detail(
+                        audit_session_id.as_deref(),
+                        Some(&run_id),
+                        format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
+                    );
+                    self.record_audit(&AuditEntry {
+                        id: new_id("aud"),
+                        ts: now_rfc3339(),
+                        run_id: Some(run_id),
+                        actor: "system".into(),
+                        action: "approval".into(),
+                        tool: Some(tool),
+                        decision: Some("timeout".into()),
+                        detail,
+                    });
+                    return ApprovalOutcome::TimedOut;
+                }
+            },
+            None => rx.await,
         };
         if answer.unwrap_or(false) {
             ApprovalOutcome::Allowed
         } else {
             ApprovalOutcome::Denied
-        }
-    }
-
-    /// Coordinates an interactive `cloud_escalation` confirmation within a session so parallel
-    /// slots (e.g. compare runs) serialize their prompts and reuse a session-wide allow without
-    /// showing duplicate approval cards. Honors run cancellation immediately.
-    pub(crate) async fn confirm_cloud_escalation(
-        &self,
-        run_id: &str,
-        session_id: Option<String>,
-        args: Value,
-        reason: String,
-        timeout: Option<Duration>,
-        emit_fn: impl Fn(&str, AgEvent),
-    ) -> Result<()> {
-        if let Some(sid) = session_id.as_deref() {
-            if self.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
-                return Ok(());
-            }
-        }
-        let cancel = self.run_cancel_token(run_id);
-        let _gate_guard = if let Some(sid) = session_id.as_deref() {
-            let gate = self.session_approval_gate(sid, "cloud_escalation");
-            if let Some(ref c) = cancel {
-                tokio::select! {
-                    _ = c.cancelled() => return Err(Error::Cancelled),
-                    guard = gate.lock_owned() => Some(guard),
-                }
-            } else {
-                Some(gate.lock_owned().await)
-            }
-        } else {
-            None
-        };
-        if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
-            return Err(Error::Cancelled);
-        }
-        if let Some(sid) = session_id.as_deref() {
-            if self.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
-                return Ok(());
-            }
-        }
-        let req = ApprovalRequest {
-            id: new_id("apr"),
-            run_id: run_id.to_string(),
-            tool: "cloud_escalation".into(),
-            args,
-            reason,
-            risk: "medium".into(),
-        };
-        let req_id = req.id.clone();
-        if !run_id.is_empty() {
-            emit_fn(run_id, AgEvent::approval_request(&req));
-        }
-        let outcome = self.wait_approval_outcome(req, session_id, timeout.or_else(|| self.approval_timeout())).await;
-        let allowed = outcome == ApprovalOutcome::Allowed;
-        if !run_id.is_empty() {
-            emit_fn(run_id, AgEvent::approval_resolved(&req_id, allowed));
-        }
-        if !allowed && cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
-            return Err(Error::Cancelled);
-        }
-        match outcome {
-            ApprovalOutcome::Allowed => Ok(()),
-            ApprovalOutcome::Denied => Err(Error::Denied("escalation verso il modello remoto rifiutata dall'utente".into())),
-            ApprovalOutcome::TimedOut => Err(Error::Denied(
-                "nessuna risposta entro il tempo limite (approvals.timeout_s): escalation verso il modello remoto rifiutata".into(),
-            )),
         }
     }
     /// Answers a confirmation as someone who is not the owner (a channel, a paired phone): that is
@@ -5346,7 +5303,7 @@ impl Engine {
                 self.session_allow(s).lock().unwrap().insert(p.req.tool.clone());
             }
         }
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(p.req.run_id.clone()),
@@ -5354,13 +5311,11 @@ impl Engine {
             action: "approval".into(),
             tool: Some(p.req.tool.clone()),
             decision: Some(if allow { "approved" } else { "rejected" }.into()),
-            detail: if p.session_id.as_deref().is_some_and(|s| self.is_temporary_session(s)) {
-                TEMPORARY_AUDIT_DETAIL.into()
-            } else if remember && allow {
-                "consentito per tutta la sessione".into()
-            } else {
-                p.req.reason.clone()
-            },
+            detail: self.audit_detail(
+                p.session_id.as_deref(),
+                Some(&p.req.run_id),
+                if remember && allow { "consentito per tutta la sessione".into() } else { p.req.reason.clone() },
+            ),
         });
         let _ = p.tx.send(allow);
         self.notify(WorkspaceTopic::Approvals);
@@ -5439,7 +5394,7 @@ impl Engine {
         }
         let now = jiff::Zoned::now();
         if let Some(block) = self.automation_gate().evaluate(&now, false) {
-            let _ = self.0.store.add_audit(&AuditEntry {
+            self.record_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: None,
@@ -5481,7 +5436,7 @@ impl Engine {
             if let Some(block) = self.automation_gate().evaluate(&now, false) {
                 tracing::info!(workflow = %id, reason = block.reason, "scheduled trigger skipped by safety gate");
                 self.record_workflow_skip(Some(format!("{name}: {}", block.text)));
-                let _ = self.0.store.add_audit(&AuditEntry {
+                self.record_audit(&AuditEntry {
                     id: new_id("aud"),
                     ts: now_rfc3339(),
                     run_id: None,
@@ -5529,7 +5484,7 @@ impl Engine {
         let run_id = state.run.id.clone();
         let charge_budget = matches!(actor, "workflow" | "webhook")
             || matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. } | WorkflowTrigger::Webhook { .. });
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.clone()),
@@ -5632,7 +5587,7 @@ impl Engine {
                 return Err(Error::NotFound(format!("workflow {} non trovato", st.run.workflow_id)));
             }
         };
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.to_string()),
@@ -5679,7 +5634,7 @@ impl Engine {
             }
         }
         let _ = self.0.store.clear_workflow_state(run_id);
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.to_string()),
@@ -5761,7 +5716,7 @@ impl Engine {
             st.run.pause_text = Some("Interrotto dal riavvio dell'app: riprendi quando vuoi.".into());
             let _ = self.0.store.save_workflow_run(&st.run);
             let _ = self.0.store.save_workflow_state(&st);
-            let _ = self.0.store.add_audit(&AuditEntry {
+            self.record_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: Some(run_id.clone()),
@@ -5937,6 +5892,9 @@ impl Engine {
         if key == "proactive.level" {
             self.proactive_level_set();
         }
+        if key == "server.tls" {
+            self.tls_prepare();
+        }
         if key.starts_with("connectors.") {
             self.sync_connectors();
         }
@@ -6000,7 +5958,7 @@ impl Engine {
             return Err(Error::Conflict("il run è ancora in corso: fermalo prima di ripristinare i file".into()));
         }
         let res = aiw_tools::checkpoint::rewind(&self.0.dirs.checkpoints(), run_id)?;
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.into()),
@@ -6221,7 +6179,7 @@ impl Engine {
         let policy = Policy::new(mode, self.run_rules(), aiw_tools::shell::sandbox_backend().is_some());
         let subject = t.subject(&args);
         let audit = |decision: &str| {
-            let _ = self.0.store.add_audit(&AuditEntry {
+            self.record_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: Some(run_id.into()),
