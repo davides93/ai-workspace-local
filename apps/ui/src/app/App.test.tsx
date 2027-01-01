@@ -42,36 +42,38 @@ describe("App shell: simple interface", () => {
     }
   });
 
-  it("shows the 5-item rail with pinned Kill switch and keeps Developer mode tucked under Advanced in the chat menu", async () => {
+  it("shows the 5-item rail with pinned Kill switch and keeps Simple-mode Quick tools focused without Advanced mode toggle", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
     expect(within(nav).getAllByRole("link")).toHaveLength(5);
     expect(within(nav).getByRole("button", { name: /Kill switch/ })).toBeInTheDocument();
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
-    const sheet = await screen.findByRole("dialog", { name: "Altro" });
-    // Developer mode is inside a collapsed disclosure, not a top-level mode toggle.
-    const adv = within(sheet).getByText("Avanzate");
-    expect(adv.closest("details")).not.toHaveAttribute("open");
+    const sheet = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
+    // Quick tools omits the Advanced mode-switch disclosure and links to Settings instead.
+    expect(within(sheet).queryByText("Avanzate")).toBeNull();
+    expect(within(sheet).getByRole("link", { name: "Tutte le impostazioni" })).toHaveAttribute("href", "#/settings");
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
-  it("the Advanced disclosure in the menu switches to Developer: the collapsible rail groups appear and the address stays", async () => {
+  it("navigating from Quick tools All settings link to Settings and switching to Developer reveals collapsible rail groups", async () => {
     const { user } = await renderApp({ route: "/chat", mode: "simple" });
     const sidebar = screen.getByRole("navigation", { name: "Elenco delle sessioni" }).closest("aside")!;
     await user.click(within(sidebar).getByRole("button", { name: /^Altro\b/ }));
-    const sheet = await screen.findByRole("dialog", { name: "Altro" });
-    await user.click(within(sheet).getByText("Avanzate"));
-    await user.click(within(sheet).getByRole("button", { name: "Passa alla modalità Sviluppatore" }));
+    const sheet = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
+    await user.click(within(sheet).getByRole("link", { name: "Tutte le impostazioni" }));
+    await waitFor(() => expect(location.hash).toBe("#/settings"));
+    const modeGroup = await screen.findByRole("group", { name: "Modalità dell'interfaccia" });
+    await user.click(within(modeGroup).getByRole("button", { name: "Sviluppatore" }));
     const nav = screen.getByRole("navigation", { name: "Sezioni" });
-    // In Developer mode, Work (active route's group) and Control are expanded; Capabilities and Inference are collapsible toggles.
+    // In Developer mode, Work (visited first) and Control (active route's group) are expanded; Inference stays collapsed.
     await waitFor(() =>
-      expect(within(nav).getByRole("button", { name: /^Lavoro/ })).toHaveAttribute("aria-expanded", "true"),
+      expect(within(nav).getByRole("button", { name: /^Controllo/ })).toHaveAttribute("aria-expanded", "true"),
     );
-    expect(within(nav).getByRole("button", { name: /^Controllo/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(nav).getByRole("button", { name: /^Lavoro/ })).toHaveAttribute("aria-expanded", "true");
     expect(within(nav).getByRole("button", { name: /^Inferenza/ })).toHaveAttribute("aria-expanded", "false");
-    expect(location.hash).toMatch(/^#\/chat/);
+    expect(location.hash).toBe("#/settings");
   });
 
   it("shows the Menu button with proposal badge in the left rail on every Simple route and opens MoreSheet from Home and Settings", async () => {
@@ -106,12 +108,12 @@ describe("App shell: simple interface", () => {
     for (const route of ["/", "/chat", "/agents", "/models/explore", "/settings"]) {
       const { user, unmount } = await renderApp({ route, mode: "simple", api });
       const nav = screen.getByRole("navigation", { name: "Sezioni" });
-      const menuBtn = await within(nav).findByRole("button", { name: "Altro 2 proposte in attesa" });
+      const menuBtn = await within(nav).findByRole("button", { name: "Strumenti rapidi 2 proposte in attesa" });
       expect(menuBtn).toHaveAttribute("aria-haspopup", "dialog");
       expect(nav.querySelector(".rail-menu-wrap .nav-badge")).toHaveTextContent("2");
       if (route === "/" || route === "/settings") {
         await user.click(menuBtn);
-        expect(await screen.findByRole("dialog", { name: "Altro" })).toBeInTheDocument();
+        expect(await screen.findByRole("dialog", { name: "Strumenti rapidi" })).toBeInTheDocument();
         await user.keyboard("{Escape}");
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       }

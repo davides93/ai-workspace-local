@@ -253,7 +253,8 @@ impl RuntimeRegistry {
     /// Wraps any non-loopback backend (`remote` or external `sidecar`) in [`PrivacyMaskingBackend`]
     /// unless the resolved privacy config is full passthrough (`mode = off`, `image_policy = allow`,
     /// `embed_policy = allow`). Loopback URLs and passthrough runtimes (such as unconfigured
-    /// `aiw-peer` LAN peers by default) receive the bare backend unchanged.
+    /// `aiw-peer` LAN peers by default) receive the bare backend unchanged. A loopback URL on
+    /// `aiw-peer` is a tunnel to another device: an explicit privacy setting applies there too.
     fn wrap_remote_backend(
         &self,
         m: &RuntimeManifest,
@@ -262,7 +263,7 @@ impl RuntimeRegistry {
         inner: Arc<dyn ChatBackend>,
         hooks: PrivacyHooks,
     ) -> Arc<dyn ChatBackend> {
-        if is_loopback_endpoint(endpoint) {
+        if m.id != "aiw-peer" && is_loopback_endpoint(endpoint) {
             return inner;
         }
         let cfg = self.resolve_privacy_config(m, settings);
@@ -635,6 +636,7 @@ impl RuntimeRegistry {
         let cost_tier =
             settings.get("cost_tier").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(String::from).or_else(|| m.cost_tier.clone());
         let is_external = self.is_external_manifest(&m, s.endpoint.as_deref(), &settings);
+        let cloud_masking = is_external.then(|| self.resolve_privacy_config(&m, &settings).mode.as_str().to_string());
         Ok(RuntimeInfo {
             id: m.id.clone(),
             name: m.name.clone(),
@@ -662,6 +664,7 @@ impl RuntimeRegistry {
             privacy,
             cost_tier,
             is_external,
+            cloud_masking,
             managed: s.managed,
         })
     }
@@ -2136,7 +2139,40 @@ mod tests {
         )
         .unwrap();
         let peer_img_block = reg.backend_for("aiw-peer", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
-        assert!(matches!(peer_img_block.chat(img_req, cancelled).await, Err(Error::Denied(_))));
+        assert!(matches!(peer_img_block.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Denied(_))));
+
+        // 8. Through a loopback tunnel the peer is still another device: same default, same explicit overrides.
+        let tunnel = "http://127.0.0.1:1/v1";
+        reg.update_settings("aiw-peer", json!({"base_url": tunnel, "image_policy": null}).as_object().unwrap().clone()).unwrap();
+        let tunnel_default = reg.backend_for("aiw-peer", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
+        assert!(matches!(tunnel_default.chat(img_req.clone(), cancelled.clone()).await, Err(Error::Cancelled)));
+        assert_eq!(reg.info("aiw-peer").unwrap().cloud_masking.as_deref(), Some("off"));
+
+        reg.update_settings("aiw-peer", json!({"privacy_mode": "strict", "image_policy": "block"}).as_object().unwrap().clone()).unwrap();
+        let tunnel_strict = reg.backend_for("aiw-peer", Some("m"), LoadOverrides::default(), &[]).await.unwrap();
+        assert!(matches!(tunnel_strict.chat(img_req, cancelled).await, Err(Error::Denied(_))));
+        assert_eq!(reg.info("aiw-peer").unwrap().cloud_masking.as_deref(), Some("strict"));
+    }
+
+    #[test]
+    fn runtime_info_tells_the_masking_really_applied() {
+        use crate::privacy::{ImagePolicy, PrivacyDefaults, PrivacyMode};
+        let (reg, _dir) = registry("linux");
+        let set = |v: Value| reg.update_settings("remote-openai", v.as_object().unwrap().clone()).unwrap();
+        let masking = |id: &str| reg.info(id).unwrap().cloud_masking;
+        reg.set_privacy_defaults_provider(Arc::new(|| PrivacyDefaults { mode: PrivacyMode::Off, image_policy: ImagePolicy::Ask }));
+
+        // Only the address is set: the default of the manifest in `settings` is not a choice, the general setting applies.
+        set(json!({"base_url": "https://api.example.invalid/v1"}));
+        assert_eq!(reg.info("remote-openai").unwrap().settings["privacy_mode"], "mask");
+        assert_eq!(masking("remote-openai").as_deref(), Some("off"));
+        set(json!({"privacy_mode": "strict"}));
+        assert_eq!(masking("remote-openai").as_deref(), Some("strict"));
+
+        // Nothing to say about a runtime on this device.
+        set(json!({"base_url": "http://127.0.0.1:8080/v1"}));
+        assert_eq!(masking("remote-openai"), None);
+        assert_eq!(masking("llama-embedded"), None);
     }
 
     #[tokio::test]

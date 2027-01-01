@@ -359,6 +359,7 @@ export const modelsEn: Record<keyof typeof modelsIt, string> = {
   "models.load_gpu_label": "GPU offload layers",
   "models.load_gpu_placeholder": "Runtime default",
   "models.load_gpu_hint": "0 = CPU only, -1 = all layers to GPU, or a specific layer count.",
+  "models.load_gpu_auto": "Automatic (all layers to GPU)",
   "models.load_flash_attn_label": "Flash Attention",
   "models.load_flash_attn_hint": "Reduces VRAM usage and speeds up long prompts on supported GPUs.",
   "models.load_flash_attn_default": "Default (runtime)",

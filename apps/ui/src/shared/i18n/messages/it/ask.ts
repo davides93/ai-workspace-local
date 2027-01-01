@@ -28,7 +28,7 @@ export const askIt = {
     "Resta fra te e la destinazione: l'assistente non lo vede mai e non finisce nella conversazione.",
   "ask.segreto_cifrato": "Su questo computer è cifrato, con una chiave custodita nel portachiavi del sistema.",
   "ask.segreto_in_chiaro":
-    "Su questo computer è salvato senza cifratura: il portachiavi del sistema non è disponibile (o la cifratura è spenta). Vedi Sicurezza → Accessi.",
+    "Su questo computer è salvato senza cifratura: il portachiavi del sistema non è disponibile (o la cifratura è spenta). Vedi Sicurezza → Accessi e rete.",
   "ask.segreto_campo": "Valore di «{label}»",
   "ask.mostra_il_valore": "Mostra il valore",
   "ask.salva": "Salva",

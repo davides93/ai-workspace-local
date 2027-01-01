@@ -1,16 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApi } from "../../shared/api/context";
-import type {
-  AgEvent,
-  ApprovalRequest,
-  AttachmentUpload,
-  CompareGroup,
-  CompareStats,
-  RunState,
-  ThinkingMode,
-  TurnVersionsResponse,
-  WebSearchMode,
+import {
+  type AgEvent,
+  type ApprovalRequest,
+  type AttachmentUpload,
+  CLOUD_NOTICE_MESSAGE,
+  type CompareGroup,
+  type CompareStats,
+  type RunState,
+  type ThinkingMode,
+  type TurnVersionsResponse,
+  type WebSearchMode,
 } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { errorMessage, isNotFound } from "../../shared/lib/errors";
@@ -24,9 +25,11 @@ import { historyToItems } from "./model/history";
 import { imagesFor, rememberImage, rememberSessionImages } from "./model/imageCache";
 import {
   type ApprovalItem,
+  CLOUD_BUDGET_EVENT,
   ESCALATION_EVENT,
   HANDOFF,
   type Item,
+  PRIVACY_EVENT,
   type QuestionItem,
   type SecretItem,
   type ToolImage,
@@ -45,6 +48,20 @@ function callSafely<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   } catch {
     return Promise.resolve(fallback);
   }
+}
+
+/** Settles any unresolved approval items belonging to finished or cancelled compare runs. */
+function settleApprovalsForRuns(prev: Item[], runIds: ReadonlySet<string>): Item[] {
+  if (runIds.size === 0) return prev;
+  let changed = false;
+  const next = prev.map((it) => {
+    if (it.kind === "approval" && it.resolved === undefined && runIds.has(it.req.run_id)) {
+      changed = true;
+      return { ...it, resolved: false };
+    }
+    return it;
+  });
+  return changed ? next : prev;
 }
 
 /** Patches newly loaded screenshots onto matching tool cards in place without touching live stream rows. */
@@ -436,65 +453,90 @@ export function useConversation(
     compareUnsubs.current.clear();
   }, []);
 
-  const handleCompareEvent = useCallback((forSession: string, groupId: string, candidateId: string, e: AgEvent) => {
-    if (current.current !== forSession) return;
-    if (e.type === "RUN_FINISHED" || e.type === "RUN_ERROR") {
-      compareUnsubs.current.get(candidateId)?.();
-      compareUnsubs.current.delete(candidateId);
-    }
-    setCompares((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        let changed = false;
-        const candidates = g.candidates.map((c) => {
-          if (c.id !== candidateId) return c;
-          if (e.type === "TEXT_MESSAGE_CONTENT") {
-            changed = true;
-            return { ...c, status: "running", content: c.content + e.delta };
-          }
-          if (e.type === "CUSTOM" && e.name === "aiw.compare_status") {
-            const st =
-              typeof e.value === "object" && e.value !== null ? (e.value as { status?: unknown }).status : null;
-            if (typeof st === "string" && st !== c.status) {
+  const handleCompareEvent = useCallback(
+    (forSession: string, groupId: string, candidateId: string, candidateRunId: string, e: AgEvent) => {
+      if (current.current !== forSession) return;
+      if (e.type === "CUSTOM") {
+        if (e.name === "aiw.approval_request" || e.name === "aiw.approval_resolved") {
+          setItems((prev) => reduceBatch(prev, [e]));
+          void qc.invalidateQueries({ queryKey: qk.approvals() });
+        } else if (
+          e.name === PRIVACY_EVENT ||
+          e.name === CLOUD_NOTICE_MESSAGE ||
+          e.name === ESCALATION_EVENT ||
+          e.name === CLOUD_BUDGET_EVENT
+        ) {
+          setItems((prev) => reduceBatch(prev, [e]));
+        } else if (
+          e.name === "aiw.runtime" &&
+          typeof e.value === "object" &&
+          e.value !== null &&
+          (e.value as { escalated?: unknown }).escalated === true
+        ) {
+          setItems((prev) => reduceBatch(prev, [{ type: "CUSTOM", name: CLOUD_NOTICE_MESSAGE, value: e.value }]));
+        }
+      }
+      if (e.type === "RUN_FINISHED" || e.type === "RUN_ERROR") {
+        compareUnsubs.current.get(candidateId)?.();
+        compareUnsubs.current.delete(candidateId);
+        setItems((prev) => settleApprovalsForRuns(prev, new Set([candidateRunId])));
+        void qc.invalidateQueries({ queryKey: qk.approvals() });
+      }
+      setCompares((prev) =>
+        prev.map((g) => {
+          if (g.id !== groupId) return g;
+          let changed = false;
+          const candidates = g.candidates.map((c) => {
+            if (c.id !== candidateId) return c;
+            if (e.type === "TEXT_MESSAGE_CONTENT") {
               changed = true;
-              return { ...c, status: st };
+              return { ...c, status: "running", content: c.content + e.delta };
             }
-          }
-          if (
-            e.type === "CUSTOM" &&
-            e.name === "aiw.message_stats" &&
-            typeof e.value === "object" &&
-            e.value !== null
-          ) {
-            const v = e.value as Record<string, unknown>;
-            const stats: CompareStats = {
-              ...(typeof v.prompt_tokens === "number" ? { prompt_tokens: v.prompt_tokens } : {}),
-              ...(typeof v.completion_tokens === "number" ? { completion_tokens: v.completion_tokens } : {}),
-              ...(typeof v.tokens_per_s === "number" ? { tokens_per_s: v.tokens_per_s } : {}),
-              ...(typeof v.ttft_ms === "number" ? { ttft_ms: v.ttft_ms } : {}),
-              ...(typeof v.finish_reason === "string" ? { finish_reason: v.finish_reason } : {}),
-            };
-            changed = true;
-            return { ...c, stats: { ...c.stats, ...stats } };
-          }
-          if (e.type === "RUN_FINISHED") {
-            changed = true;
-            return { ...c, status: c.status === "cancelled" || c.status === "failed" ? c.status : "succeeded" };
-          }
-          if (e.type === "RUN_ERROR") {
-            changed = true;
-            const cancelled = e.code === "cancelled";
-            return { ...c, status: cancelled ? "cancelled" : "failed", error: cancelled ? undefined : e.message };
-          }
-          return c;
-        });
-        if (!changed) return g;
-        const anyActive = candidates.some((c) => c.status === "queued" || c.status === "running");
-        const nextStatus = anyActive ? "running" : g.status === "running" ? "completed" : g.status;
-        return { ...g, status: nextStatus, candidates };
-      }),
-    );
-  }, []);
+            if (e.type === "CUSTOM" && e.name === "aiw.compare_status") {
+              const st =
+                typeof e.value === "object" && e.value !== null ? (e.value as { status?: unknown }).status : null;
+              if (typeof st === "string" && st !== c.status) {
+                changed = true;
+                return { ...c, status: st };
+              }
+            }
+            if (
+              e.type === "CUSTOM" &&
+              e.name === "aiw.message_stats" &&
+              typeof e.value === "object" &&
+              e.value !== null
+            ) {
+              const v = e.value as Record<string, unknown>;
+              const stats: CompareStats = {
+                ...(typeof v.prompt_tokens === "number" ? { prompt_tokens: v.prompt_tokens } : {}),
+                ...(typeof v.completion_tokens === "number" ? { completion_tokens: v.completion_tokens } : {}),
+                ...(typeof v.tokens_per_s === "number" ? { tokens_per_s: v.tokens_per_s } : {}),
+                ...(typeof v.ttft_ms === "number" ? { ttft_ms: v.ttft_ms } : {}),
+                ...(typeof v.finish_reason === "string" ? { finish_reason: v.finish_reason } : {}),
+              };
+              changed = true;
+              return { ...c, stats: { ...c.stats, ...stats } };
+            }
+            if (e.type === "RUN_FINISHED") {
+              changed = true;
+              return { ...c, status: c.status === "cancelled" || c.status === "failed" ? c.status : "succeeded" };
+            }
+            if (e.type === "RUN_ERROR") {
+              changed = true;
+              const cancelled = e.code === "cancelled";
+              return { ...c, status: cancelled ? "cancelled" : "failed", error: cancelled ? undefined : e.message };
+            }
+            return c;
+          });
+          if (!changed) return g;
+          const anyActive = candidates.some((c) => c.status === "queued" || c.status === "running");
+          const nextStatus = anyActive ? "running" : g.status === "running" ? "completed" : g.status;
+          return { ...g, status: nextStatus, candidates };
+        }),
+      );
+    },
+    [qc],
+  );
 
   const attachCompareGroup = useCallback(
     (group: CompareGroup, forSession: string) => {
@@ -502,7 +544,9 @@ export function useConversation(
         if (cand.status !== "queued" && cand.status !== "running") continue;
         if (compareUnsubs.current.has(cand.id)) continue;
         rememberRun(cand.run_id, forSession);
-        const stopSub = api.subscribeRun(cand.run_id, (e) => handleCompareEvent(forSession, group.id, cand.id, e));
+        const stopSub = api.subscribeRun(cand.run_id, (e) =>
+          handleCompareEvent(forSession, group.id, cand.id, cand.run_id, e),
+        );
         compareUnsubs.current.set(cand.id, stopSub);
       }
     },
@@ -1064,13 +1108,19 @@ export function useConversation(
       try {
         const res = await api.selectCompareCandidate(sid, groupId, candidateId);
         if (current.current !== sid) return false;
+        const groupRunIds = new Set(res.group.candidates.map((c) => c.run_id));
+        for (const c of res.group.candidates) {
+          compareUnsubs.current.get(c.id)?.();
+          compareUnsubs.current.delete(c.id);
+        }
         setCompares((prev) => prev.map((g) => (g.id === groupId ? res.group : g)));
         setItems((prev) => [
-          ...prev,
+          ...settleApprovalsForRuns(prev, groupRunIds),
           { kind: "text", id: res.message.id, text: res.message.content, streaming: false },
         ]);
         setVersions((prev) => ({ ...prev, [res.message.id]: res.versions }));
         void qc.invalidateQueries({ queryKey: qk.sessions.all() });
+        void qc.invalidateQueries({ queryKey: qk.approvals() });
         toast(t("chat.confronta_promossa"));
         return true;
       } catch (e) {
@@ -1088,12 +1138,23 @@ export function useConversation(
       const sid = latest.current.sessionId;
       if (!sid) return false;
       setCompareResolving({ groupId, merging: true });
+      // Merge runs execute server-side without a dedicated SSE subscription; invalidate approvals
+      // while the request is in flight so cloud_escalation confirmations surface immediately.
+      void qc.invalidateQueries({ queryKey: qk.approvals() });
+      const approvalPoll = setInterval(() => {
+        void qc.invalidateQueries({ queryKey: qk.approvals() });
+      }, 600);
       try {
         const res = await api.mergeCompareResponses(sid, groupId);
         if (current.current !== sid) return false;
+        const groupRunIds = new Set(res.group.candidates.map((c) => c.run_id));
+        for (const c of res.group.candidates) {
+          compareUnsubs.current.get(c.id)?.();
+          compareUnsubs.current.delete(c.id);
+        }
         setCompares((prev) => prev.map((g) => (g.id === groupId ? res.group : g)));
         setItems((prev) => [
-          ...prev,
+          ...settleApprovalsForRuns(prev, groupRunIds),
           { kind: "text", id: res.message.id, text: res.message.content, streaming: false },
         ]);
         setVersions((prev) => ({ ...prev, [res.message.id]: res.versions }));
@@ -1104,6 +1165,8 @@ export function useConversation(
         toast(errorMessage(e), "crit");
         return false;
       } finally {
+        clearInterval(approvalPoll);
+        void qc.invalidateQueries({ queryKey: qk.approvals() });
         setCompareResolving((cur) => (cur?.groupId === groupId ? null : cur));
       }
     },
