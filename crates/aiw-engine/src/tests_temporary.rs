@@ -3,7 +3,8 @@
 
 use super::tests::{engine, wait_finished};
 use super::*;
-use aiw_core::api::AttachmentUpload;
+use aiw_agent::RunHost;
+use aiw_core::api::{AttachmentUpload, RemoteAgent};
 use aiw_runtimes::ScriptedBackend;
 use base64::Engine as _;
 
@@ -824,4 +825,95 @@ async fn temporary_chat_redacts_secret_request_and_subagent_interaction_audits()
             && a.detail == target),
         "normal secret.request should keep target in audit detail"
     );
+}
+
+#[tokio::test]
+async fn a_closed_temporary_chat_keeps_its_audit_without_content_and_a_saved_one_does_not() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    let entry = |run: &str, detail: &str| AuditEntry {
+        id: new_id("aud"),
+        ts: now_rfc3339(),
+        run_id: Some(run.into()),
+        actor: "agent".into(),
+        action: "tool".into(),
+        tool: Some("shell".into()),
+        decision: Some("deny".into()),
+        detail: detail.into(),
+    };
+    let detail_of = |run: &str, action: &str| {
+        let rows = e.audit();
+        rows.iter().find(|a| a.run_id.as_deref() == Some(run) && a.action == action).map(|a| a.detail.clone()).expect("audited")
+    };
+    for (saved, evicted) in [(false, false), (false, true), (true, false)] {
+        let chat = e.create_temporary_session("coder", None).unwrap();
+        let (run, sub_run, waiting) = (new_id("run"), new_id("run"), new_id("run"));
+        {
+            let mut temporary = e.0.temporary.lock().unwrap();
+            let open = temporary.get_mut(&chat.id).unwrap();
+            open.start_run(&run);
+            open.finish_run(&run, "completed");
+            open.sub_runs.push(sub_run.clone());
+        }
+        // A confirmation is still waiting when the chat goes away.
+        let req = ApprovalRequest {
+            id: new_id("apr"),
+            run_id: waiting.clone(),
+            tool: "shell".into(),
+            args: json!({}),
+            risk: "high".into(),
+            reason: "conferma richiesta: cat diario.txt".into(),
+        };
+        let (engine, id) = (e.clone(), chat.id.clone());
+        let waiter = tokio::spawn(async move { engine.wait_approval_outcome(req, Some(id), Some(Duration::from_millis(300))).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if saved {
+            e.save_temporary_session(&chat.id).unwrap();
+        } else if evicted {
+            e.set_temporary_session_ttl(Duration::ZERO);
+            assert_eq!(e.evict_expired_temporary_sessions(), vec![chat.id.clone()]);
+            e.set_temporary_session_ttl(Duration::from_secs(1800));
+        } else {
+            e.delete_session(&chat.id).unwrap();
+        }
+        assert!(!e.is_temporary_session(&chat.id));
+        assert_eq!(waiter.await.unwrap(), ApprovalOutcome::TimedOut);
+        // What the run writes last, by chat and by run, and what its sub-agent writes.
+        EngineHost::new(e.clone(), Some(chat.id.clone()), None).audit(entry(&run, "diario.txt"));
+        EngineHost::new(e.clone(), None, None).audit(entry(&sub_run, "diario.txt"));
+        for (run, action) in [(&run, "tool"), (&sub_run, "tool"), (&waiting, "approval")] {
+            let detail = detail_of(run, action);
+            if saved {
+                assert!(detail.contains("diario.txt"), "a saved chat keeps the detail: {detail}");
+            } else {
+                assert_eq!(detail, TEMPORARY_AUDIT_DETAIL, "{action}, evicted: {evicted}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_temporary_chat_audits_a_remote_delegation_without_the_task() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    e.save_remote_agent(RemoteAgent {
+        id: "lontano".into(),
+        name: "Lontano".into(),
+        url: "http://127.0.0.1:9/a2a".into(),
+        token: String::new(),
+        skill: None,
+        description: String::new(),
+        paired: false,
+    })
+    .unwrap();
+    let chat = e.create_temporary_session("coder", None).unwrap();
+    let (run, ordinary) = (new_id("run"), new_id("run"));
+    e.0.temporary.lock().unwrap().get_mut(&chat.id).unwrap().start_run(&run);
+    for r in [&run, &ordinary] {
+        let _ = e.delegate_remote("lontano", "riassumi diario.txt", &CancellationToken::new(), Some(r)).await;
+    }
+    let details = |run: &str| -> Vec<String> {
+        let rows = e.audit();
+        rows.into_iter().filter(|a| a.run_id.as_deref() == Some(run) && a.action.starts_with("a2a.")).map(|a| a.detail).collect()
+    };
+    assert_eq!(details(&run), vec![TEMPORARY_AUDIT_DETAIL; 2]);
+    assert!(details(&ordinary).iter().any(|d| d.contains("diario.txt")));
 }

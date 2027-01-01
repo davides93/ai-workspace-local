@@ -2127,6 +2127,28 @@ impl Engine {
         self.0.temporary.lock().unwrap().contains(id)
     }
 
+    /// Whether `run_id` (or its root run, for sub-agents) belongs to a temporary session, open or already closed.
+    pub(crate) fn is_temporary_run(&self, run_id: &str) -> bool {
+        let root = self.root_run(run_id);
+        let session_id = self.session_of_run(run_id).or_else(|| self.session_of_run(&root));
+        let temporary = self.0.temporary.lock().unwrap();
+        session_id.as_deref().is_some_and(|s| temporary.was_temporary(s))
+            || temporary.was_temporary_run(run_id)
+            || temporary.was_temporary_run(&root)
+    }
+
+    /// What the audit may say of something that happened in a chat or in a run: `detail`, or only that the chat was a
+    /// temporary one. A temporary chat promises that nothing of it reaches the disk, and that holds after it is closed too.
+    pub(crate) fn audit_detail(&self, session_id: Option<&str>, run_id: Option<&str>, detail: String) -> String {
+        let temporary = session_id.is_some_and(|s| self.0.temporary.lock().unwrap().was_temporary(s))
+            || run_id.is_some_and(|r| self.is_temporary_run(r));
+        if temporary {
+            TEMPORARY_AUDIT_DETAIL.into()
+        } else {
+            detail
+        }
+    }
+
     /// Sets the idle TTL used for evicting inactive temporary sessions from memory.
     pub fn set_temporary_session_ttl(&self, ttl: Duration) {
         self.0.temporary.lock().unwrap().set_ttl(ttl);
@@ -2912,7 +2934,7 @@ impl Engine {
     pub fn delete_session(&self, id: &str) -> Result<()> {
         if self.is_temporary_session(id) {
             self.cancel_session_runs(id);
-            self.0.temporary.lock().unwrap().remove(id);
+            self.0.temporary.lock().unwrap().discard(id);
             self.0.runs.lock().unwrap().retain(|_, h| h.session_id.as_deref() != Some(id));
             self.0.session_allow.lock().unwrap().remove(id);
             self.0.session_image_consent.lock().unwrap().remove(id);
@@ -4945,21 +4967,27 @@ impl Engine {
         if from_apart || self.kept_apart(&target) {
             return note(format!("Passaggio a «{}» rifiutato: la conversazione non passa da o verso un agente isolato.", target.name));
         }
-        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+        let temporary = if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
             entry.session.agent_id = to.to_string();
             entry.session.updated_at = now_rfc3339();
             entry.touch();
+            true
         } else {
             match self.0.store.session(session_id) {
                 Ok(mut s) => {
                     s.agent_id = to.to_string();
                     s.updated_at = now_rfc3339();
                     let _ = self.0.store.upsert_session(&s);
+                    false
                 }
                 Err(_) => return, // the session was deleted meanwhile
             }
+        };
+        if temporary {
+            self.audit_user("agent.handoff", TEMPORARY_AUDIT_DETAIL);
+        } else {
+            self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         }
-        self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         let input = format!("[Passaggio da {from_name}] {summary}");
         // The next agent starts without an origin: a handoff does not carry the person's rights over.
         if let Err(e) = self
@@ -5088,12 +5116,18 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         let _withdraw = Withdraw(self, req.id.clone());
         let (run_id, tool, reason) = (req.run_id.clone(), req.tool.clone(), req.reason.clone());
+        let audit_session_id = session_id.clone();
         self.0.approvals.lock().unwrap().insert(req.id.clone(), PendingApproval { req, tx, session_id });
         self.notify(WorkspaceTopic::Approvals);
         let answer = match timeout {
             Some(limit) => match tokio::time::timeout(limit, rx).await {
                 Ok(a) => a,
                 Err(_) => {
+                    let detail = self.audit_detail(
+                        audit_session_id.as_deref(),
+                        Some(&run_id),
+                        format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
+                    );
                     let _ = self.0.store.add_audit(&AuditEntry {
                         id: new_id("aud"),
                         ts: now_rfc3339(),
@@ -5102,7 +5136,7 @@ impl Engine {
                         action: "approval".into(),
                         tool: Some(tool),
                         decision: Some("timeout".into()),
-                        detail: format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
+                        detail,
                     });
                     return ApprovalOutcome::TimedOut;
                 }
@@ -5163,13 +5197,11 @@ impl Engine {
             action: "approval".into(),
             tool: Some(p.req.tool.clone()),
             decision: Some(if allow { "approved" } else { "rejected" }.into()),
-            detail: if p.session_id.as_deref().is_some_and(|s| self.is_temporary_session(s)) {
-                TEMPORARY_AUDIT_DETAIL.into()
-            } else if remember && allow {
-                "consentito per tutta la sessione".into()
-            } else {
-                p.req.reason.clone()
-            },
+            detail: self.audit_detail(
+                p.session_id.as_deref(),
+                Some(&p.req.run_id),
+                if remember && allow { "consentito per tutta la sessione".into() } else { p.req.reason.clone() },
+            ),
         });
         let _ = p.tx.send(allow);
         self.notify(WorkspaceTopic::Approvals);
