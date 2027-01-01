@@ -1634,6 +1634,10 @@ pub const CLOUD_NOTICE_MESSAGE: &str = "aiw.cloud_notice";
 /// (`content` is JSON matching `aiw.privacy`: mode, image_policy, counts, optional runtime/model).
 /// Never carries raw secrets, PII values, or image bytes; never sent to the model.
 pub const PRIVACY_NOTICE_MESSAGE: &str = "aiw.privacy";
+/// `name` of a stored `system` audit message recording a cloud token budget fallback notice
+/// (`content` is metadata-only JSON: used, limit, role, fallback, optional message). Part of chat
+/// history, never sent to the model.
+pub const CLOUD_BUDGET_NOTICE_MESSAGE: &str = "aiw.cloud_budget";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatMessage {
@@ -1808,6 +1812,39 @@ pub struct AttachmentData {
     pub mime: String,
     /// Base64 of the bytes.
     pub data: String,
+}
+
+/// Lightweight metadata of an attachment stored on a queued message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QueuedAttachmentMeta {
+    pub name: String,
+    pub mime: String,
+    /// Decoded size in bytes.
+    pub size: u64,
+}
+
+/// Most follow-up messages one session can hold in its queue.
+pub const MAX_QUEUED_MESSAGES: usize = 20;
+/// Most bytes (text plus base64 attachments) one session can hold in its queue: two messages with the largest attachments.
+pub const MAX_QUEUED_BYTES: usize = 2 * (MAX_ATTACHMENTS_TOTAL_BYTES / 3 * 4 + (2 << 20));
+
+/// A follow-up user message queued for a session while a run is active.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QueuedMessage {
+    pub id: String,
+    pub session_id: String,
+    pub seq: i64,
+    pub input: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<QueuedAttachmentMeta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge_collections: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_search: Option<WebSearchMode>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 /// Longest note accepted with a rating.

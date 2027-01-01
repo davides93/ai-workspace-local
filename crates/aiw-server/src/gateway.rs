@@ -1,23 +1,48 @@
 //! OpenAI-compatible gateway: lets any app (editors, Claude Code via a proxy, Codex `--oss`,
 //! OpenCode, CopilotKit…) use the local runtimes through `http://<device>:7777/v1`.
 
-use crate::extract::Json;
+use crate::extract::{ApiRejection, Json, JsonBody};
+use crate::gateway_logs::{capture_if_enabled, compute_tokens_per_sec, sanitize_headers, GatewayLogEntry, GatewayProtocol, StreamTracker};
 use crate::{ApiError, AppState};
 use aiw_runtimes::{ChatDelta, ChatRequest, Msg, ResponseFormat, ToolSpec};
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-pub async fn models(State(s): State<AppState>) -> Json<Value> {
+pub async fn models(State(s): State<AppState>, headers: HeaderMap) -> Json<Value> {
+    let started = Instant::now();
     let data: Vec<Value> =
         s.engine.gateway_models().into_iter().map(|id| json!({"id": id, "object": "model", "owned_by": "ai-workspace-local"})).collect();
-    Json(json!({"object": "list", "data": data}))
+    let body = json!({"object": "list", "data": data});
+    s.gateway_logs.push(GatewayLogEntry {
+        id: aiw_core::ids::new_id("gwlog"),
+        timestamp: jiff::Timestamp::now().to_string(),
+        protocol: GatewayProtocol::Openai,
+        method: "GET".into(),
+        path: "/v1/models".into(),
+        status: StatusCode::OK.as_u16(),
+        requested_model: None,
+        resolved_model: None,
+        latency_ms: started.elapsed().as_millis() as u64,
+        ttft_ms: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+        tokens_per_sec: None,
+        stream: false,
+        error: None,
+        headers: sanitize_headers(&headers),
+        request_body: None,
+        response_body: capture_if_enabled(&s.gateway_logs, &body),
+        truncated: false,
+    });
+    Json(body)
 }
 
 #[derive(Deserialize)]
@@ -43,11 +68,128 @@ fn chunk(id: &str, model: &str, delta: Value, finish: Option<&str>) -> Value {
     json!({"id": id, "object": "chat.completion.chunk", "created": aiw_core::datetime::unix_seconds(jiff::Timestamp::now()), "model": model, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
 }
 
-pub async fn chat_completions(State(s): State<AppState>, Json(b): Json<CompletionBody>) -> Result<Response, ApiError> {
+fn non_empty(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_string())
+}
+
+pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw: Result<JsonBody, ApiRejection>) -> Response {
+    let started = Instant::now();
+    let clean_headers = sanitize_headers(&headers);
+    let raw = match raw {
+        Ok(v) => v,
+        Err(e) => {
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/chat/completions".into(),
+                status: e.status().as_u16(),
+                requested_model: None,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(e.message().to_string()),
+                headers: clean_headers,
+                request_body: None,
+                response_body: None,
+                truncated: false,
+            });
+            return e.into_response();
+        }
+    };
+    let raw_val = raw.value();
+    let req_preview = capture_if_enabled(&s.gateway_logs, &raw_val);
+    let req_model_hint = raw_val["model"].as_str().and_then(non_empty);
+    let stream_hint = raw_val["stream"].as_bool().unwrap_or(false);
+    let b: CompletionBody = match raw.parse() {
+        Ok(b) => b,
+        Err(e) => {
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/chat/completions".into(),
+                status: e.status().as_u16(),
+                requested_model: req_model_hint,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: stream_hint,
+                error: Some(e.message().to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return e.into_response();
+        }
+    };
+    let requested_model = non_empty(&b.model);
     if let Some(rf) = &b.response_format {
-        rf.validate().map_err(|e| invalid(&e))?;
+        if let Err(e) = rf.validate() {
+            let err = invalid(&e);
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/chat/completions".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: b.stream,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return err.into_response();
+        }
     }
-    let (backend, model) = s.engine.gateway_backend(&b.model).await?;
+    let (backend, model) = match s.engine.gateway_backend(&b.model).await {
+        Ok(v) => v,
+        Err(e) => {
+            let err = ApiError::from(e);
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/chat/completions".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: b.stream,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return err.into_response();
+        }
+    };
+    let resolved_model = non_empty(&model);
     let stop = match b.stop {
         Some(Value::String(x)) => vec![x],
         Some(Value::Array(a)) => a.into_iter().filter_map(|v| v.as_str().map(String::from)).collect(),
@@ -64,59 +206,139 @@ pub async fn chat_completions(State(s): State<AppState>, Json(b): Json<Completio
         thinking: None,
         response_format: b.response_format,
     };
-    let mut stream = backend.chat(req, CancellationToken::new()).await?;
+    let mut stream = match backend.chat(req, CancellationToken::new()).await {
+        Ok(st) => st,
+        Err(e) => {
+            let err = ApiError::from(e);
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/chat/completions".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: b.stream,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return err.into_response();
+        }
+    };
     let id = format!("chatcmpl-{}", aiw_core::ids::new_id("gw"));
     let shown_model = if b.model.is_empty() { model } else { b.model };
     if b.stream {
-        let (id2, m2) = (id.clone(), shown_model.clone());
-        let mut started = false;
-        let events = stream
-            .map(move |d| {
-                let mut out = Vec::new();
-                if !started {
-                    started = true;
-                    out.push(chunk(&id2, &m2, json!({"role": "assistant", "content": ""}), None));
+        let tracker = StreamTracker::new(
+            &s.gateway_logs,
+            "/v1/chat/completions",
+            started,
+            clean_headers,
+            requested_model,
+            resolved_model,
+            req_preview,
+        );
+        let events = futures::stream::unfold(
+            (stream, tracker, id, shown_model, false, false),
+            move |(mut stream, mut tracker, id2, m2, mut started_sse, done)| async move {
+                if done {
+                    return None;
                 }
-                match d {
-                    Ok(ChatDelta::Text(t)) => out.push(chunk(&id2, &m2, json!({"content": t}), None)),
-                    Ok(ChatDelta::Reasoning(r)) => out.push(chunk(&id2, &m2, json!({"reasoning_content": r}), None)),
-                    Ok(ChatDelta::ToolCall { index, id, name, arguments }) => {
-                        let mut f = json!({"arguments": arguments});
-                        if let Some(n) = name {
-                            f["name"] = json!(n);
+                match stream.next().await {
+                    Some(d) => {
+                        let mut out = Vec::new();
+                        if !started_sse {
+                            started_sse = true;
+                            out.push(chunk(&id2, &m2, json!({"role": "assistant", "content": ""}), None));
                         }
-                        let mut tc = json!({"index": index, "type": "function", "function": f});
-                        if let Some(i) = id {
-                            tc["id"] = json!(i);
+                        match d {
+                            Ok(ChatDelta::Text(t)) => {
+                                tracker.text(&t);
+                                out.push(chunk(&id2, &m2, json!({"content": t}), None));
+                            }
+                            Ok(ChatDelta::Reasoning(r)) => {
+                                tracker.text(&r);
+                                out.push(chunk(&id2, &m2, json!({"reasoning_content": r}), None));
+                            }
+                            Ok(ChatDelta::ToolCall { index, id, name, arguments }) => {
+                                tracker.mark_first_token();
+                                let mut f = json!({"arguments": arguments});
+                                if let Some(n) = name {
+                                    f["name"] = json!(n);
+                                }
+                                let mut tc = json!({"index": index, "type": "function", "function": f});
+                                if let Some(i) = id {
+                                    tc["id"] = json!(i);
+                                }
+                                out.push(chunk(&id2, &m2, json!({"tool_calls": [tc]}), None));
+                            }
+                            Ok(ChatDelta::Usage(u)) => {
+                                tracker.prompt_tokens = Some(u.prompt_tokens);
+                                tracker.completion_tokens = Some(u.completion_tokens);
+                                let mut c = chunk(&id2, &m2, json!({}), None);
+                                c["choices"] = json!([]);
+                                c["usage"] = json!({"prompt_tokens": u.prompt_tokens, "completion_tokens": u.completion_tokens, "total_tokens": u.prompt_tokens + u.completion_tokens});
+                                out.push(c);
+                            }
+                            Ok(ChatDelta::Done { finish_reason }) => {
+                                tracker.complete = true;
+                                out.push(chunk(&id2, &m2, json!({}), Some(finish_reason.as_deref().unwrap_or("stop"))));
+                            }
+                            Err(e) => {
+                                tracker.error = Some(e.to_string());
+                                out.push(json!({"error": {"message": e.to_string()}}));
+                            }
                         }
-                        out.push(chunk(&id2, &m2, json!({"tool_calls": [tc]}), None));
+                        let frames: Vec<Result<Event, std::convert::Infallible>> =
+                            out.into_iter().map(|v| Ok(Event::default().data(v.to_string()))).collect();
+                        Some((frames, (stream, tracker, id2, m2, started_sse, false)))
                     }
-                    Ok(ChatDelta::Usage(u)) => {
-                        let mut c = chunk(&id2, &m2, json!({}), None);
-                        c["choices"] = json!([]);
-                        c["usage"] = json!({"prompt_tokens": u.prompt_tokens, "completion_tokens": u.completion_tokens, "total_tokens": u.prompt_tokens + u.completion_tokens});
-                        out.push(c);
+                    None => {
+                        tracker.finish();
+                        let frames = vec![Ok::<_, std::convert::Infallible>(Event::default().data("[DONE]"))];
+                        Some((frames, (stream, tracker, id2, m2, started_sse, true)))
                     }
-                    Ok(ChatDelta::Done { finish_reason }) => out.push(chunk(&id2, &m2, json!({}), Some(finish_reason.as_deref().unwrap_or("stop")))),
-                    Err(e) => out.push(json!({"error": {"message": e.to_string()}})),
                 }
-                futures::stream::iter(out.into_iter().map(|v| Ok::<_, std::convert::Infallible>(Event::default().data(v.to_string()))))
-            })
-            .flatten()
-            .chain(futures::stream::once(async { Ok(Event::default().data("[DONE]")) }));
-        return Ok(Sse::new(events).keep_alive(KeepAlive::default()).into_response());
+            },
+        )
+        .flat_map(futures::stream::iter);
+        return Sse::new(events).keep_alive(KeepAlive::default()).into_response();
     }
     // Non-streaming: accumulate.
     let mut text = String::new();
     let mut reasoning = String::new();
     let mut calls: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
     let mut usage = json!(null);
+    let mut prompt_tokens = None;
+    let mut completion_tokens = None;
+    let mut ttft_ms = None;
     let mut finish = "stop".to_string();
     while let Some(d) = stream.next().await {
-        match d? {
-            ChatDelta::Text(t) => text.push_str(&t),
-            ChatDelta::Reasoning(r) => reasoning.push_str(&r),
-            ChatDelta::ToolCall { index, id, name, arguments } => {
+        match d {
+            Ok(ChatDelta::Text(t)) => {
+                if ttft_ms.is_none() {
+                    ttft_ms = Some(started.elapsed().as_millis() as u64);
+                }
+                text.push_str(&t);
+            }
+            Ok(ChatDelta::Reasoning(r)) => {
+                if ttft_ms.is_none() {
+                    ttft_ms = Some(started.elapsed().as_millis() as u64);
+                }
+                reasoning.push_str(&r);
+            }
+            Ok(ChatDelta::ToolCall { index, id, name, arguments }) => {
+                if ttft_ms.is_none() {
+                    ttft_ms = Some(started.elapsed().as_millis() as u64);
+                }
                 let e = calls.entry(index).or_default();
                 if let Some(i) = id {
                     e.0 = i;
@@ -126,10 +348,38 @@ pub async fn chat_completions(State(s): State<AppState>, Json(b): Json<Completio
                 }
                 e.2.push_str(&arguments);
             }
-            ChatDelta::Usage(u) => {
+            Ok(ChatDelta::Usage(u)) => {
+                prompt_tokens = Some(u.prompt_tokens);
+                completion_tokens = Some(u.completion_tokens);
                 usage = json!({"prompt_tokens": u.prompt_tokens, "completion_tokens": u.completion_tokens, "total_tokens": u.prompt_tokens + u.completion_tokens})
             }
-            ChatDelta::Done { finish_reason } => finish = finish_reason.unwrap_or(finish),
+            Ok(ChatDelta::Done { finish_reason }) => finish = finish_reason.unwrap_or(finish),
+            Err(e) => {
+                let err = ApiError::from(e);
+                let latency_ms = started.elapsed().as_millis() as u64;
+                s.gateway_logs.push(GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Openai,
+                    method: "POST".into(),
+                    path: "/v1/chat/completions".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model,
+                    latency_ms,
+                    ttft_ms,
+                    prompt_tokens,
+                    completion_tokens,
+                    tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
+                    stream: false,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                });
+                return err.into_response();
+            }
         }
     }
     let mut message = json!({"role": "assistant", "content": text});
@@ -139,7 +389,30 @@ pub async fn chat_completions(State(s): State<AppState>, Json(b): Json<Completio
     if !calls.is_empty() {
         message["tool_calls"] = json!(calls.into_values().enumerate().map(|(i, (id, name, args))| json!({"id": if id.is_empty() { format!("call_{i}") } else { id }, "type": "function", "function": {"name": name, "arguments": args}})).collect::<Vec<_>>());
     }
-    Ok(Json(json!({"id": id, "object": "chat.completion", "created": aiw_core::datetime::unix_seconds(jiff::Timestamp::now()), "model": shown_model, "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage})).into_response())
+    let resp_body = json!({"id": id, "object": "chat.completion", "created": aiw_core::datetime::unix_seconds(jiff::Timestamp::now()), "model": shown_model, "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage});
+    let latency_ms = started.elapsed().as_millis() as u64;
+    s.gateway_logs.push(GatewayLogEntry {
+        id: aiw_core::ids::new_id("gwlog"),
+        timestamp: jiff::Timestamp::now().to_string(),
+        protocol: GatewayProtocol::Openai,
+        method: "POST".into(),
+        path: "/v1/chat/completions".into(),
+        status: StatusCode::OK.as_u16(),
+        requested_model,
+        resolved_model,
+        latency_ms,
+        ttft_ms,
+        prompt_tokens,
+        completion_tokens,
+        tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
+        stream: false,
+        error: None,
+        headers: clean_headers,
+        request_body: req_preview,
+        response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
+        truncated: false,
+    });
+    Json(resp_body).into_response()
 }
 
 /// Most texts in one embeddings request, and most characters across all of them.
@@ -194,20 +467,177 @@ fn f32_base64(v: &[f32]) -> String {
 /// knowledge base (the adviser's choice on a runtime that is already running); a profile or an
 /// installed embedding model can be named in `model`. It is answered by this device only: like the
 /// chat completions it is never forwarded to a paired device.
-pub async fn embeddings(State(s): State<AppState>, Json(b): Json<EmbeddingsBody>) -> Result<Response, ApiError> {
+pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Result<JsonBody, ApiRejection>) -> Response {
+    let started = Instant::now();
+    let clean_headers = sanitize_headers(&headers);
+    let raw = match raw {
+        Ok(v) => v,
+        Err(e) => {
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/embeddings".into(),
+                status: e.status().as_u16(),
+                requested_model: None,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(e.message().to_string()),
+                headers: clean_headers,
+                request_body: None,
+                response_body: None,
+                truncated: false,
+            });
+            return e.into_response();
+        }
+    };
+    let raw_val = raw.value();
+    let req_preview = capture_if_enabled(&s.gateway_logs, &raw_val);
+    let req_model_hint = raw_val["model"].as_str().and_then(non_empty);
+    let b: EmbeddingsBody = match raw.parse() {
+        Ok(b) => b,
+        Err(e) => {
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/embeddings".into(),
+                status: e.status().as_u16(),
+                requested_model: req_model_hint,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(e.message().to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return e.into_response();
+        }
+    };
+    let requested_model = non_empty(&b.model);
     let base64_out = match b.encoding_format.as_deref() {
         None | Some("float") => false,
         Some("base64") => true,
-        Some(_) => return Err(invalid("`encoding_format` può essere float o base64")),
+        Some(_) => {
+            let err = invalid("`encoding_format` può essere float o base64");
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/embeddings".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return err.into_response();
+        }
     };
-    let texts = embedding_inputs(b.input)?;
-    let Some((model, vectors)) = s.engine.embed_texts(&b.model, &texts).await? else {
-        return Ok((
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error": "Nessun modello di embedding è pronto: scarica un modello di embedding in Modelli e tienilo acceso, poi riprova."})),
-        )
-            .into_response());
+    let texts = match embedding_inputs(b.input) {
+        Ok(t) => t,
+        Err(err) => {
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/embeddings".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return err.into_response();
+        }
     };
+    let Some((model, vectors)) = (match s.engine.embed_texts(&b.model, &texts).await {
+        Ok(v) => v,
+        Err(e) => {
+            let err = ApiError::from(e);
+            s.gateway_logs.push(GatewayLogEntry {
+                id: aiw_core::ids::new_id("gwlog"),
+                timestamp: jiff::Timestamp::now().to_string(),
+                protocol: GatewayProtocol::Openai,
+                method: "POST".into(),
+                path: "/v1/embeddings".into(),
+                status: err.error.status(),
+                requested_model,
+                resolved_model: None,
+                latency_ms: started.elapsed().as_millis() as u64,
+                ttft_ms: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                tokens_per_sec: None,
+                stream: false,
+                error: Some(err.error.to_string()),
+                headers: clean_headers,
+                request_body: req_preview,
+                response_body: None,
+                truncated: false,
+            });
+            return err.into_response();
+        }
+    }) else {
+        let msg = "Nessun modello di embedding è pronto: scarica un modello di embedding in Modelli e tienilo acceso, poi riprova.";
+        let resp = json!({"error": msg});
+        s.gateway_logs.push(GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: GatewayProtocol::Openai,
+            method: "POST".into(),
+            path: "/v1/embeddings".into(),
+            status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+            requested_model,
+            resolved_model: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            ttft_ms: None,
+            prompt_tokens: None,
+            completion_tokens: None,
+            tokens_per_sec: None,
+            stream: false,
+            error: Some(msg.into()),
+            headers: clean_headers,
+            request_body: req_preview,
+            response_body: capture_if_enabled(&s.gateway_logs, &resp),
+            truncated: false,
+        });
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(resp)).into_response();
+    };
+    let resolved_model = non_empty(&model);
     let data: Vec<Value> = vectors
         .iter()
         .enumerate()
@@ -216,8 +646,29 @@ pub async fn embeddings(State(s): State<AppState>, Json(b): Json<EmbeddingsBody>
     // The runtimes do not report token counts for embeddings: an estimate (about 4 characters a token).
     let tokens: usize = texts.iter().map(|t| t.chars().count().div_ceil(4).max(1)).sum();
     let shown = if b.model.is_empty() { model } else { b.model };
-    Ok(Json(json!({"object": "list", "data": data, "model": shown, "usage": {"prompt_tokens": tokens, "total_tokens": tokens}}))
-        .into_response())
+    let resp_body = json!({"object": "list", "data": data, "model": shown, "usage": {"prompt_tokens": tokens, "total_tokens": tokens}});
+    s.gateway_logs.push(GatewayLogEntry {
+        id: aiw_core::ids::new_id("gwlog"),
+        timestamp: jiff::Timestamp::now().to_string(),
+        protocol: GatewayProtocol::Openai,
+        method: "POST".into(),
+        path: "/v1/embeddings".into(),
+        status: StatusCode::OK.as_u16(),
+        requested_model,
+        resolved_model,
+        latency_ms: started.elapsed().as_millis() as u64,
+        ttft_ms: None,
+        prompt_tokens: Some(tokens as u64),
+        completion_tokens: None,
+        tokens_per_sec: None,
+        stream: false,
+        error: None,
+        headers: clean_headers,
+        request_body: req_preview,
+        response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
+        truncated: false,
+    });
+    Json(resp_body).into_response()
 }
 
 #[cfg(test)]

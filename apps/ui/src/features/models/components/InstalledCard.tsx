@@ -5,10 +5,10 @@ import type { LocalModel } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { formatBytes, formatContext, formatParams } from "../../../shared/lib/format";
+import { hasCustomLoadConfig } from "../../../shared/lib/modelLimits";
 import { Button, Chip, CopyField, Dialog, Field, Icon, Input } from "../../../shared/ui";
 import { originInfo } from "../model/origin";
 import { CapabilityChips, ChipRow, FitPill, OriginChip, RuntimeChips, Stat, Stats } from "./common";
-import { hasCustomLoadConfig } from "./ModelLoadDrawer";
 /** One installed model as an instrument module: identity, readouts, fit, runtimes and the three actions. */
 export function InstalledCard({
   model: m,

@@ -133,3 +133,33 @@ async fn a_tls_setting_cannot_come_from_the_repository_and_the_status_warns_on_p
     let s = e.tls_status();
     assert!(s.warning && !s.active && s.lan);
 }
+
+#[tokio::test]
+async fn the_fingerprint_can_be_read_before_the_restart_that_activates_tls() {
+    let (app, e, dir, _w) = fixture(vec![]).await;
+    e.tls_listener_started(true, 7777, None);
+    // Reading the status makes nothing.
+    assert!(e.tls_status().fingerprint.is_none());
+    assert!(!dir.path().join("tls").exists());
+
+    e.set_config("global", "server.tls", json!("self_signed")).unwrap();
+    let bearer = format!("Bearer {}", e.token());
+    let (st, _, v) = send(&app, req("GET", "/api/tls", None, &[("authorization", bearer.as_str())], None)).await;
+    assert_eq!((st, v["active"].as_bool(), v["ca_available"].as_bool()), (StatusCode::OK, Some(false), Some(true)), "{v}");
+    assert!(!v.to_string().contains("PRIVATE KEY"));
+    // The authority that the listener will load at the restart is the one shown.
+    let m = e.tls_material().unwrap().unwrap();
+    assert_eq!(v["fingerprint"].as_str(), Some(tlspin::display_fingerprint(&m.fingerprint).as_str()));
+
+    // `files`: the fingerprint of the person's certificate, and nothing while the files are not valid.
+    e.set_config("global", "server.tls", json!("files")).unwrap();
+    assert!(e.tls_status().fingerprint.is_none());
+    let (cert, key) = (dir.path().join("mine.pem"), dir.path().join("mine.key"));
+    std::fs::write(&cert, &m.chain_pem).unwrap();
+    std::fs::write(&key, &m.key_pem).unwrap();
+    e.set_config("global", "server.tls.cert_file", json!(cert.to_string_lossy())).unwrap();
+    e.set_config("global", "server.tls.key_file", json!(key.to_string_lossy())).unwrap();
+    let s = e.tls_status();
+    assert_eq!((s.active, s.fingerprint_of.as_deref()), (false, Some("certificate")));
+    assert_eq!(s.fingerprint, e.tls_material().unwrap().map(|m| tlspin::display_fingerprint(&m.fingerprint)));
+}

@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { Link } from "../../../app/router";
 import { t, tNode, t as tr } from "../../../shared/i18n";
 import { approvalMode, SANDBOX_MODES, sandboxMode } from "../../../shared/lib/policyModes";
 import { useSystem } from "../../../shared/query/system";
 import { Button, Icon, KeyValue, Panel, Pill, QueryState, Section, Segmented, TagInput } from "../../../shared/ui";
+import { ContainerSetup } from "../../containers/ContainerSetup";
 import { useConfig, useSetConfig } from "../../settings/api";
 import { CONTAINMENT, containmentFor, KNOWN_LIMITS } from "../model/sandbox";
 
@@ -13,6 +15,7 @@ export function SandboxPanel() {
   const cfg = useConfig();
   const system = useSystem();
   const setConfig = useSetConfig();
+  const [containers, setContainers] = useState(false);
   const here = containmentFor(system.data?.device.os);
   const shellContained = !!system.data?.shell_sandbox && system.data.shell_sandbox !== "none";
   const windows = system.data?.device.os === "windows";
@@ -168,6 +171,15 @@ export function SandboxPanel() {
           );
         }}
       </QueryState>
+
+      <Section title={t("containers.voce_menu")} hint={t("security.computer_agenti_hint")}>
+        <div className="row">
+          <Button icon="chip" onClick={() => setContainers(true)}>
+            {t("security.controlla_docker")}
+          </Button>
+        </div>
+      </Section>
+      {containers && <ContainerSetup onClose={() => setContainers(false)} />}
 
       <Section title={t("security.modalita_della_sandbox")} hint={t("security.quanto_lontano_arrivano_i_comandi")}>
         <div className="mode-cards">

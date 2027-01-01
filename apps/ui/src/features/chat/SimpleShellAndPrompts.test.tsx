@@ -29,11 +29,11 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     // Clicking the composer footer privacy button opens MoreSheet with the unified Privacy and cloud card and Documents entry.
     const privacyBtn = await screen.findByRole("button", { name: "Privacy: Maschera · Immagini: Chiedi" });
     await user.click(privacyBtn);
-    const more = await screen.findByRole("dialog", { name: "Altro" });
+    const more = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
     const privacyCard = within(more).getByTestId("privacy-panel");
     expect(privacyCard).toBeInTheDocument();
     expect(within(more).getByRole("button", { name: "Documenti" })).toBeInTheDocument();
-    expect(within(more).getByText("Avanzate").closest("details")).not.toHaveAttribute("open");
+    expect(within(more).queryByText("Avanzate")).toBeNull();
     // No raw runtime identifier in Simple mode notice.
     expect(within(more).getByTestId("more-routing-remote-notice").textContent).not.toContain("remote-openai");
 
@@ -49,10 +49,10 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     await waitFor(() => expect(setConfig).toHaveBeenCalledWith("global", "privacy.cloud_image_policy", "strip"));
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Strumenti rapidi" })).toBeNull());
     const updatedPrivacyBtn = await screen.findByRole("button", { name: "Privacy: Rigoroso · Immagini: Rimuovi" });
     await user.click(updatedPrivacyBtn);
-    const reopenedMore = await screen.findByRole("dialog", { name: "Altro" });
+    const reopenedMore = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
     const reopenedPrivacyCard = within(reopenedMore).getByTestId("privacy-panel");
 
     // Toggling Strict offline mode on writes all 5 keys, disables cloud routing options, and updates the composer footer.
@@ -70,7 +70,7 @@ describe("Simple shell unification, ConversationOptions, and hook gating", () =>
     });
 
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Strumenti rapidi" })).toBeNull());
     expect(await screen.findByRole("button", { name: "Offline rigorosa: attiva" })).toBeInTheDocument();
 
     // ConversationOptions keeps per-chat routing + approval mode + Rename/Delete and omits global PrivacyPanel.

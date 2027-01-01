@@ -592,6 +592,33 @@ describe("HttpTransport knowledge base", () => {
   });
 });
 
+describe("HttpTransport.subscribeGatewayLogs", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("tells entries and skipped entries apart", () => {
+    const sources: EventTarget[] = [];
+    class NamedEventSource extends EventTarget {
+      constructor() {
+        super();
+        sources.push(this);
+      }
+      close() {}
+    }
+    vi.stubGlobal("EventSource", NamedEventSource);
+    const onEntry = vi.fn();
+    const onLagged = vi.fn();
+    const stop = new HttpTransport("", null).subscribeGatewayLogs(onEntry, undefined, onLagged);
+    sources[0].dispatchEvent(new MessageEvent("gateway_log", { data: '{"id":"gw_1"}' }));
+    expect(onEntry).toHaveBeenCalledWith({ id: "gw_1" });
+    sources[0].dispatchEvent(new MessageEvent("lagged", { data: '{"skipped":3}' }));
+    expect(onLagged).toHaveBeenCalledTimes(1);
+    expect(onEntry).toHaveBeenCalledTimes(1);
+    stop();
+    sources[0].dispatchEvent(new MessageEvent("lagged", { data: '{"skipped":3}' }));
+    expect(onLagged).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("HttpTransport.subscribeRun", () => {
   beforeEach(() => {
     FakeEventSource.instances = [];

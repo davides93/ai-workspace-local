@@ -1,3 +1,4 @@
+import { Link } from "../../../app/router";
 import { t, tNode, t as tr } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { AccessibleText, CopyButton, KeyValue, Panel, Pill } from "../../../shared/ui";
@@ -61,6 +62,7 @@ export function PairingCard({
           {!address && (
             <span className="faint text-xs">
               {tNode("devices.attiva_accesso_dalla_lan_nelle", {
+                link: <Link to="/security/access">{t("devices.sicurezza_accessi_e_rete")}</Link>,
                 span: <span className="mono">{t("devices.aiw_serve_lan")}</span>,
               })}
             </span>

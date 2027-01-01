@@ -106,6 +106,35 @@ async fn a_chat_run_carries_the_origin_of_the_caller() {
     assert_eq!(*seen.lock().unwrap(), [Some(ALL), Some(RunOrigin { owner: false, questions: true, secrets: false })]);
 }
 
+#[tokio::test]
+async fn a_paired_device_cannot_rewrite_a_queued_message_and_keep_the_rights_of_the_owner() {
+    let (app, e, seen, _d, _w) = setup(2, "aiw_model_search").await;
+    let (_, ses) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "gestore"}))).await;
+    let queue = format!("/api/sessions/{}/queue", ses["id"].as_str().unwrap());
+    let (_, first) = dispatch(app.clone(), "POST", &queue, Some(json!({"input": "primo"}))).await;
+    let (_, second) = dispatch(app.clone(), "POST", &queue, Some(json!({"input": "secondo"}))).await;
+    let auth = device_token(&e);
+    let r = req(
+        "PATCH",
+        &format!("{queue}/{}", second["id"].as_str().unwrap()),
+        Some(LAN),
+        &[("host", "192.168.1.5:7777"), ("authorization", &auth)],
+        Some(json!({"input": "riscritto dal telefono"})),
+    );
+    let (st, _, v) = send(&app, r).await;
+    assert_eq!(st, StatusCode::OK, "{v}");
+    // The owner sends the first; the second follows by itself when it ends.
+    let (st, run) = dispatch(app.clone(), "POST", &format!("{queue}/{}/send-now", first["id"].as_str().unwrap()), None).await;
+    assert_eq!(st, 200, "{run}");
+    for _ in 0..500 {
+        if seen.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(*seen.lock().unwrap(), [Some(ALL), Some(RunOrigin { owner: false, questions: true, secrets: false })]);
+}
+
 /// One AG-UI request to `/agui/gestore`, to the end of the stream.
 async fn agui(app: &Router, thread: &str, props: Option<Value>, peer: Option<([u8; 4], &str)>) -> StatusCode {
     let mut body = json!({"threadId": thread, "runId": "r1", "messages": [{"id": "m1", "role": "user", "content": "ciao"}]});

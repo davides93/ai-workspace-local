@@ -100,7 +100,9 @@ fn allowed(rel: &str, sensitive: bool) -> bool {
 const SECRET_KINDS: [&str; rules::WHOLE_KINDS.len()] = rules::WHOLE_KINDS;
 /// Kinds that carry a secret among other things: saved with the secret emptied (same table).
 const SCRUB_KINDS: [&str; rules::BY_NAME_KINDS.len()] = rules::BY_NAME_KINDS;
-/// Kinds that hold no secret. Together with the two lists above this must cover every kind the engine writes: a test
+/// Kinds that are never saved, whatever the options: they expire by themselves, and a copy would outlive that.
+const EPHEMERAL_KINDS: [&str; 1] = [crate::oai_responses::RESPONSE_KIND];
+/// Kinds that hold no secret. Together with the lists above this must cover every kind the engine writes: a test
 /// reads the sources and fails when a new kind is not classified here.
 #[cfg(test)]
 const PLAIN_KINDS: [&str; 29] = [
@@ -135,12 +137,13 @@ const PLAIN_KINDS: [&str; 29] = [
     "session_system_prompt",
 ];
 
-/// What the backup says it leaves out (always the first four; the secrets only when they are left out).
+/// What the backup says it leaves out (always the first five; the secrets only when they are left out).
 fn excluded_notes(include_secrets: bool) -> Vec<String> {
     let mut v = vec![
         "modelli (file GGUF, safetensors, adapter LoRA: non si includono mai)".to_string(),
         "runtimi e strumenti installati, profilo del browser, aggiornamenti scaricati".to_string(),
         "cache, log, cartelle di lavoro di valutazioni e addestramenti, worktree git e checkpoint".to_string(),
+        "conversazioni salvate da /v1/responses (scadono da sole dopo 7 giorni)".to_string(),
         "tutto ciò che non è nell'elenco dei dati dell'app (il backup è una lista di cose ammesse, non di cose escluse)".to_string(),
     ];
     if !include_secrets {
@@ -385,10 +388,16 @@ fn snapshot_db(src: &Path, dest: &Path, secrets: DbSecrets) -> Result<(i64, usiz
         conn.execute("VACUUM INTO ?1", [to]).map_err(db_err)?;
     }
     let copy = Connection::open(dest).map_err(db_err)?;
+    copy.execute_batch("PRAGMA secure_delete = ON").map_err(db_err)?;
+    let mut ephemeral = 0;
+    if table_exists(&copy, "documents")? {
+        for kind in EPHEMERAL_KINDS {
+            ephemeral += copy.execute("DELETE FROM documents WHERE kind = ?1", [kind]).map_err(db_err)?;
+        }
+    }
     let mut lost = 0;
     match secrets {
         DbSecrets::Scrub(codec) => {
-            copy.execute_batch("PRAGMA secure_delete = ON").map_err(db_err)?;
             if let Some(codec) = codec {
                 lost = open_secrets_in_db(&copy, codec, true)?;
             }
@@ -397,10 +406,10 @@ fn snapshot_db(src: &Path, dest: &Path, secrets: DbSecrets) -> Result<(i64, usiz
         }
         DbSecrets::Open(codec) => {
             // The archive does not keep a sealed copy next to the plain one: old pages are overwritten and the file compacted.
-            copy.execute_batch("PRAGMA secure_delete = ON").map_err(db_err)?;
             lost = open_secrets_in_db(&copy, codec, false)?;
             copy.execute_batch("VACUUM").map_err(db_err)?;
         }
+        DbSecrets::AsStored if ephemeral > 0 => copy.execute_batch("VACUUM").map_err(db_err)?,
         DbSecrets::AsStored => {}
     }
     let version = copy.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).map_err(db_err)?;

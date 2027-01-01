@@ -45,6 +45,7 @@ export function App() {
   useLanguage();
   const [moreOpen, setMoreOpen] = useState(false);
   const [moreSection, setMoreSection] = useState<MenuSection | undefined>(undefined);
+  const [moreShowOverflow, setMoreShowOverflow] = useState(false);
   const [collabOpen, setCollabOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [killDialogOpen, setKillDialogOpen] = useState(false);
@@ -119,6 +120,7 @@ export function App() {
         setPaletteOpen(false);
         setCollabOpen(false);
         setMoreSection(section);
+        setMoreShowOverflow(false);
         setMoreOpen(true);
       }),
     [],
@@ -138,6 +140,7 @@ export function App() {
   useEffect(() => {
     setMoreOpen(false);
     setMoreSection(undefined);
+    setMoreShowOverflow(false);
     setCollabOpen(false);
     setPaletteOpen(false);
   }, [resolved?.path]);
@@ -192,6 +195,7 @@ export function App() {
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenMenu={() => {
             setMoreSection(undefined);
+            setMoreShowOverflow(false);
             setMoreOpen(true);
           }}
           onKill={openKillDialog}
@@ -257,6 +261,7 @@ export function App() {
         moreOpen={moreOpen}
         onMore={() => {
           setMoreSection(undefined);
+          setMoreShowOverflow(true);
           setMoreOpen(true);
         }}
       />
@@ -266,9 +271,11 @@ export function App() {
             <MoreSheet
               current={current}
               focusSection={moreSection}
+              showOverflowRoutes={moreShowOverflow}
               onClose={() => {
                 setMoreOpen(false);
                 setMoreSection(undefined);
+                setMoreShowOverflow(false);
               }}
               onOpenPalette={() => setPaletteOpen(true)}
               onKill={openKillDialog}
