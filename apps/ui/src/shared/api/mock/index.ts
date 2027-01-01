@@ -5,7 +5,17 @@ import {
   MAX_ATTACHMENTS,
   MAX_ATTACHMENTS_TOTAL_BYTES,
 } from "../../lib/attachments";
-import { MAX_MODEL_LOAD_CONTEXT } from "../../lib/modelLimits";
+import {
+  hasCustomLoadConfig,
+  isModelLoadCacheType,
+  MAX_CPU_THREADS,
+  MAX_GPU_LAYERS,
+  MAX_MODEL_LOAD_CONTEXT,
+  MIN_CPU_THREADS,
+  MIN_GPU_LAYERS,
+  MIN_MODEL_LOAD_CONTEXT,
+  normalizeModelLoadInt,
+} from "../../lib/modelLimits";
 import { isSecretName } from "../../lib/secrets";
 import { ApiError } from "../http";
 import type { RunSubscriptionCallbacks, Transport, TransportCapabilities } from "../transport";
@@ -935,23 +945,26 @@ export class MockTransport implements Transport {
       throw new Error("I modelli di sistema non supportano impostazioni di caricamento locali");
     }
     const clean: ModelLoadConfig = {};
-    if (typeof config.ctx_size === "number" && Number.isFinite(config.ctx_size)) {
-      clean.ctx_size = Math.min(MAX_MODEL_LOAD_CONTEXT, Math.max(512, Math.round(config.ctx_size)));
+    const ctxSize = normalizeModelLoadInt(config.ctx_size);
+    if (ctxSize !== undefined) {
+      clean.ctx_size = Math.min(MAX_MODEL_LOAD_CONTEXT, Math.max(MIN_MODEL_LOAD_CONTEXT, ctxSize));
     }
-    if (typeof config.gpu_layers === "number" && Number.isFinite(config.gpu_layers)) {
-      clean.gpu_layers = Math.min(999, Math.max(-1, Math.round(config.gpu_layers)));
+    const gpuLayers = normalizeModelLoadInt(config.gpu_layers);
+    if (gpuLayers !== undefined) {
+      clean.gpu_layers = Math.min(MAX_GPU_LAYERS, Math.max(MIN_GPU_LAYERS, gpuLayers));
     }
     if (typeof config.flash_attn === "boolean") {
       clean.flash_attn = config.flash_attn;
     }
-    if (typeof config.cache_type === "string" && config.cache_type.trim() !== "") {
-      clean.cache_type = config.cache_type.trim();
+    const cacheType = typeof config.cache_type === "string" ? config.cache_type.trim() : undefined;
+    if (cacheType && isModelLoadCacheType(cacheType)) {
+      clean.cache_type = cacheType;
     }
-    if (typeof config.threads === "number" && Number.isFinite(config.threads)) {
-      clean.threads = Math.min(256, Math.max(1, Math.round(config.threads)));
+    const threads = normalizeModelLoadInt(config.threads);
+    if (threads !== undefined) {
+      clean.threads = Math.min(MAX_CPU_THREADS, Math.max(MIN_CPU_THREADS, threads));
     }
-    const hasAny = Object.keys(clean).length > 0;
-    if (hasAny) {
+    if (hasCustomLoadConfig(clean)) {
       m.load_config = clean;
       return structuredClone(clean);
     }
@@ -4328,9 +4341,6 @@ export class MockTransport implements Transport {
     if (value === null) delete l.values[key];
     else l.values[key] = value;
     if (key === "proactive.level") proactiveState.killed = false;
-    if (key === "server.tls" && (value === "off" || value === "self_signed" || value === "files")) {
-      this.tlsMode = value;
-    }
     return this.config();
   }
   async audit() {
