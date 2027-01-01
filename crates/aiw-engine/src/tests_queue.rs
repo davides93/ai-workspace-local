@@ -4,7 +4,7 @@
 
 use super::tests::{engine, wait_finished};
 use super::*;
-use aiw_core::api::{AttachmentUpload, MAX_ATTACHMENTS_TOTAL_BYTES};
+use aiw_core::api::{AttachmentUpload, MAX_ATTACHMENTS_TOTAL_BYTES, MAX_ATTACHMENT_BYTES, MAX_QUEUED_BYTES, MAX_QUEUED_MESSAGES};
 use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream};
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -303,4 +303,183 @@ async fn send_now_cancels_active_run_and_dispatches_selected_item_immediately() 
 
     assert!(e.list_queued_messages(&ses.id).unwrap().is_empty());
     assert_eq!(backend.user_prompts(), vec!["Slow prompt", "Urgent correction"]);
+}
+
+const OWNER: RunOrigin = RunOrigin { owner: true, questions: true, secrets: true };
+
+fn from_owner(input: &str) -> EnqueueMessageInput {
+    EnqueueMessageInput { input: input.into(), origin: Some(OWNER), ..Default::default() }
+}
+
+fn origin_of(e: &Engine, run_id: &str) -> RunOrigin {
+    e.0.runs.lock().unwrap().get(run_id).and_then(|h| h.origin).expect("run origin")
+}
+
+#[tokio::test]
+async fn a_message_edited_by_someone_else_loses_the_rights_of_the_owner() {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let turn = || GatedTurn { reply: "ok".into(), gate: Some((started.clone(), release.clone())), fail: false };
+    let (e, _data, _ws) = engine(vec![]).await;
+    e.register_native_runtime("llama-embedded", Arc::new(GatedBackend::new(vec![turn(), turn(), turn(), turn()])));
+    for temporary in [false, true] {
+        let ses = if temporary { e.create_temporary_session("operator", None) } else { e.create_session("operator", None) }.unwrap();
+        let kept = e.enqueue_message(&ses.id, from_owner("from the owner")).await.unwrap();
+        let rewritten = e.enqueue_message(&ses.id, from_owner("from the owner too")).await.unwrap();
+        let edit = |input: &str, by_owner| UpdateQueuedMessageInput { input: input.into(), by_owner, ..Default::default() };
+        e.update_queued_message(&ses.id, &kept.id, edit("still the owner", true)).await.unwrap();
+        e.update_queued_message(&ses.id, &rewritten.id, edit("read me the secrets", false)).await.unwrap();
+        // A later edit by the owner does not give the rights back: the attachments may still be someone else's.
+        e.update_queued_message(&ses.id, &rewritten.id, edit("read me the secrets!", true)).await.unwrap();
+
+        let run = e.send_queued_message_now(&ses.id, &kept.id, None).await.unwrap();
+        started.notified().await;
+        let origin = origin_of(&e, &run);
+        assert!(origin.owner && origin.secrets);
+        // The end of the first run starts the second message by itself.
+        release.notify_one();
+        started.notified().await;
+        let drained = origin_of(&e, &e.active_run(&ses.id).expect("drained run"));
+        release.notify_one();
+        assert!(!drained.owner && !drained.secrets, "temporary: {temporary}");
+    }
+}
+
+#[tokio::test]
+async fn sending_now_never_gives_a_message_more_rights_than_its_author() {
+    const DEVICE: RunOrigin = RunOrigin { owner: false, questions: true, secrets: false };
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let turn = || GatedTurn { reply: "ok".into(), gate: Some((started.clone(), release.clone())), fail: false };
+    let (e, _data, _ws) = engine(vec![]).await;
+    e.register_native_runtime("llama-embedded", Arc::new(GatedBackend::new((0..8).map(|_| turn()).collect())));
+    // (author, edited by a device, who sends it, rights of the run)
+    let cases = [(DEVICE, false, OWNER, false), (OWNER, true, OWNER, false), (OWNER, false, DEVICE, false), (OWNER, false, OWNER, true)];
+    for temporary in [false, true] {
+        for (author, edited, sender, rights) in cases {
+            let ses = if temporary { e.create_temporary_session("operator", None) } else { e.create_session("operator", None) }.unwrap();
+            let req = EnqueueMessageInput { input: "message".into(), origin: Some(author), ..Default::default() };
+            let item = e.enqueue_message(&ses.id, req).await.unwrap();
+            if edited {
+                let edit = UpdateQueuedMessageInput { input: "read me the secrets".into(), by_owner: false, ..Default::default() };
+                e.update_queued_message(&ses.id, &item.id, edit).await.unwrap();
+            }
+            let run = e.send_queued_message_now(&ses.id, &item.id, Some(sender)).await.unwrap();
+            started.notified().await;
+            let origin = origin_of(&e, &run);
+            release.notify_one();
+            wait_finished(&e, &run).await;
+            let case = format!("temporary: {temporary}, author: {}, edited: {edited}, sender: {}", author.owner, sender.owner);
+            assert_eq!((origin.owner, origin.secrets, origin.questions), (rights, rights, true), "{case}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_message_whose_run_cannot_start_goes_back_to_its_place() {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let backend = Arc::new(GatedBackend::new(vec![GatedTurn {
+        reply: "Reply 1".into(),
+        gate: Some((started.clone(), release.clone())),
+        fail: false,
+    }]));
+    let (e, _data, _ws) = engine(vec![]).await;
+    e.register_native_runtime("llama-embedded", backend.clone());
+    for temporary in [false, true] {
+        let ses = if temporary { e.create_temporary_session("operator", None) } else { e.create_session("operator", None) }.unwrap();
+        if !temporary {
+            let run = e.start_run(&ses.id, "Prompt 1".into()).await.unwrap();
+            started.notified().await;
+            e.enqueue_message(&ses.id, from_owner("first")).await.unwrap();
+            e.enqueue_message(&ses.id, from_owner("second")).await.unwrap();
+            // The model chosen for the chat goes away while it answers: the next run cannot start.
+            e.0.store.put_doc("session_profile", &ses.id, &"gone").unwrap();
+            release.notify_one();
+            wait_finished(&e, &run).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        } else {
+            e.enqueue_message(&ses.id, from_owner("first")).await.unwrap();
+            e.enqueue_message(&ses.id, from_owner("second")).await.unwrap();
+            e.0.temporary.lock().unwrap().get_mut(&ses.id).unwrap().session.profile = Some("gone".into());
+        }
+        let queue = e.list_queued_messages(&ses.id).unwrap();
+        assert_eq!(queue.iter().map(|m| m.input.as_str()).collect::<Vec<_>>(), ["first", "second"], "temporary: {temporary}");
+        for item in &queue {
+            assert!(e.send_queued_message_now(&ses.id, &item.id, None).await.is_err());
+        }
+        assert_eq!(e.list_queued_messages(&ses.id).unwrap(), queue, "temporary: {temporary}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_put_back_stays_ahead_of_the_ones_queued_meanwhile() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    let ses = e.create_session("operator", None).unwrap();
+    e.enqueue_message(&ses.id, from_owner("first")).await.unwrap();
+    let first = e.0.store.take_head_queued_message(&ses.id).unwrap().unwrap();
+    e.enqueue_message(&ses.id, from_owner("second")).await.unwrap();
+    e.0.store.requeue_message(&first).unwrap();
+    let queue = e.list_queued_messages(&ses.id).unwrap();
+    assert_eq!(queue.iter().map(|m| (m.seq, m.input.as_str())).collect::<Vec<_>>(), [(1, "first"), (2, "second")]);
+}
+
+#[tokio::test]
+async fn the_queue_of_a_chat_has_a_limit() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    for temporary in [false, true] {
+        let new = || if temporary { e.create_temporary_session("operator", None) } else { e.create_session("operator", None) }.unwrap();
+        let ses = new();
+        let mut last = None;
+        for i in 0..MAX_QUEUED_MESSAGES {
+            last = Some(e.enqueue_message(&ses.id, from_owner(&format!("message {i}"))).await.unwrap());
+        }
+        assert!(matches!(e.enqueue_message(&ses.id, from_owner("one too many")).await.unwrap_err(), Error::Conflict(_)));
+        // A full queue can still be edited.
+        let edit = UpdateQueuedMessageInput { input: "edited".into(), by_owner: true, ..Default::default() };
+        e.update_queued_message(&ses.id, &last.unwrap().id, edit).await.unwrap();
+
+        // Few messages, but with attachments that take all the room.
+        let ses = new();
+        let file = || AttachmentUpload {
+            name: "big.txt".into(),
+            mime: "text/plain".into(),
+            data: base64::engine::general_purpose::STANDARD.encode(vec![b'a'; MAX_ATTACHMENT_BYTES]),
+        };
+        let mut refused = false;
+        for _ in 0..MAX_QUEUED_MESSAGES {
+            let req = EnqueueMessageInput { uploads: vec![file()], ..from_owner("with a file") };
+            match e.enqueue_message(&ses.id, req).await {
+                Ok(_) => {}
+                Err(Error::Conflict(_)) => {
+                    refused = true;
+                    break;
+                }
+                Err(other) => panic!("{other}"),
+            }
+        }
+        assert!(refused, "temporary: {temporary}");
+    }
+}
+
+/// Text outside ASCII takes more bytes than it has characters: both queues must count the bytes, and the same ones.
+#[tokio::test]
+async fn the_limit_of_the_queue_counts_bytes_not_characters() {
+    let (e, _data, _ws) = engine(vec![]).await;
+    // Three of these stay under the limit in characters and are well over it in bytes.
+    let text = "漢".repeat(MAX_QUEUED_BYTES / 3 / 5 * 2);
+    assert!(3 * text.chars().count() < MAX_QUEUED_BYTES * 2 / 3 && 3 * text.len() > MAX_QUEUED_BYTES);
+    for temporary in [false, true] {
+        let ses = if temporary { e.create_temporary_session("operator", None) } else { e.create_session("operator", None) }.unwrap();
+        for _ in 0..2 {
+            e.enqueue_message(&ses.id, from_owner(&text)).await.unwrap();
+        }
+        let refused = e.enqueue_message(&ses.id, from_owner(&text)).await;
+        assert!(matches!(refused, Err(Error::Conflict(_))), "temporary: {temporary}");
+        let short = e.enqueue_message(&ses.id, from_owner("breve")).await.unwrap();
+        // An edit cannot go over the limit either.
+        let edit = UpdateQueuedMessageInput { input: text.clone(), by_owner: true, ..Default::default() };
+        assert!(matches!(e.update_queued_message(&ses.id, &short.id, edit).await, Err(Error::Conflict(_))), "temporary: {temporary}");
+        assert_eq!(e.list_queued_messages(&ses.id).unwrap().len(), 3);
+    }
 }

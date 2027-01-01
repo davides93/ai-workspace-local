@@ -3,7 +3,14 @@ import { act, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../shared/api/http";
 import { MockTransport } from "../../shared/api/mock";
-import type { AgEvent, ChatMessage, SessionImage, TurnVersionsResponse, WebSearchMode } from "../../shared/api/types";
+import type {
+  AgEvent,
+  ChatMessage,
+  QueuedMessage,
+  SessionImage,
+  TurnVersionsResponse,
+  WebSearchMode,
+} from "../../shared/api/types";
 import { renderIn } from "../../test-utils/render";
 import { TeachChat } from "../teach/components/TeachChat";
 import { forgetSessionImages, rememberImage } from "./model/imageCache";
@@ -879,5 +886,92 @@ describe("useConversation compare approvals and privacy events", () => {
       (c) => JSON.stringify(c[0]) === JSON.stringify({ queryKey: ["approvals"] }),
     ).length;
     expect(callsAfterSettle).toBeGreaterThan(callsWhileInFlight);
+  });
+});
+
+describe("useConversation queue after the run has ended", () => {
+  const queued = (id: string): QueuedMessage => ({
+    id,
+    session_id: "ses_1",
+    seq: 1,
+    input: id,
+    created_at: "2027-01-01T00:00:00Z",
+    updated_at: "2027-01-01T00:00:00Z",
+  });
+
+  /** A server that looked at the queue before the message got there: it starts nothing on its own. */
+  function setup() {
+    const ctl = createControllableTransport();
+    let queue: QueuedMessage[] = [];
+    ctl.api.sessionQueue = vi.fn(async () => queue);
+    ctl.api.enqueueMessage = vi.fn(async (_sid, body) => {
+      const item = queued(body.input);
+      queue = [...queue, item];
+      return item;
+    });
+    const sendNow = vi.fn(async (_sid: string, itemId: string) => {
+      queue = queue.filter((q) => q.id !== itemId);
+      ctl.setActiveRun("run_2");
+      return { run_id: "run_2" };
+    });
+    ctl.api.sendQueuedMessageNow = sendNow;
+    const view: { latest: ConvValue } = { latest: undefined as unknown as ConvValue };
+    renderIn(
+      <Harness
+        sessionId="ses_1"
+        onCommit={(v) => {
+          view.latest = v;
+        }}
+      />,
+      ctl.api,
+    );
+    return { ...ctl, sendNow, view, setQueue: (q: QueuedMessage[]) => (queue = q) };
+  }
+
+  it("starts a message that reached the queue just after a run ended, once", async () => {
+    const { emit, setActiveRun, sendNow, view } = setup();
+    await waitFor(() => expect(view.latest.running).toBe(true));
+    act(() => {
+      setActiveRun(null);
+      emit({ type: "RUN_FINISHED", threadId: "t1", runId: "run_stream_1" });
+    });
+    await act(async () => {
+      await Promise.all([view.latest.enqueue("primo"), view.latest.enqueue("secondo")]);
+    });
+    await waitFor(() => expect(view.latest.runId).toBe("run_2"), { timeout: 4000 });
+    expect(sendNow).toHaveBeenCalledTimes(1);
+    expect(sendNow).toHaveBeenCalledWith("ses_1", "primo");
+    expect(view.latest.queuedMessages.map((q) => q.id)).toEqual(["secondo"]);
+  });
+
+  it("leaves the queue alone after a run that was stopped", async () => {
+    const { emit, setActiveRun, sendNow, view } = setup();
+    await waitFor(() => expect(view.latest.running).toBe(true));
+    act(() => {
+      setActiveRun(null);
+      emit({ type: "RUN_ERROR", message: "Run annullato", code: "cancelled" });
+    });
+    await act(async () => {
+      await view.latest.enqueue("primo");
+      await new Promise((r) => setTimeout(r, 2000));
+    });
+    expect(sendNow).not.toHaveBeenCalled();
+    expect(view.latest.queuedMessages.map((q) => q.id)).toEqual(["primo"]);
+  });
+
+  it("refreshes the queue when the message to delete is no longer there", async () => {
+    const { api, setQueue, view } = setup();
+    await waitFor(() => expect(view.latest.running).toBe(true));
+    await act(async () => {
+      await view.latest.enqueue("primo");
+    });
+    setQueue([]);
+    api.deleteQueuedMessage = vi.fn(async () => {
+      throw new ApiError(404, "non trovato");
+    });
+    await act(async () => {
+      expect(await view.latest.deleteQueued("primo")).toBe(false);
+    });
+    expect(view.latest.queuedMessages).toEqual([]);
   });
 });

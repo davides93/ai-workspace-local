@@ -1625,6 +1625,45 @@ export interface AttachmentData {
   data: string;
 }
 
+/** Lightweight metadata for an attachment stored on a queued follow-up message. */
+export interface QueuedAttachmentMeta {
+  name: string;
+  mime: string;
+  size: number;
+}
+
+/** A follow-up user message queued for a session while a run is active. */
+export interface QueuedMessage {
+  id: string;
+  session_id: string;
+  seq: number;
+  input: string;
+  attachments?: QueuedAttachmentMeta[];
+  knowledge_collections?: string[];
+  thinking?: ThinkingMode;
+  web_search?: WebSearchMode;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Payload for `POST /api/sessions/{id}/queue`. */
+export interface EnqueueMessageBody {
+  input: string;
+  attachments?: AttachmentUpload[];
+  knowledge_collections?: string[];
+  thinking?: ThinkingMode;
+  web_search?: WebSearchMode;
+}
+
+/** Payload for `PATCH /api/sessions/{id}/queue/{item_id}`. */
+export interface UpdateQueuedMessageBody {
+  input: string;
+  attachments?: AttachmentUpload[];
+  knowledge_collections?: string[];
+  thinking?: ThinkingMode | null;
+  web_search?: WebSearchMode | null;
+}
+
 // AG-UI 1.0 event subset used by AIW (see docs/architecture/adr/0004-ag-ui-events.md)
 export type AgEvent = { timestamp?: number } & (
   | { type: "RUN_STARTED"; threadId: string; runId: string }

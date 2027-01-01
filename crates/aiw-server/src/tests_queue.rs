@@ -77,3 +77,17 @@ async fn session_queue_rest_crud_and_send_now() {
     assert_eq!(st, 200, "{list_after}");
     assert!(list_after.as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_null_in_the_edit_of_a_queued_message_clears_the_setting() {
+    let (app, _e, _d, _w) = app().await;
+    let (_, created) = dispatch(app.clone(), "POST", "/api/sessions", Some(json!({"agent_id": "operator"}))).await;
+    let sid = created["id"].as_str().unwrap().to_string();
+    let body = json!({"input": "hi", "thinking": "deep", "web_search": "on"});
+    let (_, item) = dispatch(app.clone(), "POST", &format!("/api/sessions/{sid}/queue"), Some(body)).await;
+    let path = format!("/api/sessions/{sid}/queue/{}", item["id"].as_str().unwrap());
+    let (st, same) = dispatch(app.clone(), "PATCH", &path, Some(json!({"input": "hi"}))).await;
+    assert_eq!((st, &same["thinking"], &same["web_search"]), (200, &json!("deep"), &json!("on")));
+    let (st, cleared) = dispatch(app.clone(), "PATCH", &path, Some(json!({"input": "hi", "thinking": null}))).await;
+    assert_eq!((st, &cleared["thinking"], &cleared["web_search"]), (200, &Value::Null, &json!("on")));
+}

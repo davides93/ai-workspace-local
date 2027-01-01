@@ -56,6 +56,7 @@ import type {
   EmailDraftCreate,
   EmailDraftPatch,
   EmailDraftSend,
+  EnqueueMessageBody,
   EvalComparison,
   EvalReport,
   EvalRunRequest,
@@ -116,6 +117,7 @@ import type {
   PullRequest,
   Question,
   QuestionReply,
+  QueuedMessage,
   Recommendations,
   RemoteAgent,
   RemoteModelDetail,
@@ -154,6 +156,7 @@ import type {
   TrainJobRequest,
   Transcript,
   TurnVersionsResponse,
+  UpdateQueuedMessageBody,
   UpdateStatus,
   VoiceStatus,
   WebSearchMode,
@@ -606,6 +609,15 @@ export class HttpTransport implements Transport {
   sessionImages = (sessionId: string) => this.req<SessionImage[]>("GET", `/sessions/${enc(sessionId)}/images`);
   activeRun = async (sessionId: string) =>
     (await this.req<{ run_id: string | null }>("GET", `/sessions/${enc(sessionId)}/active-run`)).run_id;
+  sessionQueue = (sessionId: string) => this.req<QueuedMessage[]>("GET", `/sessions/${enc(sessionId)}/queue`);
+  enqueueMessage = (sessionId: string, body: EnqueueMessageBody) =>
+    this.req<QueuedMessage>("POST", `/sessions/${enc(sessionId)}/queue`, body);
+  updateQueuedMessage = (sessionId: string, itemId: string, body: UpdateQueuedMessageBody) =>
+    this.req<QueuedMessage>("PATCH", `/sessions/${enc(sessionId)}/queue/${enc(itemId)}`, body);
+  deleteQueuedMessage = (sessionId: string, itemId: string) =>
+    this.req<void>("DELETE", `/sessions/${enc(sessionId)}/queue/${enc(itemId)}`);
+  sendQueuedMessageNow = (sessionId: string, itemId: string) =>
+    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/queue/${enc(itemId)}/send-now`);
   runEvents = async (runId: string) =>
     (await this.req<{ seq: number; event: AgEvent }[]>("GET", `/runs/${enc(runId)}/events.json`)).map((e) => e.event);
   approvals = () => this.req<ApprovalRequest[]>("GET", "/approvals");
