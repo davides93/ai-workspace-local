@@ -2,29 +2,51 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { RuntimeInfo } from "../api/types";
 import { qk } from "./keys";
 
-/** How many times what decides the masking has been written (or found changed), for each client. */
-const changes = new WeakMap<QueryClient, number>();
+/** For each client: the writes of what decides the masking still open, and how many times it changed or may have. */
+const clients = new WeakMap<QueryClient, { open: number; changes: number }>();
+
+function stateOf(qc: QueryClient) {
+  let state = clients.get(qc);
+  if (!state) {
+    state = { open: 0, changes: 0 };
+    clients.set(qc, state);
+  }
+  return state;
+}
 
 const unknownMasking = (list: RuntimeInfo[]): RuntimeInfo[] => list.map((r) => ({ ...r, cloud_masking: "unknown" }));
 
-/**
- * What decides the masking is being written: until the runtimes are read again, the masking in the cache says nothing, even
- * if that read fails. Call it before the write too: the server applies it before the answer arrives.
- */
-export function forgetMasking(qc: QueryClient) {
-  changes.set(qc, (changes.get(qc) ?? 0) + 1);
+/** What decides the masking has changed: what the cache says is old, and stays unknown even if the next read fails. */
+export function maskingChanged(qc: QueryClient) {
+  const state = stateOf(qc);
+  state.changes += 1;
   qc.setQueryData<RuntimeInfo[]>(qk.runtimes.list(), (list) => list && unknownMasking(list));
+  // While a write is open no answer counts: its end asks again.
+  if (state.open === 0) void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
 }
 
-/** After the write: the masking is unknown until the runtimes, asked for again here, arrive. */
-export function reloadMasking(qc: QueryClient) {
-  forgetMasking(qc);
-  void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
+/** Before a write of what decides the masking: the server applies it before its answer arrives. */
+export function openMaskingWrite(qc: QueryClient) {
+  stateOf(qc).open += 1;
+  maskingChanged(qc);
 }
 
-/** Reads the runtimes. A list asked for before a change and arrived after it does not say the masking of now. */
-export async function readRuntimes(qc: QueryClient, read: () => Promise<RuntimeInfo[]>): Promise<RuntimeInfo[]> {
-  const before = changes.get(qc);
-  const list = await read();
-  return changes.get(qc) === before ? list : unknownMasking(list);
+/** After that write, also a failed one: the server may have applied it. */
+export function closeMaskingWrite(qc: QueryClient) {
+  stateOf(qc).open -= 1;
+  maskingChanged(qc);
+}
+
+/**
+ * Reads the runtimes. Their masking counts only if nothing that decides it was written or changed from the request to the
+ * answer: otherwise it is unknown, or, with `repeat`, they are asked for again (a write still open asks by itself).
+ */
+export async function readRuntimes(qc: QueryClient, read: () => Promise<RuntimeInfo[]>, repeat = true) {
+  const state = stateOf(qc);
+  for (;;) {
+    const before = state.changes;
+    const list = await read();
+    if (state.open === 0 && state.changes === before) return list;
+    if (state.open > 0 || !repeat) return unknownMasking(list);
+  }
 }

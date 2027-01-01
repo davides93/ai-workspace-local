@@ -15,6 +15,7 @@
 use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokio::sync::broadcast;
@@ -122,6 +123,8 @@ pub(crate) struct Stored {
     entry: GatewayLogEntry,
     /// The capture it was pushed in (when that one was turned on): it holds bodies or the full text of an error.
     captured: Option<Instant>,
+    /// How many times the log had been emptied when it was pushed.
+    clears: u64,
 }
 
 struct Inner {
@@ -129,6 +132,8 @@ struct Inner {
     tx: broadcast::Sender<Stored>,
     /// When capture was last turned on, `None` while it is off. Changed only while `entries` is locked.
     capture_since: Mutex<Option<Instant>>,
+    /// How many times the log has been emptied. Changed only while `entries` is locked.
+    clears: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -146,7 +151,12 @@ impl GatewayLogStore {
     pub fn new() -> Self {
         let (tx, _) = broadcast::channel(BROADCAST_CAPACITY);
         Self {
-            inner: Arc::new(Inner { entries: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)), tx, capture_since: Mutex::new(None) }),
+            inner: Arc::new(Inner {
+                entries: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
+                tx,
+                capture_since: Mutex::new(None),
+                clears: AtomicU64::new(0),
+            }),
         }
     }
 
@@ -191,9 +201,11 @@ impl GatewayLogStore {
         GatewayLogSnapshot { capture_payloads: self.capture_payloads(), capacity: MAX_LOG_ENTRIES, entries }
     }
 
-    /// Empties the log and says how many entries it held.
+    /// Empties the log and says how many entries it held. What still waits for a live subscriber goes too.
     pub fn clear(&self) -> usize {
-        self.inner.entries.lock().unwrap_or_else(|e| e.into_inner()).drain(..).count()
+        let mut guard = self.inner.entries.lock().unwrap_or_else(|e| e.into_inner());
+        self.inner.clears.fetch_add(1, Ordering::SeqCst);
+        guard.drain(..).count()
     }
 
     /// Stores a sanitized entry in the bounded ring buffer and broadcasts it to live subscribers. `started`: when the
@@ -229,21 +241,25 @@ impl GatewayLogStore {
             if guard.len() >= MAX_LOG_ENTRIES {
                 guard.pop_front();
             }
-            let stored = Stored { entry, captured };
+            let stored = Stored { entry, captured, clears: self.inner.clears.load(Ordering::SeqCst) };
             guard.push_back(stored.clone());
             stored
         };
         let _ = self.inner.tx.send(stored);
     }
 
-    /// The entry to send to a live subscriber. It may have waited in a slow reader's queue while its capture was turned
-    /// off: then it loses its texts here too, even if capture is on again.
-    pub(crate) fn live_entry(&self, stored: Stored) -> GatewayLogEntry {
-        let Stored { mut entry, captured } = stored;
+    /// The entry to send to a live subscriber. It may have waited in a slow reader's queue while the log was emptied:
+    /// then there is nothing to send. Or while its capture was turned off: then it loses its texts here too, even if
+    /// capture is on again.
+    pub(crate) fn live_entry(&self, stored: Stored) -> Option<GatewayLogEntry> {
+        let Stored { mut entry, captured, clears } = stored;
+        if clears != self.inner.clears.load(Ordering::SeqCst) {
+            return None;
+        }
         if captured.is_some() && captured != self.capture_since() {
             drop_captured(&mut entry);
         }
-        entry
+        Some(entry)
     }
 
     /// Records a rejected `/v1/*` request (e.g. 401 unauthorized or 403 CORS/origin/scope denial).
@@ -629,7 +645,7 @@ mod tests {
         let kept = store.snapshot().entries;
         // What a slow subscriber has not read yet loses it too, even if it reads once capture is on again.
         store.set_capture_payloads(true);
-        let sent: Vec<_> = std::iter::from_fn(|| slow_reader.try_recv().ok()).map(|s| store.live_entry(s)).collect();
+        let sent: Vec<_> = std::iter::from_fn(|| slow_reader.try_recv().ok()).filter_map(|s| store.live_entry(s)).collect();
         for entries in [kept, sent] {
             assert_eq!(entries.len(), 3);
             assert!(entries.iter().all(|e| e.request_body.is_none() && e.response_body.is_none()));
@@ -640,7 +656,20 @@ mod tests {
         // What is captured now reaches it whole, also if capture is turned on twice.
         store.push(Instant::now(), sample_entry(2));
         store.set_capture_payloads(true);
-        assert!(store.live_entry(slow_reader.try_recv().unwrap()).request_body.is_some());
+        assert!(store.live_entry(slow_reader.try_recv().unwrap()).unwrap().request_body.is_some());
+    }
+
+    #[test]
+    fn emptying_the_log_also_drops_what_waits_for_a_live_reader() {
+        let store = GatewayLogStore::new();
+        store.set_capture_payloads(true);
+        let mut slow_reader = store.subscribe();
+        store.push(Instant::now(), sample_entry(1));
+        assert_eq!(store.clear(), 1);
+        store.push(Instant::now(), sample_entry(2));
+        let sent: Vec<_> = std::iter::from_fn(|| slow_reader.try_recv().ok()).filter_map(|s| store.live_entry(s)).collect();
+        assert_eq!(sent.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [sample_entry(2).id]);
+        assert!(sent[0].request_body.is_some(), "what comes after is whole");
     }
 
     #[test]

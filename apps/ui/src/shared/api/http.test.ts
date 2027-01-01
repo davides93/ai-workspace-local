@@ -23,6 +23,7 @@ class FakeEventSource {
   constructor(public url: string) {
     FakeEventSource.instances.push(this);
   }
+  addEventListener() {}
   close() {
     this.closed = true;
   }
@@ -616,6 +617,22 @@ describe("HttpTransport.subscribeGatewayLogs", () => {
     stop();
     sources[0].dispatchEvent(new MessageEvent("lagged", { data: '{"skipped":3}' }));
     expect(onLagged).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that entries may be missing each time it connects again", () => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.useFakeTimers();
+    const onLagged = vi.fn();
+    const stop = new HttpTransport("", null).subscribeGatewayLogs(() => undefined, undefined, onLagged);
+    FakeEventSource.instances[0].onopen?.();
+    expect(onLagged).not.toHaveBeenCalled();
+    FakeEventSource.instances[0].onerror?.();
+    vi.advanceTimersByTime(1_000);
+    FakeEventSource.instances[1].onopen?.();
+    expect(onLagged).toHaveBeenCalledTimes(1);
+    stop();
+    vi.useRealTimers();
   });
 });
 

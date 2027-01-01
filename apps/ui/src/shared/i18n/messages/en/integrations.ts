@@ -150,6 +150,7 @@ export const integrationsEn: Record<keyof typeof integrationsIt, string> = {
   "integrations.live_filter_errors": "Errors",
   "integrations.live_search_placeholder": "Filter by model or path…",
   "integrations.live_capture_payloads": "Capture payloads (memory only)",
+  "integrations.live_capture_unknown": "Payload capture: state not confirmed",
   "integrations.live_pause": "Pause",
   "integrations.live_resume": "Resume",
   "integrations.live_clear": "Clear",

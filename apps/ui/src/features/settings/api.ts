@@ -1,11 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../../shared/api/context";
 import type { BackgroundStatus, ConfigView, FoldersAdded, FoldersInfo } from "../../shared/api/types";
 import { t } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
-import { forgetMasking, reloadMasking } from "../../shared/query/runtimes";
+import { closeMaskingWrite, maskingChanged, openMaskingWrite } from "../../shared/query/runtimes";
 import { LAYER_LABEL, overriddenBy, type WritableLayer } from "./model/config";
 import { cloudMaskingMode } from "./model/privacy";
 
@@ -50,6 +50,20 @@ function shadowingLayer(view: ConfigView, layer: WritableLayer, key: string, val
 
 const isPrivacy = (v: { key: string }) => v.key.startsWith("privacy.");
 
+/**
+ * Every view of the settings goes through here before it replaces the known one. The general masking may have been changed
+ * from elsewhere (another window, the terminal), and any answer can reveal it: what each runtime said about its own is old.
+ */
+function noteMasking(qc: QueryClient, view: ConfigView) {
+  const known = qc.getQueryData<ConfigView>(qk.config());
+  if (known && cloudMaskingMode(known.effective) !== cloudMaskingMode(view.effective)) maskingChanged(qc);
+}
+
+function storeConfig(qc: QueryClient, view: ConfigView) {
+  noteMasking(qc, view);
+  qc.setQueryData(qk.config(), view);
+}
+
 export function useConfig() {
   const api = useApi();
   const qc = useQueryClient();
@@ -57,9 +71,7 @@ export function useConfig() {
     queryKey: qk.config(),
     queryFn: async () => {
       const view = await api.config();
-      // Changed from elsewhere (another window, the terminal): what each runtime said about its masking is old.
-      const known = qc.getQueryData<ConfigView>(qk.config());
-      if (known && cloudMaskingMode(known.effective) !== cloudMaskingMode(view.effective)) reloadMasking(qc);
+      noteMasking(qc, view);
       return view;
     },
   });
@@ -76,13 +88,13 @@ export function useSetConfig() {
     mutationFn: (v: SetConfigInput) => api.setConfig(v.layer, v.key, v.value),
     // Each runtime says the masking it applies, which follows the general setting.
     onMutate: (v) => {
-      if (isPrivacy(v)) forgetMasking(qc);
+      if (isPrivacy(v)) openMaskingWrite(qc);
     },
     onSettled: (_view, _error, v) => {
-      if (isPrivacy(v)) reloadMasking(qc);
+      if (isPrivacy(v)) closeMaskingWrite(qc);
     },
     onSuccess: (view: ConfigView, v) => {
-      qc.setQueryData(qk.config(), view);
+      storeConfig(qc, view);
       // The voice settings (language, engine, model) change what the chat's microphone uses.
       if (v.key.startsWith("voice.")) void qc.invalidateQueries({ queryKey: qk.voice() });
       if (v.key.startsWith("proactive.")) void qc.invalidateQueries({ queryKey: qk.proactive() });
@@ -123,10 +135,10 @@ export function useSetConfigBatch() {
   const qc = useQueryClient();
   return useMutation({
     onMutate: (v) => {
-      if (v.entries.some(isPrivacy)) forgetMasking(qc);
+      if (v.entries.some(isPrivacy)) openMaskingWrite(qc);
     },
     onSettled: (_view, _error, v) => {
-      if (v.entries.some(isPrivacy)) reloadMasking(qc);
+      if (v.entries.some(isPrivacy)) closeMaskingWrite(qc);
     },
     mutationFn: async (v: SetConfigBatchInput) => {
       let lastView: ConfigView | undefined;
@@ -135,7 +147,7 @@ export function useSetConfigBatch() {
       try {
         for (const entry of v.entries) {
           lastView = await api.setConfig(entry.layer, entry.key, entry.value);
-          qc.setQueryData(qk.config(), lastView);
+          storeConfig(qc, lastView);
           if (entry.key.startsWith("voice.")) touchVoice = true;
           if (entry.key.startsWith("proactive.")) touchProactive = true;
         }

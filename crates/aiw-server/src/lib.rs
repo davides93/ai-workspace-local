@@ -1948,8 +1948,7 @@ async fn gateway_logs_sse(State(s): State<AppState>) -> Sse<impl Stream<Item = R
     let live = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(move |item| {
         std::future::ready(match item {
             Ok(stored) => {
-                let data = serde_json::to_string(&store.live_entry(stored)).unwrap_or_default();
-                Some(Ok(Event::default().data(data)))
+                store.live_entry(stored).map(|entry| Ok(Event::default().data(serde_json::to_string(&entry).unwrap_or_default())))
             }
             Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(skipped)) => {
                 Some(Ok(Event::default().event("lagged").data(json!({ "skipped": skipped }).to_string())))

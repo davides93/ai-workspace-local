@@ -342,4 +342,74 @@ describe("masking said by the runtimes", () => {
     await user.click(screen.getByRole("button", { name: "Save runtime" }));
     await shows("error/no promise", 4000);
   });
+
+  it("asks again when the first list was on its way while the masking changed", async () => {
+    const { api, list, state, read } = await server();
+    const old = list();
+    let answer = () => {};
+    read.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = () => resolve(old);
+      }),
+    );
+    const { user } = mount(api, "strict");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(state.mode).toBe("strict"));
+    answer();
+    await shows("success/masked");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["Save", "Save batch"])(
+    "promises nothing when the answer to another setting shows the masking changed from elsewhere (%s)",
+    async (button) => {
+      const { api, state, read, write } = await server();
+      write.mockImplementation(async () => api.config());
+      const { user } = renderIn(
+        <>
+          <MaskingProbe />
+          <SingleHarness keyName="update.channel" value="stable" silent />
+          <BatchHarness entries={[{ layer: "global", key: "update.channel", value: "stable" }]} />
+        </>,
+        api,
+      );
+      await shows("success/masked");
+      state.mode = "off";
+      read.mockRejectedValue(new Error("offline"));
+      await user.click(screen.getByRole("button", { name: button }));
+      await shows("error/no promise", 4000);
+    },
+  );
+
+  it("does not believe a detection made while writes are open, until the last one ends", async () => {
+    const { api, state, write } = await server();
+    const ends: Array<() => void> = [];
+    write.mockImplementation(async (_layer, _key, value) => {
+      await new Promise<void>((resolve) => ends.push(resolve));
+      state.mode = String(value);
+      return api.config();
+    });
+    const detect = vi.spyOn(api, "refreshRuntimes");
+    detect.mockImplementation(async () => api.runtimes());
+    const { user } = mount(api);
+    await shows("success/masked");
+    const seen = watch();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Save batch" }));
+    await waitFor(() => expect(ends).toHaveLength(2));
+    await user.click(screen.getByRole("button", { name: "Detect" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
+    ends[0]();
+    await waitFor(() => expect(state.mode).toBe("off"));
+    // Turned on again from elsewhere: a detection would say so, but a write is still open.
+    state.mode = "mask";
+    await user.click(screen.getByRole("button", { name: "Detect" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+    await shows("success/no promise");
+    ends[1]();
+    await waitFor(() => expect(state.mode).toBe("off"));
+    await shows("success/no promise");
+    expect(seen.join()).not.toContain("/masked");
+  });
 });

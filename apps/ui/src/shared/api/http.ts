@@ -1101,8 +1101,11 @@ export class HttpTransport implements Transport {
       es.onopen = () => {
         if (closed) return;
         everOpened = true;
+        const again = attempt > 0;
         attempt = 0;
         onStatus?.(true);
+        // What happened while it was down was never sent here.
+        if (again) onLagged?.();
       };
       const handleFrame = (m: MessageEvent) => {
         if (closed) return;

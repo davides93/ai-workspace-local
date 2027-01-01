@@ -223,7 +223,7 @@ describe("LiveTrafficPanel", () => {
     await mock.setGatewayLogCapture(true);
     const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
     renderPanel(mock);
-    const toggle = screen.getByRole("switch", { name: t("integrations.live_capture_payloads") });
+    const toggle = await screen.findByRole("switch", { name: t("integrations.live_capture_payloads") });
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
     vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
     const late = entry("late", {
@@ -282,7 +282,7 @@ describe("LiveTrafficPanel", () => {
     const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
     const reset = () => act(async () => subscribe.mock.calls.at(-1)?.[2]?.());
     renderPanel(mock);
-    const toggle = screen.getByRole("switch", { name: t("integrations.live_capture_payloads") });
+    const toggle = await screen.findByRole("switch", { name: t("integrations.live_capture_payloads") });
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
 
     for (const next of ["false", "true"]) {
@@ -310,12 +310,150 @@ describe("LiveTrafficPanel", () => {
     vi.spyOn(mock, "clearGatewayLogs").mockRejectedValue(new Error("clear failed"));
     renderPanel(mock);
     await screen.findByText("/v1/messages");
-    const toggle = screen.getByRole("switch", { name: t("integrations.live_capture_payloads") });
-    fireEvent.click(toggle);
+    const toggle = () => screen.findByRole("switch", { name: t("integrations.live_capture_payloads") });
+    fireEvent.click(await toggle());
     await waitFor(() => expect(toast).toHaveBeenCalledWith("capture failed", "crit"));
-    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(await toggle()).toHaveAttribute("aria-checked", "false");
     fireEvent.click(screen.getByRole("button", { name: t("integrations.live_clear") }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("clear failed", "crit"));
     expect(paths()).toHaveLength(5);
+  });
+
+  describe("when the state of the capture is not certain", () => {
+    const toggle = () => screen.queryByRole("switch", { name: t("integrations.live_capture_payloads") });
+    const unknown = () => screen.queryByText(t("integrations.live_capture_unknown"));
+    const late = entry("late", { status: 502, request_body: '"my prompt"', error: "my detail" });
+
+    it("does not show it off when the log cannot be read, and lets one try again", async () => {
+      const mock = new MockTransport();
+      await mock.setGatewayLogCapture(true);
+      const read = vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
+      await act(async () => renderPanel(mock));
+      expect(screen.getByText(t("integrations.live_streaming"))).toBeInTheDocument();
+      expect(unknown()).toBeInTheDocument();
+      expect(toggle()).toBeNull();
+      // Nor does an opened request say that it is off.
+      act(() => mock.emitGatewayLog(entry("bare")));
+      fireEvent.click(screen.getByText("/v1/bare"));
+      expect(screen.queryByText(t("integrations.live_payload_off_hint"))).toBeNull();
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: t("ui.riprova") })));
+      expect(unknown()).toBeInTheDocument();
+      read.mockRestore();
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: t("ui.riprova") })));
+      expect(toggle()).toHaveAttribute("aria-checked", "true");
+      expect(unknown()).toBeNull();
+    });
+
+    it.each([true, false])("asks the server again when the answer to a change to %s is lost", async (next) => {
+      const mock = new MockTransport();
+      await mock.clearGatewayLogs();
+      await mock.setGatewayLogCapture(!next);
+      const put = mock.setGatewayLogCapture.bind(mock);
+      let fail = () => {};
+      vi.spyOn(mock, "setGatewayLogCapture").mockImplementation(async (enabled) => {
+        await put(enabled);
+        await new Promise((_, reject) => {
+          fail = () => reject(new Error("answer lost"));
+        });
+        return { capture_payloads: enabled };
+      });
+      const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+      await act(async () => renderPanel(mock));
+      await act(async () => fireEvent.click(toggle()!));
+      // Until the server says off, it may be on.
+      expect(toggle()).toHaveAttribute("aria-checked", "true");
+      const read = vi.spyOn(mock, "gatewayLogs").mockRejectedValueOnce(new Error("offline"));
+      await act(async () => fail());
+      expect(toast).toHaveBeenCalledWith("answer lost", "crit");
+      expect(unknown()).toBeInTheDocument();
+      expect(read).toHaveBeenCalledTimes(1);
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: t("ui.riprova") })));
+      expect(toggle()).toHaveAttribute("aria-checked", String(next));
+      act(() => subscribe.mock.calls[0][0](late));
+      expect(paths()).toEqual([]);
+    });
+
+    it("ignores what a snapshot read during a change says about it", async () => {
+      const mock = new MockTransport();
+      let answer = () => {};
+      vi.spyOn(mock, "setGatewayLogCapture").mockReturnValue(
+        new Promise((resolve) => {
+          answer = () => resolve({ capture_payloads: true });
+        }),
+      );
+      const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+      await act(async () => renderPanel(mock));
+      await act(async () => fireEvent.click(toggle()!));
+      await act(async () => subscribe.mock.calls[0][2]?.());
+      expect(toggle()).toHaveAttribute("aria-checked", "true");
+      vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
+      await act(async () => answer());
+      expect(toggle()).toHaveAttribute("aria-checked", "true");
+    });
+
+    it("no longer trusts the switch when the log cannot be read after a gap, also while paused", async () => {
+      const mock = new MockTransport();
+      const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+      await act(async () => renderPanel(mock));
+      expect(toggle()).toHaveAttribute("aria-checked", "false");
+      fireEvent.click(screen.getByRole("button", { name: t("integrations.live_pause") }));
+      vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
+      await act(async () => subscribe.mock.calls[0][2]?.());
+      expect(unknown()).toBeInTheDocument();
+      expect(paths()).toHaveLength(5);
+    });
+
+    it("remembers the gap when the read after it gives way to another one", async () => {
+      const mock = new MockTransport();
+      const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+      await act(async () => renderPanel(mock));
+      vi.spyOn(mock, "gatewayLogs")
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockRejectedValue(new Error("offline"));
+      await act(async () => subscribe.mock.calls[0][2]?.());
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: t("integrations.live_clear") })));
+      expect(unknown()).toBeInTheDocument();
+    });
+
+    it("shows no texts while the switch says off, also when the log cannot be read", async () => {
+      const mock = new MockTransport();
+      await act(async () => renderPanel(mock));
+      vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
+      await act(async () => mock.emitGatewayLog(late));
+      expect(unknown()).toBeInTheDocument();
+      fireEvent.click(screen.getByText("/v1/late"));
+      for (const text of ["my prompt", "my detail"]) expect(document.body).not.toHaveTextContent(text);
+    });
+
+    it("notices that capture was turned on from elsewhere", async () => {
+      const mock = new MockTransport();
+      await act(async () => renderPanel(mock));
+      expect(toggle()).toHaveAttribute("aria-checked", "false");
+      await mock.setGatewayLogCapture(true);
+      await act(async () => mock.emitGatewayLog(entry("other", { request_body: '"my prompt"' })));
+      expect(toggle()).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(screen.getByText("/v1/other"));
+      expect(document.body).toHaveTextContent("my prompt");
+    });
+  });
+
+  it.each([false, true])("does not bring back emptied rows from the old stream (answer lost: %s)", async (lost) => {
+    const mock = new MockTransport();
+    await mock.setGatewayLogCapture(true);
+    const clear = mock.clearGatewayLogs.bind(mock);
+    vi.spyOn(mock, "clearGatewayLogs").mockImplementation(async () => {
+      const done = await clear();
+      if (lost) throw new Error("answer lost");
+      return done;
+    });
+    const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+    await act(async () => renderPanel(mock));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: t("integrations.live_clear") })));
+    expect(paths()).toEqual([]);
+    act(() => subscribe.mock.calls[0][0](entry("late", { request_body: '"my prompt"' })));
+    expect(paths()).toEqual([]);
+    // The new stream goes on.
+    act(() => mock.emitGatewayLog(entry("next")));
+    expect(paths()).toEqual(["/v1/next"]);
   });
 });

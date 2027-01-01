@@ -39,6 +39,8 @@ pub fn patterns() -> &'static CredentialPatterns {
             .expect("static pem regex"),
         // ASCII word boundaries, and none where a token can be glued to other text or end with `-`: what the message box of
         // the UI warns about (`secretPattern.ts`) has to be masked here. Samples of both: `secret-samples.contract.json`.
+        // A Hugging Face token is `hf_` and random letters, often without a digit: a long name glued to `hf_` without `_` or
+        // `-` (`hf_AutoModelForTokenClassification`) looks the same, and is masked too rather than let a token through.
         credentials: [
             r"(?:(?-u:\b)|_)sk-[A-Za-z0-9_\-]{16,}",
             r"(?-u:\b)hf_[A-Za-z0-9]{20,}",
@@ -99,6 +101,8 @@ mod tests {
         for s in samples {
             assert!(p.credentials.iter().any(|re| re.is_match(s)), "expected credential match for {s}");
         }
+        // Known limit: nothing tells this name from a token.
+        assert!(p.credentials.iter().any(|re| re.is_match("hf_AutoModelForTokenClassification")));
         for ordinary in [
             "@scope/task-runner-mcp-server",
             "--disk-usage-monitor-tool-name",

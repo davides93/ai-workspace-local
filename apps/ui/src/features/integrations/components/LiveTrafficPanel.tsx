@@ -87,7 +87,14 @@ export function LiveTrafficPanel() {
   const api = useApi();
   const [entries, setEntries] = useState<GatewayLogEntry[]>([]);
   const [capacity, setCapacity] = useState<number>(MAX_BUFFER);
-  const [capturePayloads, setCapturePayloads] = useState(false);
+  // `null`: the server has not said it, or a change may have reached it or not. Never shown as off.
+  const [capture, setCapture] = useState<boolean | null>(null);
+  const captureRef = useRef(capture);
+  captureRef.current = capture;
+  // The server has said it, and nothing may have been missed since.
+  const confirmedRef = useRef(false);
+  // A change is on its way: a snapshot read meanwhile may say either state, and one is always read after it.
+  const changingRef = useRef(false);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -98,8 +105,8 @@ export function LiveTrafficPanel() {
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const loadSeq = useRef(0);
-  // The live stream in use. Turning capture off opens a new one: what the old one still has on its way was written
-  // before, texts included.
+  // The live stream in use. Turning capture off and emptying the log open a new one: what the old one still has on its
+  // way was written before, texts included.
   const streamRef = useRef(0);
   const [stream, setStream] = useState(0);
   // Entries that arrive while a snapshot is on its way: it may not have them.
@@ -114,6 +121,7 @@ export function LiveTrafficPanel() {
   }, []);
 
   const loadSnapshot = useCallback(async () => {
+    if (changingRef.current) return;
     const seq = ++loadSeq.current;
     arrivedRef.current = [];
     try {
@@ -129,31 +137,49 @@ export function LiveTrafficPanel() {
         const newer = snap.capture_payloads ? arrived : arrived.map(withoutCapture);
         return [...newer, ...[...snap.entries].reverse()].slice(0, MAX_BUFFER);
       });
-      setCapturePayloads(snap.capture_payloads);
+      confirmedRef.current = true;
+      setCapture(snap.capture_payloads);
       setCapacity(snap.capacity || MAX_BUFFER);
     } catch (err) {
       if (seq !== loadSeq.current) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setForbidden(true);
       }
+      if (!confirmedRef.current) setCapture(null);
     }
   }, [api]);
+
+  /** Drops what is still on its way and reads the log again on a new stream. */
+  const restart = useCallback(() => {
+    loadSeq.current++;
+    arrivedRef.current = [];
+    setStream(++streamRef.current);
+  }, []);
 
   useEffect(() => {
     let active = true;
     const current = () => active && stream === streamRef.current;
+    /** Something may have been missed, a change of the switch too. */
+    const catchUp = () => {
+      confirmedRef.current = false;
+      void loadSnapshot();
+    };
     void loadSnapshot();
 
     const unsub = api.subscribeGatewayLogs?.(
       (entry) => {
-        if (!current() || pausedRef.current) return;
-        mergeEntry(entry);
+        if (!current()) return;
+        // No texts while the switch says off: either it was turned on from elsewhere, and the log read again has them, or
+        // they were on their way when it was turned off.
+        const unexpected = captureRef.current === false && Boolean(entry.request_body || entry.response_body);
+        if (!pausedRef.current) mergeEntry(unexpected ? withoutCapture(entry) : entry);
+        if (unexpected) catchUp();
       },
       (isConnected) => {
         if (current()) setConnected(isConnected);
       },
       () => {
-        if (current() && !pausedRef.current) void loadSnapshot();
+        if (current()) catchUp();
       },
     );
 
@@ -166,26 +192,30 @@ export function LiveTrafficPanel() {
 
   const handleToggleCapture = async (next: boolean) => {
     setCaptureBusy(true);
+    changingRef.current = true;
+    // A snapshot asked for before this change has the old switch and the old texts.
+    loadSeq.current++;
+    // The server applies it before its answer arrives: on until it says off.
+    setCapture(true);
+    let confirmed: boolean | null = null;
     try {
-      const res = await api.setGatewayLogCapture(next);
-      setCapturePayloads(res.capture_payloads);
-      toast(res.capture_payloads ? t("integrations.live_capture_on") : t("integrations.live_capture_off"));
-      // A snapshot asked for before this change still has the old switch and the old texts.
-      loadSeq.current++;
-      if (!res.capture_payloads) {
-        // The server has just deleted what it captured. Drop it here at once, even if the reload fails; the new stream
-        // reloads the log, which brings back the errors it can still show.
-        arrivedRef.current = [];
-        setEntries((prev) => prev.map(withoutCapture));
-        setStream(++streamRef.current);
-      } else {
-        void loadSnapshot();
-      }
+      confirmed = (await api.setGatewayLogCapture(next)).capture_payloads;
+      toast(confirmed ? t("integrations.live_capture_on") : t("integrations.live_capture_off"));
     } catch (err) {
       toast(errorMessage(err), "crit");
-    } finally {
-      setCaptureBusy(false);
     }
+    changingRef.current = false;
+    setCaptureBusy(false);
+    setCapture(confirmed);
+    confirmedRef.current = confirmed !== null;
+    if (confirmed) {
+      void loadSnapshot();
+      return;
+    }
+    // The server has just deleted what it captured. Drop it here at once, even if the reload fails; the new stream
+    // reloads the log, which brings back the errors it can still show.
+    if (confirmed === false) setEntries((prev) => prev.map(withoutCapture));
+    restart();
   };
 
   const handleClear = async () => {
@@ -194,11 +224,11 @@ export function LiveTrafficPanel() {
       setEntries([]);
       setExpandedId(null);
       toast(t("integrations.live_cleared"));
-      // A snapshot asked for before would bring back the deleted rows.
-      void loadSnapshot();
     } catch (err) {
       toast(errorMessage(err), "crit");
     }
+    // Also after an error: the log may be empty all the same.
+    restart();
   };
 
   const filtered = useMemo(() => {
@@ -253,13 +283,24 @@ export function LiveTrafficPanel() {
           </div>
           <div className="live-actions">
             <div className="live-capture-control">
-              <Toggle
-                checked={capturePayloads}
-                onChange={(v) => void handleToggleCapture(v)}
-                disabled={captureBusy}
-                label={t("integrations.live_capture_payloads")}
-              />
-              <span className="live-capture-label">{t("integrations.live_capture_payloads")}</span>
+              {capture === null ? (
+                <>
+                  <span className="live-capture-label">{t("integrations.live_capture_unknown")}</span>
+                  <Button size="sm" variant="ghost" onClick={() => void loadSnapshot()}>
+                    {t("ui.riprova")}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Toggle
+                    checked={capture}
+                    onChange={(v) => void handleToggleCapture(v)}
+                    disabled={captureBusy}
+                    label={t("integrations.live_capture_payloads")}
+                  />
+                  <span className="live-capture-label">{t("integrations.live_capture_payloads")}</span>
+                </>
+              )}
             </div>
             <Button size="sm" variant="ghost" icon={paused ? "play" : "pause"} onClick={() => setPaused((p) => !p)}>
               {paused ? t("integrations.live_resume") : t("integrations.live_pause")}
@@ -465,7 +506,7 @@ export function LiveTrafficPanel() {
                                 )}
                               </div>
                             ) : (
-                              !capturePayloads && (
+                              capture === false && (
                                 <p className="muted live-payload-hint">{t("integrations.live_payload_off_hint")}</p>
                               )
                             )}

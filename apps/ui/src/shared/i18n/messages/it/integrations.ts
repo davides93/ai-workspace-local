@@ -150,6 +150,7 @@ export const integrationsIt = {
   "integrations.live_filter_errors": "Errori",
   "integrations.live_search_placeholder": "Filtra per modello o percorso…",
   "integrations.live_capture_payloads": "Cattura payload (solo in memoria)",
+  "integrations.live_capture_unknown": "Cattura payload: stato non confermato",
   "integrations.live_pause": "Pausa",
   "integrations.live_resume": "Riprendi",
   "integrations.live_clear": "Svuota",
