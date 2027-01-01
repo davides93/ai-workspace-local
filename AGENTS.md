@@ -38,7 +38,7 @@ Self-tests and unit tests (`workflow-pins`, `workflow-lint`, and `ci-scripts` jo
 bash scripts/ci/check-workflow-pins.sh --self-test
 bash scripts/ci/check-dockerfile-pins.sh --self-test
 bash scripts/ci/check-workflow-timeouts.sh --self-test
-node --test scripts/ci/testflight-ready.test.mjs
+node --test 'scripts/ci/*.test.mjs'
 ```
 
 Live guardrail scans against the repository:
@@ -47,6 +47,8 @@ Live guardrail scans against the repository:
 bash scripts/ci/check-workflow-pins.sh
 bash scripts/ci/check-dockerfile-pins.sh
 bash scripts/ci/check-workflow-timeouts.sh
+```
+
 ### Workflow and release tool pins (`workflow-pins` job)
 
 ```sh
@@ -83,21 +85,6 @@ cargo test -p aiw-agent -p aiw-engine -p aiw-server --bench shellparse --bench h
 - Formatting rules live in `rustfmt.toml` (`max_width = 140`, `use_small_heuristics = "Max"`).
 - Do not add `#[allow(...)]` attributes or disable Clippy rules to silence warnings; fix the underlying code instead.
 - On Linux, shell sandbox tests require `bubblewrap`.
-
-### Container and real-keychain tests (`core-windows`, `macos-tests`, and `keychain` jobs)
-
-Platform container tests (run on Windows via `core-windows` and on macOS via `macos-tests`):
-
-```sh
-cargo test -p aiw-hw containers
-cargo test -p aiw-engine agent_computer
-```
-
-Real OS keychain tests (`#[ignore]`; run on macOS via `macos-tests` and on Windows/Linux via `keychain`):
-
-```sh
-cargo test -p aiw-engine --lib vault::tests::real_keychain -- --ignored --nocapture --test-threads=1
-```
 
 ### Browser tools (`browser-tools` job)
 
