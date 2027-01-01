@@ -338,7 +338,7 @@ export const chatIt = {
   "chat.segreto_avviso_hybrid":
     "Sembra una chiave o un token. Il routing ibrido può inviare il messaggio a un modello cloud remoto. Usa invece il campo protetto.",
   "chat.segreto_avviso_hybrid_masked":
-    "Sembra una chiave o un token. Il routing ibrido può inviare il messaggio a un modello cloud; il mascheramento locale lo oscurerà prima dell'invio, oppure usa il campo protetto.",
+    "Sembra una chiave o un token. Il routing ibrido può inviare il messaggio a un modello cloud; il mascheramento locale prova a oscurarlo, ma può non riconoscerlo: meglio il campo protetto.",
   "chat.segreto_chiedi_il_campo": "Togli il testo e chiedi il campo protetto",
   "chat.segreto_richiesta_testo": "Devo inserire una chiave o un token: chiedimelo con il campo protetto.",
   "chat.destinazione_modello": "Destinazione del modello",
@@ -440,7 +440,7 @@ export const chatIt = {
   "chat.fatto": "Fatto",
   "chat.contesto_raccolte_prefisso": "[Documenti: {names}]",
   "chat.segreto_avviso_cloud_masked":
-    "Sembra una chiave o un token. Il mascheramento locale lo oscurerà prima dell'invio al cloud, oppure usa il campo protetto.",
+    "Sembra una chiave o un token. Il mascheramento locale prova a oscurarlo prima dell'invio al cloud, ma può non riconoscerlo: meglio il campo protetto.",
   "chat.badge_cloud_masked": "Cloud · Mascherato",
   "chat.badge_cloud_masked_hint":
     "Questa conversazione invia i messaggi a un runtime remoto con mascheramento locale attivo.",

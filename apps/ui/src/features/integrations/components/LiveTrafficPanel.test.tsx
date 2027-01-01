@@ -262,6 +262,48 @@ describe("LiveTrafficPanel", () => {
     expect(document.body).not.toHaveTextContent("my prompt");
   });
 
+  it("ignores a snapshot asked for before the switch changed or the log was cleared", async () => {
+    const mock = new MockTransport();
+    await mock.clearGatewayLogs();
+    await mock.setGatewayLogCapture(true);
+    mock.emitGatewayLog(entry("kept"));
+    const snapshots = vi.spyOn(mock, "gatewayLogs");
+    /** The next snapshot has what the server says now and stays on its way until it is delivered. */
+    const hold = async () => {
+      const snap = await mock.gatewayLogs();
+      let deliver = () => {};
+      const held = new Promise<typeof snap>((resolve) => {
+        deliver = () => resolve(snap);
+      });
+      snapshots.mockClear();
+      snapshots.mockReturnValueOnce(held);
+      return () => act(async () => deliver());
+    };
+    const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+    const reset = () => act(async () => subscribe.mock.calls.at(-1)?.[2]?.());
+    renderPanel(mock);
+    const toggle = screen.getByRole("switch", { name: t("integrations.live_capture_payloads") });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+
+    for (const next of ["false", "true"]) {
+      const deliver = await hold();
+      await reset();
+      expect(snapshots).toHaveBeenCalledTimes(1);
+      fireEvent.click(toggle);
+      await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", next));
+      await deliver();
+      expect(toggle).toHaveAttribute("aria-checked", next);
+    }
+    expect(paths()).toEqual(["/v1/kept"]);
+
+    const deliver = await hold();
+    await reset();
+    fireEvent.click(screen.getByRole("button", { name: t("integrations.live_clear") }));
+    await waitFor(() => expect(paths()).toEqual([]));
+    await deliver();
+    expect(paths()).toEqual([]);
+  });
+
   it("says so when capture or clear fails, and changes nothing", async () => {
     const mock = new MockTransport();
     vi.spyOn(mock, "setGatewayLogCapture").mockRejectedValue(new Error("capture failed"));

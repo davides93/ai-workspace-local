@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
+import type { ConfigView, RuntimeInfo } from "../../shared/api/types";
 import { dismissToast, useToasts } from "../../shared/lib/toast";
 import { renderIn, screen, waitFor } from "../../test-utils/render";
-import { useRuntimes } from "../runtimes/api";
-import { useSetConfig, useSetConfigBatch } from "./api";
+import { useRefreshRuntimes, useRuntimes, useUpdateRuntimeSettings } from "../runtimes/api";
+import { useConfig, useSetConfig, useSetConfigBatch } from "./api";
 import type { WritableLayer } from "./model/config";
+import { isMaskingActiveForRuntime } from "./model/privacy";
 
 function ToastProbe() {
   const toasts = useToasts();
@@ -182,5 +184,162 @@ describe("settings api mutations", () => {
     });
     expect(spy).toHaveBeenCalledTimes(2);
     expect(spy).not.toHaveBeenCalledWith("global", "update.auto_check", false);
+  });
+});
+
+/** What the chat would say about the masking of the first runtime. */
+function MaskingProbe() {
+  const config = useConfig();
+  const runtimes = useRuntimes();
+  const refresh = useRefreshRuntimes();
+  const update = useUpdateRuntimeSettings();
+  const active = isMaskingActiveForRuntime(runtimes.data?.[0], config.data?.effective);
+  return (
+    <>
+      <p data-testid="state">{`${runtimes.status}/${active ? "masked" : "no promise"}`}</p>
+      <button type="button" onClick={() => void config.refetch()}>
+        Read config
+      </button>
+      <button type="button" onClick={() => refresh.mutate()}>
+        Detect
+      </button>
+      <button type="button" onClick={() => update.mutate({ id: "remote-openai", settings: { privacy_mode: "off" } })}>
+        Save runtime
+      </button>
+    </>
+  );
+}
+
+describe("masking said by the runtimes", () => {
+  const KEY = "privacy.cloud_masking_mode";
+
+  /** A server with one cloud runtime that follows the general setting; `state` is what it applies now. */
+  async function server() {
+    const api = new MockTransport();
+    const base = await api.config();
+    const state = { mode: "mask", reads: 0 };
+    const config = (): ConfigView => ({ ...base, effective: { ...base.effective, [KEY]: state.mode } });
+    const list = () =>
+      [
+        { id: "remote-openai", kind: "remote", is_external: true, cloud_masking: state.mode, settings: {} },
+      ] as unknown as RuntimeInfo[];
+    const read = vi.spyOn(api, "runtimes").mockImplementation(async () => {
+      state.reads += 1;
+      return list();
+    });
+    vi.spyOn(api, "config").mockImplementation(async () => config());
+    const write = vi.spyOn(api, "setConfig").mockImplementation(async (_layer, _key, value) => {
+      state.mode = String(value);
+      return config();
+    });
+    return { api, state, list, read, write };
+  }
+
+  const shows = (text: string, timeout = 1000) =>
+    waitFor(() => expect(screen.getByTestId("state")).toHaveTextContent(text), { timeout });
+
+  /** From now on the probe must never say «masked». */
+  function watch() {
+    const seen: string[] = [];
+    const el = screen.getByTestId("state");
+    const observer = new MutationObserver(() => seen.push(el.textContent ?? ""));
+    observer.observe(el, { characterData: true, childList: true, subtree: true });
+    return seen;
+  }
+
+  const mount = (api: MockTransport, value = "off") =>
+    renderIn(
+      <>
+        <MaskingProbe />
+        <SingleHarness keyName={KEY} value={value} silent />
+        <BatchHarness entries={[{ layer: "global", key: KEY, value }]} />
+      </>,
+      api,
+    );
+
+  it.each(["Save", "Save batch"])(
+    "promises nothing from the write until the runtimes are read again (%s)",
+    async (button) => {
+      const { api, state, read, write } = await server();
+      let answer = () => {};
+      write.mockImplementation(async (_layer, _key, value) => {
+        // Applied, with the answer still on its way.
+        state.mode = String(value);
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return api.config();
+      });
+      const { user } = mount(api);
+      await shows("success/masked");
+      read.mockRejectedValue(new Error("offline"));
+      await user.click(screen.getByRole("button", { name: button }));
+      await shows("success/no promise");
+      const seen = watch();
+      answer();
+      await shows("error/no promise", 4000);
+      expect(seen.join()).not.toContain("/masked");
+    },
+  );
+
+  it("says masked again only once the runtimes say so", async () => {
+    const { api, state } = await server();
+    state.mode = "off";
+    const { user } = mount(api, "strict");
+    await shows("success/no promise");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await shows("success/masked");
+    expect(state.reads).toBe(2);
+  });
+
+  it("promises nothing when the write fails: the server may have applied it", async () => {
+    const { api, read, write } = await server();
+    const { user } = mount(api);
+    await shows("success/masked");
+    write.mockRejectedValue(new Error("connection lost"));
+    read.mockRejectedValue(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await shows("error/no promise", 4000);
+  });
+
+  it("does not believe a list asked for before the write and arrived after it", async () => {
+    const { api, state, list, read } = await server();
+    const { user } = mount(api);
+    await shows("success/masked");
+    const old = list();
+    let answer = () => {};
+    vi.spyOn(api, "refreshRuntimes").mockReturnValue(
+      new Promise((resolve) => {
+        answer = () => resolve(old);
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Detect" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(state.reads).toBe(2));
+    read.mockRejectedValue(new Error("offline"));
+    const seen = watch();
+    answer();
+    await shows("error/no promise", 4000);
+    expect(seen.join()).not.toContain("/masked");
+  });
+
+  it("promises nothing when the setting turns out to be changed from elsewhere", async () => {
+    const { api, state, read } = await server();
+    const { user } = mount(api);
+    await shows("success/masked");
+    state.mode = "off";
+    read.mockRejectedValue(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Read config" }));
+    await shows("error/no promise", 4000);
+  });
+
+  it("promises nothing after the settings of a runtime are saved and it cannot be read again", async () => {
+    const { api, list, read } = await server();
+    const { user } = mount(api);
+    await shows("success/masked");
+    vi.spyOn(api, "updateRuntimeSettings").mockResolvedValue(list()[0]);
+    read.mockRejectedValue(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Save runtime" }));
+    await shows("error/no promise", 4000);
   });
 });

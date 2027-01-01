@@ -170,12 +170,16 @@ export function LiveTrafficPanel() {
       const res = await api.setGatewayLogCapture(next);
       setCapturePayloads(res.capture_payloads);
       toast(res.capture_payloads ? t("integrations.live_capture_on") : t("integrations.live_capture_off"));
+      // A snapshot asked for before this change still has the old switch and the old texts.
+      loadSeq.current++;
       if (!res.capture_payloads) {
         // The server has just deleted what it captured. Drop it here at once, even if the reload fails; the new stream
         // reloads the log, which brings back the errors it can still show.
         arrivedRef.current = [];
         setEntries((prev) => prev.map(withoutCapture));
         setStream(++streamRef.current);
+      } else {
+        void loadSnapshot();
       }
     } catch (err) {
       toast(errorMessage(err), "crit");
@@ -190,6 +194,8 @@ export function LiveTrafficPanel() {
       setEntries([]);
       setExpandedId(null);
       toast(t("integrations.live_cleared"));
+      // A snapshot asked for before would bring back the deleted rows.
+      void loadSnapshot();
     } catch (err) {
       toast(errorMessage(err), "crit");
     }

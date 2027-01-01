@@ -361,8 +361,11 @@ export interface RuntimeInfo {
   adapter_format?: "gguf" | "mlx" | "peft";
   /** What is sent to this runtime leaves the device. Missing: a server that does not say it. */
   is_external?: boolean;
-  /** Masking really applied to what leaves the device; only for an external runtime. */
-  cloud_masking?: "mask" | "strict" | "off";
+  /**
+   * Masking really applied to what leaves the device; only for an external runtime. `unknown` is not from the server: a
+   * setting that decides it was written and the runtimes have not been read again yet (`shared/query/runtimes.ts`).
+   */
+  cloud_masking?: "mask" | "strict" | "off" | "unknown";
 }
 
 /** What installing a runtime takes here (GET /api/runtimes/:id/install-plan). */

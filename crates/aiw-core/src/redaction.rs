@@ -37,19 +37,22 @@ pub fn patterns() -> &'static CredentialPatterns {
         CredentialPatterns {
         pem_key: Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)")
             .expect("static pem regex"),
+        // ASCII word boundaries, and none where a token can be glued to other text or end with `-`: what the message box of
+        // the UI warns about (`secretPattern.ts`) has to be masked here. Samples of both: `redaction_samples.json`.
         credentials: [
-            r"\bsk-[A-Za-z0-9_\-]{16,}",
-            r"\bgh[pousr]_[A-Za-z0-9]{20,}\b",
-            r"\bgithub_pat_[A-Za-z0-9_]{20,}\b",
-            r"\bAKIA[0-9A-Z]{16}\b",
-            r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b",
-            r"\bAIza[0-9A-Za-z\-_]{35}\b",
-            r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b",
+            r"(?:(?-u:\b)|_)sk-[A-Za-z0-9_\-]{16,}",
+            r"(?-u:\b)hf_[A-Za-z0-9]{20,}",
+            r"gh[pousr]_[A-Za-z0-9]{20,}",
+            r"github_pat_[A-Za-z0-9_]{20,}",
+            r"(?-u:\b)AKIA[0-9A-Z]{16}(?-u:\b)",
+            r"xox[baprs]-[A-Za-z0-9\-]{10,}",
+            r"(?-u:\b)AIza[0-9A-Za-z\-_]{35,}",
+            r"(?-u:\b)eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}",
         ]
         .into_iter()
         .map(|re| Regex::new(re).expect("static credential regex"))
         .collect(),
-        auth_header: Regex::new(r"(?i)(\b(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=\-]{6,})").expect("static auth header regex"),
+        auth_header: Regex::new(r"(?i)((?-u:\b)(?:Bearer|Basic)\s+)([A-Za-z0-9._~+/=\-]{6,})").expect("static auth header regex"),
         key_value: Regex::new(
             r#"(?i)((?:api[_-]?key|token|secret|passw(?:or)?d|authorization|cookie|signature)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?)([^\s"',;&]+)"#,
         )
@@ -81,6 +84,7 @@ mod tests {
         let p = patterns();
         let samples = [
             "sk-ant-api03-abcdefghijklmnopqrstuv",
+            concat!("hf", "_abcdefghijklmnopqrstuvwxyz01234567"),
             "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
             "github_pat_11ABCDEFG0abcdefghijklmnop_qrstuvwxyz",
             "AKIAIOSFODNN7EXAMPLE",
@@ -100,6 +104,8 @@ mod tests {
             "--disk-usage-monitor-tool-name",
             "risk-assessment-and-planning-server",
             "sk-short",
+            "hf_short",
+            "hf_hub_download_to_local_dir",
             "github_pat",
         ] {
             assert!(!p.credentials.iter().any(|re| re.is_match(ordinary)), "unexpected credential match for {ordinary}");

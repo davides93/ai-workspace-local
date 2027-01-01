@@ -336,7 +336,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.segreto_avviso_hybrid":
     "This looks like a secret. Hybrid routing may send this prompt to a remote cloud model. Use a protected field instead.",
   "chat.segreto_avviso_hybrid_masked":
-    "This looks like a secret. Hybrid routing may send this prompt to a cloud model; local privacy masking will redact it before sending, or use a protected field instead.",
+    "This looks like a secret. Hybrid routing may send this prompt to a cloud model; local privacy masking tries to redact it but may miss it: the protected field is safer.",
   "chat.segreto_chiedi_il_campo": "Remove the text and ask for the protected field",
   "chat.segreto_richiesta_testo": "I need to enter a key or a token: ask me for it with the protected field.",
   "chat.destinazione_modello": "Model routing",
@@ -437,7 +437,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.fatto": "Done",
   "chat.contesto_raccolte_prefisso": "[Documents: {names}]",
   "chat.segreto_avviso_cloud_masked":
-    "This looks like a secret. Local privacy masking will redact it before sending to the cloud, or use a protected field instead.",
+    "This looks like a secret. Local privacy masking tries to redact it before sending to the cloud but may miss it: the protected field is safer.",
   "chat.badge_cloud_masked": "Cloud · Masked",
   "chat.badge_cloud_masked_hint":
     "This conversation sends prompts to a remote runtime with local privacy masking active.",

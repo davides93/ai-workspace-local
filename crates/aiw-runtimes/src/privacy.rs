@@ -1683,6 +1683,24 @@ mod tests {
         assert!(!masked.contains("sk-proj-1234567890abcdef123456"));
     }
 
+    /// The samples the message box of the UI warns about (its tests read the same file): the warning says that the engine
+    /// tries to mask them, so none of them may pass.
+    #[test]
+    fn masks_every_secret_the_message_box_warns_about() {
+        let file: Value = serde_json::from_str(include_str!("../../aiw-core/src/redaction_samples.json")).unwrap();
+        let samples = file["samples"].as_array().unwrap();
+        assert!(!samples.is_empty());
+        for strict in [false, true] {
+            for sample in samples {
+                let parts: Vec<&str> = sample["secret"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
+                let input = format!("{}{}{}", sample["before"].as_str().unwrap(), parts.concat(), sample["after"].as_str().unwrap());
+                let masked = PrivacyMasker::with_home_dir(vec![], None, strict).mask_text(&input);
+                assert!(!masked.contains(parts.last().unwrap().trim()), "{} (strict: {strict}): {masked}", sample["name"]);
+                assert!(masked.contains(if strict { REDACTED_SECRET } else { "«PII:SECRET_" }), "{}: {masked}", sample["name"]);
+            }
+        }
+    }
+
     #[test]
     fn masks_unified_credential_and_url_patterns_preserving_prefixes() {
         let input = concat!(

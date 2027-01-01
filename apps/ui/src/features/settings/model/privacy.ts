@@ -117,7 +117,7 @@ export function isExternalRuntime(r: RuntimeInfo): boolean {
  */
 export function isMaskingActiveForRuntime(runtime: RuntimeInfo | undefined, eff: Effective): boolean {
   if (!runtime || !isExternalRuntime(runtime)) return false;
-  if (runtime.cloud_masking) return runtime.cloud_masking !== "off";
+  if (runtime.cloud_masking) return runtime.cloud_masking === "mask" || runtime.cloud_masking === "strict";
   return runtime.id !== "aiw-peer" && runtime.settings?.privacy_mode !== "off" && cloudMaskingMode(eff) !== "off";
 }
 

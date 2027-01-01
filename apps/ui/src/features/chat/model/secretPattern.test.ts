@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import shared from "../../../../../../crates/aiw-core/src/redaction_samples.json";
 import { looksLikeSecret, SECRET_PATTERNS } from "./secretPattern";
 
 // Obviously fake values, built from parts so that no scanner takes them for real credentials.
@@ -14,6 +15,16 @@ const FAKE = {
 };
 
 describe("looksLikeSecret", () => {
+  it("knows the samples that the engine is tested to mask, and has no shape without one", () => {
+    const samples = shared.samples.map((s) => ({ name: s.name, text: s.before + s.secret.join("") + s.after }));
+    for (const { name, text } of samples) expect(looksLikeSecret(text), name).toBe(true);
+    // A shape added only here would be warned about as if the engine masked it.
+    for (const re of SECRET_PATTERNS)
+      expect(
+        samples.some(({ text }) => re.test(text)),
+        String(re),
+      ).toBe(true);
+  });
   it("recognises every shape the engine masks", () => {
     for (const [name, value] of Object.entries(FAKE)) expect(looksLikeSecret(value), name).toBe(true);
   });

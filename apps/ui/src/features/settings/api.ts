@@ -5,7 +5,9 @@ import { t } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { forgetMasking, reloadMasking } from "../../shared/query/runtimes";
 import { LAYER_LABEL, overriddenBy, type WritableLayer } from "./model/config";
+import { cloudMaskingMode } from "./model/privacy";
 
 export interface SetConfigInput {
   layer: WritableLayer;
@@ -46,9 +48,21 @@ function shadowingLayer(view: ConfigView, layer: WritableLayer, key: string, val
   return valuesEqual(view.effective[key], value) ? null : above;
 }
 
+const isPrivacy = (v: { key: string }) => v.key.startsWith("privacy.");
+
 export function useConfig() {
   const api = useApi();
-  return useQuery({ queryKey: qk.config(), queryFn: () => api.config() });
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: qk.config(),
+    queryFn: async () => {
+      const view = await api.config();
+      // Changed from elsewhere (another window, the terminal): what each runtime said about its masking is old.
+      const known = qc.getQueryData<ConfigView>(qk.config());
+      if (known && cloudMaskingMode(known.effective) !== cloudMaskingMode(view.effective)) reloadMasking(qc);
+      return view;
+    },
+  });
 }
 
 /**
@@ -60,13 +74,18 @@ export function useSetConfig() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (v: SetConfigInput) => api.setConfig(v.layer, v.key, v.value),
+    // Each runtime says the masking it applies, which follows the general setting.
+    onMutate: (v) => {
+      if (isPrivacy(v)) forgetMasking(qc);
+    },
+    onSettled: (_view, _error, v) => {
+      if (isPrivacy(v)) reloadMasking(qc);
+    },
     onSuccess: (view: ConfigView, v) => {
       qc.setQueryData(qk.config(), view);
       // The voice settings (language, engine, model) change what the chat's microphone uses.
       if (v.key.startsWith("voice.")) void qc.invalidateQueries({ queryKey: qk.voice() });
       if (v.key.startsWith("proactive.")) void qc.invalidateQueries({ queryKey: qk.proactive() });
-      // Each runtime says the masking it applies, which follows the general setting.
-      if (v.key.startsWith("privacy.")) void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
       if (v.silent) return;
       const shadowed = shadowingLayer(view, v.layer, v.key, v.value);
       if (shadowed) {
@@ -103,23 +122,26 @@ export function useSetConfigBatch() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    onMutate: (v) => {
+      if (v.entries.some(isPrivacy)) forgetMasking(qc);
+    },
+    onSettled: (_view, _error, v) => {
+      if (v.entries.some(isPrivacy)) reloadMasking(qc);
+    },
     mutationFn: async (v: SetConfigBatchInput) => {
       let lastView: ConfigView | undefined;
       let touchVoice = false;
       let touchProactive = false;
-      let touchPrivacy = false;
       try {
         for (const entry of v.entries) {
           lastView = await api.setConfig(entry.layer, entry.key, entry.value);
           qc.setQueryData(qk.config(), lastView);
           if (entry.key.startsWith("voice.")) touchVoice = true;
           if (entry.key.startsWith("proactive.")) touchProactive = true;
-          if (entry.key.startsWith("privacy.")) touchPrivacy = true;
         }
       } finally {
         if (touchVoice) void qc.invalidateQueries({ queryKey: qk.voice() });
         if (touchProactive) void qc.invalidateQueries({ queryKey: qk.proactive() });
-        if (touchPrivacy) void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
       }
       return lastView;
     },

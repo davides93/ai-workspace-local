@@ -163,6 +163,8 @@ describe("Solo locale", () => {
     });
     expect(isMaskingActiveForRuntime({ ...inherited, cloud_masking: "off" }, mask)).toBe(false);
     expect(isMaskingActiveForRuntime({ ...inherited, cloud_masking: "mask" }, off)).toBe(true);
+    // Written and not read again yet.
+    expect(isMaskingActiveForRuntime({ ...inherited, cloud_masking: "unknown" }, mask)).toBe(false);
     // A server that does not say it: no promise when the general setting is off.
     expect(isMaskingActiveForRuntime(inherited, off)).toBe(false);
 
