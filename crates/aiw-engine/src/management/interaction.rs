@@ -404,7 +404,7 @@ impl Engine {
             action: action.into(),
             tool: tool.map(String::from),
             decision: decision.map(String::from),
-            detail: detail.into(),
+            detail: self.audit_detail(None, Some(run_id), detail.into()),
         });
     }
 

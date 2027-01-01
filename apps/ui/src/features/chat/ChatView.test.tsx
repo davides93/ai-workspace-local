@@ -659,6 +659,9 @@ describe("chat, Developer interface", () => {
     await user.click(within(log()).getByRole("button", { name: "Versione precedente" }));
     await waitFor(() => expect(within(log()).getByText("1 / 2")).toBeInTheDocument(), { timeout: SLOW });
     expect(within(log()).getByText(/Prenotami una sala per la riunione/)).toBeInTheDocument();
+    // The switcher in use survives the change of message ids: focus and announcement stay there.
+    expect(within(log()).getByRole("button", { name: "Versione successiva" })).toHaveFocus();
+    expect(within(log()).getByText(/^Versione 1 di 2/)).toBeInTheDocument();
 
     // Regenerate the assistant reply to create a 3rd version.
     const regenButtons = within(log()).getAllByRole("button", { name: "Rigenera" });
