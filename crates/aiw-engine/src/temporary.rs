@@ -3,7 +3,7 @@
 //! Temporary sessions live strictly in RAM and never write rows to SQLite, `messages_fts`,
 //! or attachment files on disk until the user explicitly promotes them via Save to history.
 
-use crate::store::{CompactionCheckpoint, RunRow, TurnVersionMeta, TurnVersionRow};
+use crate::store::{CompactionCheckpoint, RunRow, StoredQueuedMessage, TurnVersionMeta, TurnVersionRow};
 use aiw_core::api::{Attachment, ChatMessage, Feedback, Session};
 use aiw_core::events::SeqEvent;
 use aiw_core::{now_rfc3339, Error, Result};
@@ -35,6 +35,8 @@ pub(crate) struct TemporarySession {
     pub run_events: HashMap<String, Vec<SeqEvent>>,
     pub feedback: Vec<Feedback>,
     pub turn_versions: Vec<TurnVersionRow>,
+    pub queued_messages: Vec<StoredQueuedMessage>,
+    pub next_queue_seq: i64,
     pub last_activity: Instant,
 }
 
@@ -51,6 +53,8 @@ impl TemporarySession {
             run_events: HashMap::new(),
             feedback: Vec::new(),
             turn_versions: Vec::new(),
+            queued_messages: Vec::new(),
+            next_queue_seq: 1,
             last_activity: Instant::now(),
         }
     }
@@ -196,6 +200,76 @@ impl TemporarySession {
     pub(crate) fn delete_feedback(&mut self, message_id: &str) {
         self.feedback.retain(|x| x.message_id != message_id);
         self.touch();
+    }
+
+    pub(crate) fn list_queued_messages(&self) -> Vec<StoredQueuedMessage> {
+        self.queued_messages.clone()
+    }
+
+    pub(crate) fn get_queued_message(&self, id: &str) -> Option<StoredQueuedMessage> {
+        self.queued_messages.iter().find(|m| m.id == id).cloned()
+    }
+
+    fn check_queue_room(&self, item: &StoredQueuedMessage) -> Result<()> {
+        let (mut count, mut bytes) = (0, 0);
+        for other in self.queued_messages.iter().filter(|m| m.id != item.id) {
+            count += 1;
+            bytes += other.stored_bytes()?;
+        }
+        StoredQueuedMessage::check_room(item.stored_bytes()?, count, bytes)
+    }
+
+    pub(crate) fn enqueue_message(&mut self, mut item: StoredQueuedMessage) -> Result<StoredQueuedMessage> {
+        self.check_queue_room(&item)?;
+        let seq = self.next_queue_seq;
+        self.next_queue_seq += 1;
+        item.seq = seq;
+        self.queued_messages.push(item.clone());
+        self.touch();
+        Ok(item)
+    }
+
+    /// Puts back a message taken from the queue whose run could not start, in the place it had.
+    pub(crate) fn requeue_message(&mut self, item: StoredQueuedMessage) {
+        let at = self.queued_messages.partition_point(|m| m.seq < item.seq);
+        self.queued_messages.insert(at, item);
+        self.touch();
+    }
+
+    pub(crate) fn update_queued_message(&mut self, item: &StoredQueuedMessage) -> Result<bool> {
+        self.check_queue_room(item)?;
+        if let Some(existing) = self.queued_messages.iter_mut().find(|m| m.id == item.id) {
+            *existing = item.clone();
+            self.touch();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn delete_queued_message(&mut self, id: &str) -> bool {
+        let before = self.queued_messages.len();
+        self.queued_messages.retain(|m| m.id != id);
+        let removed = self.queued_messages.len() < before;
+        if removed {
+            self.touch();
+        }
+        removed
+    }
+
+    pub(crate) fn take_head_queued_message(&mut self) -> Option<StoredQueuedMessage> {
+        if self.queued_messages.is_empty() {
+            return None;
+        }
+        let item = self.queued_messages.remove(0);
+        self.touch();
+        Some(item)
+    }
+
+    pub(crate) fn take_queued_message_by_id(&mut self, id: &str) -> Option<StoredQueuedMessage> {
+        let pos = self.queued_messages.iter().position(|m| m.id == id)?;
+        let item = self.queued_messages.remove(pos);
+        self.touch();
+        Some(item)
     }
 }
 
