@@ -7,7 +7,7 @@ use crate::store::{CompactionCheckpoint, RunRow, TurnVersionMeta, TurnVersionRow
 use aiw_core::api::{Attachment, ChatMessage, Feedback, Session};
 use aiw_core::events::SeqEvent;
 use aiw_core::{now_rfc3339, Error, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 /// Default idle time-to-live before an inactive temporary session is evicted from memory.
@@ -30,6 +30,8 @@ pub(crate) struct TemporarySession {
     pub attachments: HashMap<String, InMemoryAttachment>,
     pub compaction: Option<CompactionCheckpoint>,
     pub runs: Vec<RunRow>,
+    /// Runs of the sub-agents, which have no session of their own.
+    pub sub_runs: Vec<String>,
     pub run_events: HashMap<String, Vec<SeqEvent>>,
     pub feedback: Vec<Feedback>,
     pub turn_versions: Vec<TurnVersionRow>,
@@ -45,6 +47,7 @@ impl TemporarySession {
             attachments: HashMap::new(),
             compaction: None,
             runs: Vec::new(),
+            sub_runs: Vec::new(),
             run_events: HashMap::new(),
             feedback: Vec::new(),
             turn_versions: Vec::new(),
@@ -199,12 +202,18 @@ impl TemporarySession {
 /// Container for all in-memory temporary sessions and their idle TTL.
 pub(crate) struct TemporaryStore {
     sessions: HashMap<String, TemporarySession>,
+    /// Ids (chats and their runs) of temporary chats that were closed or evicted, oldest first: what ends after them, such
+    /// as a pending confirmation, is still audited without its content. Ids only, in memory only.
+    discarded: VecDeque<String>,
     ttl: Duration,
 }
 
+/// How many ids of closed temporary chats and runs are remembered.
+const MAX_DISCARDED_IDS: usize = 4096;
+
 impl Default for TemporaryStore {
     fn default() -> Self {
-        Self { sessions: HashMap::new(), ttl: DEFAULT_TEMPORARY_TTL }
+        Self { sessions: HashMap::new(), discarded: VecDeque::new(), ttl: DEFAULT_TEMPORARY_TTL }
     }
 }
 
@@ -229,8 +238,29 @@ impl TemporaryStore {
         self.sessions.get_mut(id)
     }
 
+    /// Takes out a chat that was saved to the history: from now on it is an ordinary one.
     pub(crate) fn remove(&mut self, id: &str) -> Option<TemporarySession> {
         self.sessions.remove(id)
+    }
+
+    /// Takes out a chat that was closed or evicted, and remembers that it was a temporary one.
+    pub(crate) fn discard(&mut self, id: &str) {
+        let Some(entry) = self.sessions.remove(id) else { return };
+        self.discarded.extend(entry.runs.into_iter().map(|r| r.id).chain(entry.sub_runs));
+        self.discarded.push_back(entry.session.id);
+        let excess = self.discarded.len().saturating_sub(MAX_DISCARDED_IDS);
+        self.discarded.drain(..excess);
+    }
+
+    /// Is `id` a temporary chat, open or already closed? A saved one is not.
+    pub(crate) fn was_temporary(&self, id: &str) -> bool {
+        self.sessions.contains_key(id) || self.discarded.iter().any(|d| d == id)
+    }
+
+    /// The same for one of their runs, ended or not.
+    pub(crate) fn was_temporary_run(&self, run_id: &str) -> bool {
+        self.discarded.iter().any(|d| d == run_id)
+            || self.sessions.values().any(|s| s.runs.iter().any(|r| r.id == run_id) || s.sub_runs.iter().any(|r| r == run_id))
     }
 
     pub(crate) fn run_events(&self, run_id: &str) -> Option<Vec<SeqEvent>> {
@@ -257,7 +287,7 @@ impl TemporaryStore {
             .map(|(id, _)| id.clone())
             .collect();
         for id in &expired {
-            self.sessions.remove(id);
+            self.discard(id);
         }
         expired
     }

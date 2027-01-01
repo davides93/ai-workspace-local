@@ -30,7 +30,7 @@ export const askEn: Record<keyof typeof askIt, string> = {
     "It stays between you and the destination: the assistant never sees it, and it doesn't end up in the conversation.",
   "ask.segreto_cifrato": "On this computer it's encrypted, with a key held in the system keychain.",
   "ask.segreto_in_chiaro":
-    "On this computer it's stored without encryption: the system keychain isn't available (or encryption is switched off). See Security → Access.",
+    "On this computer it's stored without encryption: the system keychain isn't available (or encryption is switched off). See Security → Access & network.",
   "ask.segreto_campo": "Value for “{label}”",
   "ask.mostra_il_valore": "Show the value",
   "ask.salva": "Save",

@@ -128,13 +128,15 @@ impl Tool for BrowserHandover {
             })));
         }
         let host = engine.browser_host();
-        engine.audit_system("browser.handover", &format!("l'agente chiede all'utente di intervenire nel browser{host}"));
+        let detail = format!("l'agente chiede all'utente di intervenire nel browser{host}");
+        engine.audit_system("browser.handover", &engine.audit_detail(None, Some(&top), detail));
         engine.emit_browser(Some(&top));
         let (outcome, reply) = engine.ask_for(ctx, question, wait, "browser_handover", &top).await;
         // Whatever ended the wait, the browser goes back to the agent, unless it is no longer this handover that holds it: the
         // person may have given it back already, or taken it again since.
         browser.control().end_handover(&question_id);
-        engine.audit_system("browser.handover_end", &format!("esito: {}{}", outcome.as_str(), engine.browser_host()));
+        let detail = format!("esito: {}{}", outcome.as_str(), engine.browser_host());
+        engine.audit_system("browser.handover_end", &engine.audit_detail(None, Some(&top), detail));
         engine.emit_browser(Some(&top));
         let confirmed = reply.as_ref().and_then(|a| a.confirmed).unwrap_or(false);
         let result = match (outcome, confirmed) {
@@ -229,7 +231,8 @@ impl Engine {
             other => return Err(Error::Invalid(format!("azione `{other}` non valida: usa pause, resume, take o give_back"))),
         };
         if browser.control().mode() != before {
-            self.audit_user("browser.control", &format!("{say}{}", self.browser_host()));
+            let detail = format!("{say}{}", self.browser_host());
+            self.audit_user("browser.control", &self.audit_detail(None, browser.last_run().as_deref(), detail));
             self.emit_browser(None);
         }
         Ok(browser.live_state_with_focus().await)
@@ -545,6 +548,24 @@ mod tests {
         let rows = audit_details(&e, "browser.control");
         assert_eq!(rows.len(), 4, "{rows:?}");
         assert!(rows.iter().all(|r| r.starts_with("l'utente ")), "{rows:?}");
+    }
+
+    #[tokio::test]
+    async fn a_browser_used_by_a_temporary_chat_is_audited_without_the_site() {
+        let (e, _fake, ctx, _a, _b) = with_browser().await;
+        let chat = e.create_temporary_session("coder", None).unwrap();
+        e.0.temporary.lock().unwrap().get_mut(&chat.id).unwrap().start_run(&ctx.run_id);
+        let task = handover(&e, &ctx);
+        next_question(&e).await;
+        e.browser_control("give_back").await.unwrap();
+        finished(task).await;
+        // The chat is closed, the page is still there.
+        e.delete_session(&chat.id).unwrap();
+        e.browser_control("pause").await.unwrap();
+        for action in ["browser.handover", "browser.handover_end", "browser.control"] {
+            let rows = audit_details(&e, action);
+            assert!(!rows.is_empty() && rows.iter().all(|r| r == crate::TEMPORARY_AUDIT_DETAIL), "{action}: {rows:?}");
+        }
     }
 
     #[tokio::test]
