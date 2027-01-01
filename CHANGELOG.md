@@ -2,6 +2,9 @@
 
 ## Non rilasciato
 
+- **Dipendenze: chiusi gli avvisi di sicurezza di `zbus` e `zvariant`** (RUSTSEC-2026-0724, -0740, -0741 e -0752), usate su Linux per il portachiavi e l'integrazione con il desktop; `field-offset` 0.3.6, ritirata dal registro, passa alla 0.3.8.
+- **Profili di inferenza: i valori di caricamento fuori intervallo vengono rifiutati.** Nel profilo di un modello un contesto sopra 1.048.576 token non si salva più e l'errore indica l'intervallo ammesso (da 512 a 1.048.576); i limiti di contesto, layer su GPU, tipo di cache e thread sono ora gli stessi delle impostazioni di caricamento del modello e del server, e i numeri con la virgola vengono troncati invece che arrotondati.
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v20 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.
