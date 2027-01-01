@@ -232,7 +232,6 @@ export const agentsIt = {
   "agents.scegli_il_modello": "Scegli il modello.",
   "agents.la_temperatura_va_da_0": "La temperatura va da 0 a 2.",
   "agents.top_p_va_da_0": "Top-p va da 0 (escluso) a 1.",
-  "agents.il_contesto_minimo_e_512": "Il contesto minimo è 512 token.",
   "agents.indica_almeno_1_token_di": "Indica almeno 1 token di risposta.",
   "agents.la_risposta_massima_e_pari":
     "La risposta massima è pari o superiore al contesto: non resta spazio per la conversazione.",

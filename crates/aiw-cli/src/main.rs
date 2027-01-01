@@ -678,7 +678,7 @@ async fn main() -> Result<()> {
                 eprintln!("Accesso LAN attivo: codice di pairing {}", engine.pairing_code());
                 match engine.tls_material() {
                     Ok(Some(m)) => eprintln!(
-                        "TLS attivo ({}): impronta {} — il pairing la porta con sé; per un browser su un altro dispositivo installa il certificato da Sicurezza → Rete.",
+                        "TLS attivo ({}): impronta {} — il pairing la porta con sé; per un browser su un altro dispositivo installa il certificato da Sicurezza → Accessi e rete.",
                         engine.tls_mode().as_str(),
                         aiw_core::tlspin::display_fingerprint(&m.fingerprint)
                     ),

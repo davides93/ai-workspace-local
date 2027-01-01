@@ -478,6 +478,7 @@ impl Engine {
             if m.status != was || pinned {
                 m.updated_at = now_rfc3339();
                 self.0.store.memory_save(&m)?;
+                self.notify(crate::WorkspaceTopic::Memories);
             }
             return Ok((m, false));
         }
@@ -498,6 +499,7 @@ impl Engine {
         };
         self.0.store.memory_insert(&m)?;
         self.schedule_embedding();
+        self.notify(crate::WorkspaceTopic::Memories);
         Ok((m, true))
     }
 
@@ -537,6 +539,7 @@ impl Engine {
             self.schedule_embedding();
         }
         self.audit_user("memory.update", &format!("{id}: {}", short(&m.text)));
+        self.notify(crate::WorkspaceTopic::Memories);
         self.memory(id)
     }
 
@@ -548,6 +551,7 @@ impl Engine {
         m.status = to.into();
         m.updated_at = now_rfc3339();
         self.0.store.memory_save(&m)?;
+        self.notify(crate::WorkspaceTopic::Memories);
         Ok(m)
     }
 
@@ -579,6 +583,7 @@ impl Engine {
         }
         self.0.store.memory_delete(id)?;
         self.audit_user("memory.reject", &format!("{id}: {}", short(&m.text)));
+        self.notify(crate::WorkspaceTopic::Memories);
         Ok(m)
     }
 
@@ -587,6 +592,7 @@ impl Engine {
         let m = self.memory(id)?;
         self.0.store.memory_delete(id)?;
         self.audit_user("memory.delete", &format!("{id}: {}", short(&m.text)));
+        self.notify(crate::WorkspaceTopic::Memories);
         Ok(())
     }
 
@@ -594,6 +600,7 @@ impl Engine {
     pub fn memory_delete_all(&self) -> Result<usize> {
         let n = self.0.store.memory_delete_all()?;
         self.audit_user("memory.delete_all", &format!("{n} ricordi"));
+        self.notify(crate::WorkspaceTopic::Memories);
         Ok(n)
     }
 

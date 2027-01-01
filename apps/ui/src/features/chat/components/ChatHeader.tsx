@@ -62,6 +62,7 @@ export const ChatHeader = memo(function ChatHeader({
   temporary,
   sessionsButton,
   onOpenOptions,
+  onOpenStructuredOutput,
   onOpenModelControls,
   inspectorOpen,
   onToggleInspector,
@@ -104,6 +105,8 @@ export const ChatHeader = memo(function ChatHeader({
   };
   /** Simple interface: opens the options of the conversation (model, approval, reasoning, voice); the model button of the header. */
   onOpenOptions?: () => void;
+  /** Simple interface: opens conversation options directly at the technical parameters / structured output section. */
+  onOpenStructuredOutput?: () => void;
   /** Developer interface: opens the right-hand Inspector and focuses the model selector. */
   onOpenModelControls?: () => void;
   /** Present when the session list is off-canvas. */
@@ -553,19 +556,35 @@ export const ChatHeader = memo(function ChatHeader({
               </span>
             </li>
           )}
-          {structuredLabel && (
-            <li>
-              <span
-                className="pill ws-schema-pill"
-                data-testid="chat-schema-pill"
-                title={t("chat.output_strutturato_pill_hint", { mode: structuredLabel })}
-              >
-                <Icon name="braces" size={13} />
-                <span className="sr-only">{t("chat.output_strutturato")}: </span>
-                {structuredLabel}
-              </span>
-            </li>
-          )}
+          {structuredLabel &&
+            (simple && onOpenOptions ? (
+              <li>
+                <button
+                  type="button"
+                  className="pill pill-btn ws-schema-pill"
+                  aria-haspopup="dialog"
+                  data-testid="chat-schema-pill"
+                  title={t("chat.output_strutturato_simple_pill_hint")}
+                  onClick={onOpenStructuredOutput ?? onOpenOptions}
+                >
+                  <Icon name="braces" size={13} />
+                  <span>{t("chat.output_strutturato_simple_pill")}</span>
+                  <Icon name="down" size={12} />
+                </button>
+              </li>
+            ) : (
+              <li>
+                <span
+                  className="pill ws-schema-pill"
+                  data-testid="chat-schema-pill"
+                  title={t("chat.output_strutturato_pill_hint", { mode: structuredLabel })}
+                >
+                  <Icon name="braces" size={13} />
+                  <span className="sr-only">{t("chat.output_strutturato")}: </span>
+                  {structuredLabel}
+                </span>
+              </li>
+            ))}
           {!simple && session.worktree && (
             <li>
               <button

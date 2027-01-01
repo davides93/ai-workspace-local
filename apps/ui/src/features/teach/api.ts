@@ -6,15 +6,17 @@ import { t, t as tr } from "../../shared/i18n";
 import { errorMessage } from "../../shared/lib/errors";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
+import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 import { useCreateSession, useSessions } from "../chat/api";
 import { activated, forgotten, patched, TEACHER_ID, teachSession, without } from "./model/memories";
-/** What the assistant remembers. Proposals can arrive while the page is open (the assistant saved them in a chat), so it is refreshed now and then. */
+/** What the assistant remembers. Proposals can arrive while the page is open (the assistant saved them in a chat), so it is refreshed now and then when push events are offline. */
 export function useMemories(query: MemoryQuery = {}) {
   const api = useApi();
+  const live = useWorkspaceEventsConnected();
   return useQuery({
     queryKey: qk.memories.list(query),
     queryFn: () => api.memories(query),
-    refetchInterval: 20_000,
+    refetchInterval: live ? false : 20_000,
     placeholderData: (prev) => prev,
   });
 }

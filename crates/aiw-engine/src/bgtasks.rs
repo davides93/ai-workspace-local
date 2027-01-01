@@ -39,6 +39,7 @@ use aiw_core::{ids::new_id, now_rfc3339, Error, Result};
 use jiff::Zoned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -1000,5 +1001,20 @@ impl Engine {
     /// An approved proposal is done when its task is; without a task (approved before tasks existed) when its run is.
     pub(crate) fn proposal_task_finished(&self, proposal_id: &str) -> Option<bool> {
         self.task_for_proposal(proposal_id).map(|t| is_terminal(&t.status))
+    }
+
+    /// Batched version of [`Self::proposal_task_finished`]: loads `bg_task` documents once in `rowid` order and maps each
+    /// `proposal_id` to whether its first matching task is in a terminal state.
+    pub(crate) fn proposal_tasks_finished_map(&self) -> HashMap<String, bool> {
+        let mut out = HashMap::new();
+        let Ok(tasks) = self.0.store.list_docs::<BackgroundTask>(KIND) else {
+            return out;
+        };
+        for t in tasks {
+            if let Some(pid) = t.proposal_id {
+                out.entry(pid).or_insert_with(|| is_terminal(&t.status));
+            }
+        }
+        out
     }
 }

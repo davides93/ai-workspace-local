@@ -183,7 +183,7 @@ impl Engine {
         } else {
             format!(", allegati: {}", d.attachments.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "))
         };
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,

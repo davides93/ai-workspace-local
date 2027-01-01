@@ -157,6 +157,8 @@ pub struct CompareResolution<'a> {
     pub merged_message_id: Option<&'a str>,
     /// Replies kept as versions of the turn, in version order.
     pub archived: &'a [ChatMessage],
+    /// Count-only cloud/privacy audit system messages persisted right before `reply`.
+    pub audit_messages: &'a [ChatMessage],
     /// The reply that joins the history.
     pub reply: &'a ChatMessage,
     pub resolved_at: &'a str,
@@ -2472,9 +2474,18 @@ impl Store {
         for archived in r.archived {
             insert_turn_version(&tx, r.session_id, r.anchor_message_id, &[anchor.clone(), archived.clone()])?;
         }
+        let mut next_seq = last_seq + 1;
+        for audit_msg in r.audit_messages {
+            tx.execute(
+                "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+                params![audit_msg.id, r.session_id, next_seq, serde_json::to_string(audit_msg)?],
+            )
+            .map_err(db)?;
+            next_seq += 1;
+        }
         tx.execute(
             "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
-            params![r.reply.id, r.session_id, last_seq + 1, serde_json::to_string(r.reply)?],
+            params![r.reply.id, r.session_id, next_seq, serde_json::to_string(r.reply)?],
         )
         .map_err(db)?;
         tx.execute(
@@ -2859,11 +2870,14 @@ impl Store {
     }
     /// Runs still marked `running` when the process starts were interrupted by a crash or a kill:
     /// mark them failed (and the sessions that were running them), so nothing waits forever.
+    /// A comparison of models ends the same way; the answers it already had stay there to be chosen.
     pub fn fail_interrupted_runs(&self) -> Result<usize> {
         let c = self.conn.lock().unwrap();
-        let n = c
-            .execute("UPDATE runs SET status='failed', finished_at=?1 WHERE status='running'", params![aiw_core::now_rfc3339()])
+        let now = aiw_core::now_rfc3339();
+        c.execute("UPDATE compare_candidates SET status='failed', finished_at=?1 WHERE status IN ('running','queued')", params![now])
             .map_err(db)?;
+        c.execute("UPDATE compare_groups SET status='completed' WHERE status='running'", []).map_err(db)?;
+        let n = c.execute("UPDATE runs SET status='failed', finished_at=?1 WHERE status='running'", params![now]).map_err(db)?;
         Ok(n)
     }
     /// The top-level runs of a session, oldest first.

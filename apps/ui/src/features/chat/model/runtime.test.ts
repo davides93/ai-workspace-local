@@ -108,4 +108,37 @@ describe("aiw.runtime", () => {
       },
     ]);
   });
+
+  it("aiw.cloud_budget appends a localized inline note and deduplicates adjacent repeats", () => {
+    const payload = {
+      used: 1200,
+      limit: 1000,
+      role: "vision",
+      fallback: "local",
+      message: "fallback message",
+    };
+    const once = reduce([], { type: "CUSTOM", name: "aiw.cloud_budget", value: payload });
+    expect(once).toEqual([
+      {
+        kind: "note",
+        id: "cb-0",
+        text: "Budget cloud esaurito (1200/1000 token): il turno vision resta sul modello locale.",
+      },
+    ]);
+    // Repeated fallback event for the same role must not append a duplicate adjacent note.
+    const twice = reduce(once, { type: "CUSTOM", name: "aiw.cloud_budget", value: payload });
+    expect(twice).toBe(once);
+  });
+
+  it("aiw.cloud_budget falls back to payload message when used or limit is missing and ignores empty payloads", () => {
+    const fallback = reduce([], {
+      type: "CUSTOM",
+      name: "aiw.cloud_budget",
+      value: { role: "plan", fallback: "local", message: "Cloud budget exhausted locally." },
+    });
+    expect(fallback).toEqual([{ kind: "note", id: "cb-0", text: "Cloud budget exhausted locally." }]);
+
+    const ignored = reduce([], { type: "CUSTOM", name: "aiw.cloud_budget", value: { role: "plan" } });
+    expect(ignored).toEqual([]);
+  });
 });

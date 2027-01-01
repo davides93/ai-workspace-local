@@ -241,13 +241,9 @@ export function sectionOf(key: string): SettingsSection {
 
 /** Everyday settings shown in Simple mode; everything else (layers, server, telemetry, sandbox, routing, paths…) stays in Developer view. */
 export const SIMPLE_SETTINGS_ALLOWLIST: ReadonlySet<string> = new Set([
-  "ui.mode",
-  "ui.theme",
-  "ui.language",
   "app.close_to_tray",
   "app.notifications",
   "app.start_at_login",
-  "runtimes.idle_ttl_minutes",
   "memory.enabled",
   "proactive.level",
   "proactive.interval_minutes",
@@ -271,7 +267,6 @@ export const SIMPLE_SETTINGS_ALLOWLIST: ReadonlySet<string> = new Set([
 
 /** Sections allowed in Simple mode. */
 export const SIMPLE_SETTINGS_SECTIONS: ReadonlySet<string> = new Set([
-  "ui",
   "app",
   "memory",
   "proactive",
@@ -366,6 +361,8 @@ export interface SettingsSearchDescriptor<Id extends string = string> {
   readonly title: string;
   readonly description: string;
   readonly keys: readonly string[];
+  /** Schema keys directly rendered and owned by this panel (defaults to `keys`). */
+  readonly ownedKeys?: readonly string[];
   readonly aliases: string;
   /** Whether the panel or editor is shown in Simple mode. */
   simple: boolean;
@@ -429,6 +426,7 @@ export const TOP_LEVEL_PANELS: readonly SettingsSearchDescriptor<TopLevelPanelId
       ].join(" ");
     },
     keys: ["privacy.allow_cloud_models", "privacy.cloud_masking_mode", "privacy.cloud_image_policy", "routing.mode"],
+    ownedKeys: ["privacy.allow_cloud_models", "privacy.cloud_masking_mode", "privacy.cloud_image_policy"],
     get aliases() {
       return t("settings.search_aliases_privacy");
     },
@@ -443,6 +441,7 @@ export const TOP_LEVEL_PANELS: readonly SettingsSearchDescriptor<TopLevelPanelId
       return `${t("settings.controlla_quali_versioni_sono_disponibili")} ${t("settings.canale_per_questo_dispositivo")}`;
     },
     keys: ["update.channel", "update.auto_check", "update.auto_download"],
+    ownedKeys: ["update.channel"],
     get aliases() {
       return t("settings.search_aliases_updates");
     },
@@ -480,6 +479,18 @@ export const TOP_LEVEL_PANELS: readonly SettingsSearchDescriptor<TopLevelPanelId
   },
 ];
 
+/** Schema keys owned by dedicated top-level panels and therefore excluded from the lower schema sections. */
+export function panelOwnedKeys(opts: { sandboxed?: boolean } = {}): ReadonlySet<string> {
+  const owned = new Set<string>();
+  for (const panel of TOP_LEVEL_PANELS) {
+    if (panel.id === "folders" && !opts.sandboxed) continue;
+    for (const key of panel.ownedKeys ?? panel.keys) {
+      owned.add(key);
+    }
+  }
+  return owned;
+}
+
 /** Searchable metadata for inline bespoke editors rendered inside schema sections. */
 export const INLINE_EDITORS: readonly (SettingsSearchDescriptor<InlineEditorId> & { sectionId: string })[] = [
   {
@@ -495,7 +506,7 @@ export const INLINE_EDITORS: readonly (SettingsSearchDescriptor<InlineEditorId> 
     get aliases() {
       return t("settings.search_aliases_mail");
     },
-    simple: true,
+    simple: false,
   },
   {
     id: "voice",
@@ -558,10 +569,13 @@ export function matchTopLevelPanels(query: string, opts: { simple: boolean; hasF
 
 export function matchInlineEditors(
   query: string,
-  opts: { simple: boolean; isPhone: boolean },
+  opts: { simple: boolean; isPhone: boolean; showMail?: boolean },
 ): Array<{ id: InlineEditorId; sectionId: string }> {
   return INLINE_EDITORS.filter(
-    (d) => (!opts.simple || d.simple) && (d.id !== "background" || opts.isPhone) && matchesDescriptor(d, query),
+    (d) =>
+      (!opts.simple || d.simple || (d.id === "mail" && opts.showMail)) &&
+      (d.id !== "background" || opts.isPhone) &&
+      matchesDescriptor(d, query),
   ).map((d) => ({ id: d.id, sectionId: d.sectionId }));
 }
 

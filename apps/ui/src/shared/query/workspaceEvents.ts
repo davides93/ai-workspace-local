@@ -1,4 +1,4 @@
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { type Query, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useApi } from "../api/context";
 import type { WorkspaceEvent, WorkspaceTopic } from "../api/types";
@@ -29,6 +29,9 @@ export function useWorkspaceEventsConnected(): boolean {
   return useSyncExternalStore(subscribeConnected, getConnectedSnapshot, () => false);
 }
 
+/** Poll of the pages that also show things no event announces (network address, models installed elsewhere). */
+export const LIVE_POLL_MS = 60_000;
+
 /** Query keys invalidated for each workspace event topic. */
 export const WORKSPACE_TOPIC_KEYS: Record<Exclude<WorkspaceTopic, "*">, readonly (readonly unknown[])[]> = {
   approvals: [qk.approvals()],
@@ -38,12 +41,18 @@ export const WORKSPACE_TOPIC_KEYS: Record<Exclude<WorkspaceTopic, "*">, readonly
   browser: [qk.browser()],
   browser_view: [qk.browserView()],
   email_drafts: [qk.emailDrafts.all()],
-  channels: [qk.channels.all()],
+  channels: [qk.channels.all(), qk.contexts.all()],
   lessons: [qk.lessons.all()],
   system: [qk.system()],
   proposals: [qk.proposals.all(), qk.proactive()],
   tasks: [qk.tasks.all()],
   update: [qk.update()],
+  audit: [qk.audit()],
+  contexts: [qk.contexts.all()],
+  mesh: [qk.mesh()],
+  memories: [qk.memories.all()],
+  kb: [qk.kb.all()],
+  train: [qk.training.jobs()],
 };
 
 export function invalidateWorkspaceTopic(qc: QueryClient, topic: WorkspaceTopic) {
@@ -58,18 +67,21 @@ export function invalidateWorkspaceTopic(qc: QueryClient, topic: WorkspaceTopic)
   }
 }
 
-export function invalidateAllWorkspaceTopics(qc: QueryClient) {
+export function invalidateAllWorkspaceTopics(qc: QueryClient, predicate?: (query: Query) => boolean) {
   for (const keys of Object.values(WORKSPACE_TOPIC_KEYS)) {
     for (const queryKey of keys) {
-      void qc.invalidateQueries({ queryKey });
+      void qc.invalidateQueries({ queryKey, predicate });
     }
   }
 }
 
+const alreadyLoaded = (query: Query) => query.state.dataUpdatedAt > 0;
+
 /**
  * Mounts a single workspace event stream subscription for the active transport and maps received topics
  * to `queryClient.invalidateQueries`. On reconnect or `topic: "*"` (lagged recovery), invalidates all
- * subscribed workspace query keys once.
+ * subscribed workspace query keys once. The first connection does it only for what was read before it:
+ * a change made in between was announced to nobody.
  */
 export function useWorkspaceEvents(enabled = true): boolean {
   const api = useApi();
@@ -92,12 +104,11 @@ export function useWorkspaceEvents(enabled = true): boolean {
       },
       (isConnected: boolean) => {
         if (isConnected) {
-          if (everConnected.current && needsResync.current) {
-            invalidateAllWorkspaceTopics(qc);
-            needsResync.current = false;
-          }
+          if (needsResync.current) invalidateAllWorkspaceTopics(qc);
+          else if (!everConnected.current) invalidateAllWorkspaceTopics(qc, alreadyLoaded);
+          needsResync.current = false;
           everConnected.current = true;
-        } else if (everConnected.current) {
+        } else {
           needsResync.current = true;
         }
         setConnectedState(isConnected);
