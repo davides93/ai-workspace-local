@@ -1,32 +1,33 @@
-import { memo, type ReactNode, useEffect, useMemo, useRef } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "../../../app/router";
-import type {
-  AgentProfile,
-  ApprovalRequest,
-  InferenceProfile,
-  RunState,
-  RuntimeInfo,
-  Session,
-  SessionPatchInput,
+import {
+  type AgentProfile,
+  type ApprovalRequest,
+  type InferenceProfile,
+  type PolicyMode,
+  type RunState,
+  type RuntimeInfo,
+  type Session,
+  type SessionPatchInput,
+  TEAM_PREFIX,
 } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
-import { formatNumber } from "../../../shared/lib/format";
-import { Icon, KeyValue, Led, Pill, Select } from "../../../shared/ui";
+import { formatNumber, formatPercent } from "../../../shared/lib/format";
+import { useSystem } from "../../../shared/query/system";
+import { Field, Icon, KeyValue, Led, Meter, Pill, Select } from "../../../shared/ui";
 import { ApprovalCard } from "../../approvals/components/ApprovalCard";
-import { computeContextUsage } from "../model/contextUsage";
 import type { ApprovalItem } from "../model/items";
+import { MODE_INFO, modeInfo } from "../model/labels";
+import { canSaveAssistants } from "../model/saveAsAssistant";
 import { hasSessionOverrides } from "../model/sessionOverrides";
-import { ApprovalModeSelect } from "./ApprovalModeSelect";
 import { CheckpointPanel } from "./CheckpointPanel";
-import { ContextUsageMeter } from "./ContextUsageMeter";
 import { SaveAsAssistantDialog } from "./SaveAsAssistantDialog";
-import { SaveStatusBadge } from "./SaveStatusBadge";
-import { SessionOverrideActions } from "./SessionOverrideActions";
-import { SessionOverridesFields } from "./SessionOverridesFields";
-import { useSessionControlActions } from "./useSessionControlActions";
+import { SessionOverridesFields, type SessionOverridesHandle } from "./SessionOverridesFields";
+import { useSaveFeedback } from "./useSaveFeedback";
 import { WorktreePanel } from "./WorktreePanel";
 
 export const INSPECTOR_MODEL_SELECT_ID = "ws-insp-model-profile";
+const APPROVAL_MODES: readonly PolicyMode[] = ["plan", "ask", "auto-edit", "auto", "yolo"];
 const tokens = (n: number) => (n >= 1000 ? `${formatNumber(n / 1000, 1)}k` : String(n));
 
 function Section({
@@ -102,35 +103,42 @@ export const InspectorBody = memo(function InspectorBody({
     }
   }, [focusModelTick]);
 
+  const [savingAssistant, setSavingAssistant] = useState(false);
+  const { data: system } = useSystem();
   const u = runState.usage;
-  const { ctxUsed, ctxMax, tone: ctxTone } = computeContextUsage({ usage: u, session, agent, profile });
+  const ctxMax =
+    u?.context_max ??
+    session?.inference_overrides?.context ??
+    agent?.inference_overrides?.context ??
+    profile?.params.context;
+  const ctxPct = u?.context_used && ctxMax ? u.context_used / ctxMax : 0;
   const todos = useMemo(() => runState.todos ?? [], [runState.todos]);
   const shared = useMemo(() => Object.entries(runState.shared ?? {}), [runState.shared]);
   const doneCount = todos.filter((todo) => todo.status === "completed").length;
 
-  const {
-    fieldsRef,
-    feedback,
-    isTeam,
-    showSaveAssistant,
-    savingAssistant,
-    openSaveAssistant,
-    closeSaveAssistant,
-    resetOverrides,
-  } = useSessionControlActions({ session, agent, running, onPatchSession });
+  const fieldsRef = useRef<SessionOverridesHandle>(null);
+  const feedback = useSaveFeedback<"profile" | "mode" | "reset">(session?.id);
 
+  const isTeam = !!session?.agent_id.startsWith(TEAM_PREFIX);
+  const showSaveAssistant = !isTeam && !!agent && canSaveAssistants(system);
   const customized = hasSessionOverrides(session);
   const agentDefaultProfile = agent ? profiles.find((p) => p.id === agent.inference_profile) : undefined;
   const chosenProfile = session?.profile ?? "";
   const extraProfileOption = chosenProfile && !profiles.some((p) => p.id === chosenProfile) ? chosenProfile : null;
 
   const handleReset = () => {
-    resetOverrides({
-      ...(isTeam ? {} : { profile: null }),
-      mode: null,
-      inference_overrides: null,
-      system_prompt: null,
-    });
+    if (!session || !onPatchSession || running || feedback.pending.reset) return;
+    const settle = fieldsRef.current?.beginReset();
+    void feedback
+      .runAction("reset", () =>
+        onPatchSession({
+          ...(isTeam ? {} : { profile: null }),
+          mode: null,
+          inference_overrides: null,
+          system_prompt: null,
+        }),
+      )
+      .then((ok) => settle?.(ok));
   };
 
   return (
@@ -159,19 +167,41 @@ export const InspectorBody = memo(function InspectorBody({
                   {t("chat.personalizzato")}
                 </span>
               )}
-              <SaveStatusBadge status={feedback.status} testId="inspector-save-status" />
+              {feedback.status !== "idle" && (
+                <span className={`ws-save-status ${feedback.status}`} role="status" data-testid="inspector-save-status">
+                  {feedback.status === "saving" ? t("chat.salvataggio_in_corso") : t("chat.salvato")}
+                </span>
+              )}
             </div>
           </div>
-          <SessionOverrideActions
-            show={customized}
-            className="ws-ctrl-actions"
-            showSaveAssistant={showSaveAssistant}
-            running={running}
-            resetPending={!!feedback.pending.reset}
-            resetError={feedback.errors.reset}
-            onSaveAsAssistant={openSaveAssistant}
-            onReset={handleReset}
-          />
+          {customized && (
+            <div className="ws-ctrl-actions">
+              {showSaveAssistant && (
+                <button
+                  type="button"
+                  className="ws-save-assistant-btn"
+                  disabled={running}
+                  onClick={() => setSavingAssistant(true)}
+                >
+                  <Icon name="bookmarkPlus" size={14} />
+                  {t("chat.salva_come_assistente")}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ws-reset-btn"
+                disabled={running || !!feedback.pending.reset}
+                onClick={handleReset}
+              >
+                {feedback.pending.reset ? t("chat.salvataggio_in_corso") : t("chat.ripristina_predefiniti")}
+              </button>
+            </div>
+          )}
+          {feedback.errors.reset && (
+            <span className="field-error" role="alert">
+              {feedback.errors.reset}
+            </span>
+          )}
 
           <div className="ws-ctrl-field">
             <label className="ws-ctrl-label" htmlFor={INSPECTOR_MODEL_SELECT_ID}>
@@ -249,25 +279,34 @@ export const InspectorBody = memo(function InspectorBody({
             </fieldset>
           )}
 
-          <div className="ws-ctrl-field">
-            <label className="ws-ctrl-label" htmlFor="ws-insp-approval-mode">
-              {t("chat.approvazione")}
-            </label>
-            <ApprovalModeSelect
+          <Field
+            label={t("chat.approvazione")}
+            htmlFor="ws-insp-approval-mode"
+            className="ws-ctrl-field"
+            labelClassName="ws-ctrl-label"
+            error={feedback.errors.mode}
+          >
+            <Select
               id="ws-insp-approval-mode"
-              value={session.mode}
-              agentMode={agent?.mode}
+              value={session.mode ?? ""}
               disabled={running || !!feedback.pending.mode || !!feedback.pending.reset}
-              onChange={(mode) => {
-                void feedback.runAction("mode", () => onPatchSession({ mode }));
+              onChange={(e) => {
+                const v = e.target.value;
+                void feedback.runAction("mode", () => onPatchSession({ mode: v === "" ? null : (v as PolicyMode) }));
               }}
-            />
-            {feedback.errors.mode && (
-              <span className="field-error" role="alert">
-                {feedback.errors.mode}
-              </span>
-            )}
-          </div>
+            >
+              <option value="">
+                {agent?.mode
+                  ? `${t("chat.opz_approvazione_default")} (${modeInfo(agent.mode).label})`
+                  : t("chat.opz_approvazione_default")}
+              </option>
+              {APPROVAL_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {MODE_INFO[m].label}
+                </option>
+              ))}
+            </Select>
+          </Field>
 
           <SessionOverridesFields
             session={session}
@@ -316,17 +355,17 @@ export const InspectorBody = memo(function InspectorBody({
         title={tr("chat.contesto")}
         aside={
           <span className="mono faint text-xs num">
-            {ctxUsed} / {ctxMax ?? "—"}
+            {u?.context_used ?? 0} / {ctxMax ?? "—"}
           </span>
         }
       >
-        <ContextUsageMeter
-          used={ctxUsed}
-          max={ctxMax}
-          tone={ctxTone}
-          compactAt={compactAt}
-          noteClassName="faint text-xs"
+        <Meter
+          label={tr("chat.contesto_usato")}
+          value={u?.context_used ?? 0}
+          max={ctxMax ?? 1}
+          tone={ctxPct > 0.85 ? "crit" : ctxPct > 0.7 ? "warn" : undefined}
         />
+        <span className="faint text-xs">{tr("chat.compattazione_automatica_al", { p: formatPercent(compactAt) })}</span>
       </Section>
 
       <Section
@@ -385,7 +424,7 @@ export const InspectorBody = memo(function InspectorBody({
       {session?.worktree && <WorktreePanel key={session.id} session={session} running={running} />}
       {session && <CheckpointPanel key={`ck-${session.id}`} sessionId={session.id} running={running} />}
       {savingAssistant && session && agent && (
-        <SaveAsAssistantDialog agent={agent} session={session} onClose={closeSaveAssistant} />
+        <SaveAsAssistantDialog agent={agent} session={session} onClose={() => setSavingAssistant(false)} />
       )}
     </div>
   );
