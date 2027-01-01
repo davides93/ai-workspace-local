@@ -292,7 +292,7 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 "auth.owner_token_over_lan",
             ),
             (Some(a), Required::Scope(Scope::Gateway | Scope::A2a | Scope::Mcp)) if a.kind == TokenKind::Gateway => (
-                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi",
+                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi e rete",
                 "auth.gateway_scope_denied",
             ),
             _ => ("questo token non ha il permesso per questa funzione: serve l'accesso completo di questo computer", "auth.insufficient_scope"),
@@ -1408,7 +1408,9 @@ async fn cancel_task(State(s): State<AppState>, Path(id): Path<String>) -> ApiRe
 }
 // ---- channels (Telegram, Slack, email) and the IMAP accounts of the mail connector
 async fn channels(State(s): State<AppState>) -> ApiResult<Vec<ChannelInfo>> {
-    ok(s.engine.channels()?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.channels()).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn create_channel(State(s): State<AppState>, Json(body): Json<ChannelCreate>) -> ApiResult<ChannelInfo> {
     ok(s.engine.channel_create(body)?)

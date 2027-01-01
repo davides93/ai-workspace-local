@@ -135,8 +135,8 @@ export function FieldGroup({
 
 /**
  * Label + control + hint/error. Automatically wires `aria-describedby` (error before hint),
- * `aria-invalid`, and `required`/`aria-required` to nested shared controls (`Input`, `Select`,
- * `Textarea`, `Toggle`, `TagInput`). Raw `<input>`, `<select>`, or `<textarea>` elements placed
+ * `aria-invalid`, and `required`/`aria-required` to nested shared controls (`Input`, `RangeInput`,
+ * `Select`, `Textarea`, `Toggle`, `TagInput`). Raw `<input>`, `<select>`, or `<textarea>` elements placed
  * directly inside `<Field>` do not consume `FieldContext`; use the shared primitives or `useFieldIds()`.
  */
 export function Field({
@@ -148,6 +148,7 @@ export function Field({
   externalErrorId,
   invalid,
   required,
+  layout = "stack",
   labelHidden,
   labelClassName,
   children,
@@ -165,6 +166,8 @@ export function Field({
   invalid?: boolean;
   /** Marks the field required with a decorative `*` (`aria-hidden="true"`) and propagates `required`/`aria-required`. */
   required?: boolean;
+  /** `"stack"` (default) places label above control; `"inline"` places label and control on one row with hint/error below. */
+  layout?: "stack" | "inline";
   /** Visually hides the `<label>` using `.sr-only` while keeping it available to assistive technologies. */
   labelHidden?: boolean;
   /** Optional extra class name(s) applied to the `<label>` element (e.g. `"eyebrow"`). */
@@ -184,16 +187,29 @@ export function Field({
   const isInvalid = invalid ?? (hasError || Boolean(externalErrorId));
   const isRequired = Boolean(required);
 
+  const labelEl = (
+    <label id={labelId} htmlFor={controlId} className={cx(labelClassName, labelHidden && "sr-only")}>
+      {label}
+      {isRequired && <span aria-hidden="true"> *</span>}
+    </label>
+  );
+
   return (
     <FieldContext
       value={{ controlId, labelId, hintId, errorId, describedBy, invalid: isInvalid, required: isRequired }}
     >
-      <div className={cx("field", className)}>
-        <label id={labelId} htmlFor={controlId} className={cx(labelClassName, labelHidden && "sr-only")}>
-          {label}
-          {isRequired && <span aria-hidden="true"> *</span>}
-        </label>
-        {children}
+      <div className={cx("field", layout === "inline" && "field-inline", className)}>
+        {layout === "inline" ? (
+          <div className="field-inline-row">
+            {labelEl}
+            {children}
+          </div>
+        ) : (
+          <>
+            {labelEl}
+            {children}
+          </>
+        )}
         {hasHint && (
           <span id={hintId} className="hint">
             {hint}
@@ -225,6 +241,30 @@ export function Input({
       aria-required={ariaRequired !== undefined ? ariaRequired : isRequired ? true : undefined}
       aria-describedby={mergeDescribedBy(field.errorId, ariaDescribedBy, field.hintId)}
       aria-invalid={ariaInvalid !== undefined ? ariaInvalid : field.invalid ? true : undefined}
+      {...rest}
+    />
+  );
+}
+
+export function RangeInput({
+  className,
+  id,
+  valueText,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
+  "aria-valuetext": ariaValueText,
+  ...rest
+}: Omit<ComponentPropsWithRef<"input">, "type"> & { valueText?: string }) {
+  const field = useFieldIds();
+  const resolvedValueText = ariaValueText !== undefined ? ariaValueText : valueText;
+  return (
+    <input
+      type="range"
+      id={id ?? field.controlId}
+      className={className}
+      aria-describedby={mergeDescribedBy(field.errorId, ariaDescribedBy, field.hintId)}
+      aria-invalid={ariaInvalid !== undefined ? ariaInvalid : field.invalid ? true : undefined}
+      aria-valuetext={resolvedValueText ? resolvedValueText : undefined}
       {...rest}
     />
   );

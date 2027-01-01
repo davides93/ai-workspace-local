@@ -3,7 +3,7 @@ import type { KbCollection } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
-import { Button, Drawer, Field, Input, Segmented, type SegmentedOption } from "../../../shared/ui";
+import { Button, Drawer, Field, Input, RangeInput, Segmented, type SegmentedOption } from "../../../shared/ui";
 import { useReindex, useUpdateCollection } from "../api";
 import {
   matchRagPreset,
@@ -48,6 +48,7 @@ export function RagSettingsDrawer({ collection, running, onClose }: Props) {
   const sliderValue = Number.isFinite(parsedSim)
     ? Math.min(RAG_LIMITS.minSimilarityMax, Math.max(RAG_LIMITS.minSimilarityMin, parsedSim))
     : RAG_DEFAULTS.min_similarity;
+  const minSimErrorId = `${formId}-min-sim-error`;
 
   const chunkSizeNum = Number(draft.chunk_size);
   const maxOverlap =
@@ -171,7 +172,7 @@ export function RagSettingsDrawer({ collection, running, onClose }: Props) {
                 onChange={(e) => setField("top_k", e.target.value)}
               />
             </Field>
-            <Field label={t("documents.rag_min_similarity")} error={errors.min_similarity}>
+            <Field label={t("documents.rag_min_similarity")} error={errors.min_similarity} errorId={minSimErrorId}>
               <Input
                 type="number"
                 inputMode="decimal"
@@ -183,22 +184,31 @@ export function RagSettingsDrawer({ collection, running, onClose }: Props) {
               />
             </Field>
           </div>
-          <div className="kb-rag-slider-wrap">
-            <input
-              type="range"
+          <Field
+            label={t("documents.rag_min_similarity_slider")}
+            labelHidden
+            className="kb-rag-slider-wrap"
+            externalErrorId={errors.min_similarity ? minSimErrorId : undefined}
+            hint={
+              <>
+                <span className="sr-only">{t("documents.rag_min_similarity_scale")}</span>
+                <span className="kb-rag-ticks" aria-hidden="true">
+                  <span>0.00</span>
+                  <span>1.00</span>
+                </span>
+              </>
+            }
+          >
+            <RangeInput
               className="kb-rag-slider"
               min={RAG_LIMITS.minSimilarityMin}
               max={RAG_LIMITS.minSimilarityMax}
               step={0.01}
-              aria-label={t("documents.rag_min_similarity_slider")}
               value={sliderValue}
+              valueText={t("documents.rag_min_similarity_valuetext", { value: sliderValue.toFixed(2) })}
               onChange={(e) => setField("min_similarity", Number(e.target.value).toFixed(2))}
             />
-            <div className="kb-rag-ticks faint text-xs" aria-hidden="true">
-              <span>0.00</span>
-              <span>1.00</span>
-            </div>
-          </div>
+          </Field>
         </section>
 
         {apiError && (

@@ -777,3 +777,185 @@ async fn multi_item_tick_holds_watermark_until_all_items_drain_without_duplicate
     assert_eq!((r3.outcome.as_str(), r3.model_called, open_proposals(&e).len(), calls(&b)), ("nothing", false, 2, 4), "{r3:?}");
     assert_eq!(e.proactive_last_tick_at().as_deref(), Some(rfc3339(&t3).as_str()));
 }
+
+fn seed_proposal(e: &Engine, id: &str, status: &str, expires_at: String, run_id: Option<&str>) -> Proposal {
+    let now = rfc3339(&Zoned::now());
+    let p = Proposal {
+        id: id.into(),
+        kind: "proposal".into(),
+        title: format!("Proposta {id}"),
+        noticed: "Notato".into(),
+        instruction: "Esegui".into(),
+        source: format!("test:{id}"),
+        agent_id: "operator".into(),
+        status: status.into(),
+        created_at: now.clone(),
+        expires_at,
+        decided_at: (status != "open").then_some(now),
+        run_id: run_id.map(String::from),
+        session_id: None,
+    };
+    e.0.store.proposal_insert(&p).unwrap();
+    p
+}
+
+fn seed_bg_task(e: &Engine, id: &str, proposal_id: Option<&str>, status: &str) {
+    let task = aiw_core::api::BackgroundTask {
+        id: id.into(),
+        title: format!("Lavoro {id}"),
+        instruction: "Esegui".into(),
+        agent_id: "operator".into(),
+        session_id: format!("ses_{id}"),
+        origin: if proposal_id.is_some() { "proposal" } else { "user" }.into(),
+        proposal_id: proposal_id.map(String::from),
+        status: status.into(),
+        created_at: rfc3339(&Zoned::now()),
+        updated_at: rfc3339(&Zoned::now()),
+        ..Default::default()
+    };
+    e.0.store.put_doc("bg_task", &task.id, &task).unwrap();
+}
+
+#[tokio::test]
+async fn proposals_refresh_batches_bg_task_lookup_and_skips_irrelevant_filters() {
+    let (e, _b, _d, _w) = rig(vec![]).await;
+    let future = rfc3339(&(Zoned::now() + D::from_hours(48)));
+
+    // With zero approved proposals, even an unfiltered read skips scanning bg_task documents.
+    seed_proposal(&e, "prp_open_0", "open", future.clone(), None);
+    seed_bg_task(&e, "tsk_user_0", None, "succeeded");
+    e.0.store.reset_query_count();
+    assert_eq!(e.proposals(None, None).unwrap().len(), 1);
+    assert_eq!(e.0.store.query_count(), 0, "no bg_task scan when there are no approved proposals");
+
+    // Seed 5 approved proposals backed by non-terminal bg_task documents.
+    for i in 0..5usize {
+        let pid = format!("prp_appr_{i:02}");
+        seed_proposal(&e, &pid, "approved", future.clone(), Some(&format!("run_{i:02}")));
+        seed_bg_task(&e, &format!("tsk_appr_{i:02}"), Some(&pid), "paused");
+    }
+    e.0.store.reset_query_count();
+    let list_5 = e.proposals(None, None).unwrap();
+    let queries_5 = e.0.store.query_count();
+    assert_eq!(list_5.len(), 6);
+    assert_eq!(queries_5, 1, "5 approved proposals must scan bg_task docs exactly once");
+
+    // Grow to 50 approved proposals and extra bg_task documents: query count stays constant at 1.
+    for i in 5..50usize {
+        let pid = format!("prp_appr_{i:02}");
+        seed_proposal(&e, &pid, "approved", future.clone(), Some(&format!("run_{i:02}")));
+        seed_bg_task(&e, &format!("tsk_appr_{i:02}"), Some(&pid), "running");
+    }
+    for i in 0..20usize {
+        seed_bg_task(&e, &format!("tsk_extra_{i:02}"), None, "succeeded");
+    }
+    e.0.store.reset_query_count();
+    let list_50 = e.proposals(None, None).unwrap();
+    let queries_50 = e.0.store.query_count();
+    assert_eq!(list_50.len(), 51);
+    assert_eq!(queries_50, queries_5, "bg_task query count must remain constant between 5 and 50 approved proposals");
+    assert_eq!(queries_50, 1);
+
+    // Filtered reads that cannot observe approved->done transitions perform zero bg_task scans.
+    for (status, kind) in [(Some("open"), Some("proposal")), (Some("expired"), None), (Some("dismissed"), None)] {
+        e.0.store.reset_query_count();
+        let _ = e.proposals(status, kind).unwrap();
+        assert_eq!(e.0.store.query_count(), 0, "proposals({status:?}, {kind:?}) must not scan bg_task docs");
+    }
+
+    // Single-proposal read on open/dismissed proposals performs zero bg_task scans; dismiss avoids trailing refresh.
+    e.0.store.reset_query_count();
+    assert_eq!(e.proposal("prp_open_0").unwrap().status, "open");
+    assert_eq!(e.0.store.query_count(), 0, "Engine::proposal on open proposal must not scan bg_task docs");
+
+    e.0.store.reset_query_count();
+    let dismissed = e.proposal_dismiss("prp_open_0").unwrap();
+    assert_eq!(dismissed.status, "dismissed");
+    assert_eq!(e.0.store.query_count(), 0, "proposal_dismiss must not scan bg_task docs");
+
+    e.0.store.reset_query_count();
+    assert_eq!(e.proposal("prp_open_0").unwrap().status, "dismissed");
+    assert_eq!(e.0.store.query_count(), 0, "Engine::proposal on dismissed proposal must not scan bg_task docs");
+}
+
+#[tokio::test]
+async fn proposals_refresh_preserves_exact_transitions_for_expired_task_legacy_and_missing() {
+    let (e, _b, _d, _w) = rig(vec![]).await;
+    let future = rfc3339(&(Zoned::now() + D::from_hours(48)));
+    let past = rfc3339(&(Zoned::now() - D::from_hours(2)));
+
+    // 1. Expired open proposal.
+    seed_proposal(&e, "prp_expired", "open", past.clone(), None);
+    // 2. Task-backed approved proposals: terminal -> done, non-terminal -> stays approved.
+    seed_proposal(&e, "prp_task_done", "approved", future.clone(), None);
+    seed_bg_task(&e, "tsk_done", Some("prp_task_done"), "succeeded");
+    seed_proposal(&e, "prp_task_running", "approved", future.clone(), None);
+    seed_bg_task(&e, "tsk_running", Some("prp_task_running"), "running");
+    // 3. Duplicate bg_task rows for the same proposal_id: first row in rowid order wins.
+    seed_proposal(&e, "prp_dup_running_first", "approved", future.clone(), None);
+    seed_bg_task(&e, "tsk_dup_a1", Some("prp_dup_running_first"), "running");
+    seed_bg_task(&e, "tsk_dup_a2", Some("prp_dup_running_first"), "succeeded");
+    seed_proposal(&e, "prp_dup_done_first", "approved", future.clone(), None);
+    seed_bg_task(&e, "tsk_dup_b1", Some("prp_dup_done_first"), "failed");
+    seed_bg_task(&e, "tsk_dup_b2", Some("prp_dup_done_first"), "running");
+    // 4. Legacy run_id-backed proposals (no bg_task): active run stays approved, finished/absent run becomes done.
+    e.0.runs.lock().unwrap().insert(
+        "run_legacy_active".into(),
+        RunHandle {
+            session_id: None,
+            cancel: tokio_util::sync::CancellationToken::new(),
+            events: vec![],
+            images: vec![],
+            done: false,
+            persisted: false,
+            origin: None,
+            ephemeral: false,
+            user_msg_seq: None,
+        },
+    );
+    seed_proposal(&e, "prp_legacy_active", "approved", future.clone(), Some("run_legacy_active"));
+    seed_proposal(&e, "prp_legacy_done", "approved", future.clone(), Some("run_legacy_finished"));
+    // 5. Missing-task proposal without run_id stays approved.
+    seed_proposal(&e, "prp_missing_task", "approved", future.clone(), None);
+
+    // Filtered open read expires prp_expired without scanning bg_task docs or transitioning approved proposals.
+    e.0.store.reset_query_count();
+    let open = e.proposals(Some("open"), Some("proposal")).unwrap();
+    assert!(open.is_empty());
+    assert_eq!(e.0.store.query_count(), 0);
+    assert_eq!(e.0.store.proposal_get("prp_expired").unwrap().unwrap().status, "expired");
+    assert_eq!(e.0.store.proposal_get("prp_task_done").unwrap().unwrap().status, "approved");
+
+    // Full read refreshes all approved proposals in a single bg_task scan.
+    e.0.store.reset_query_count();
+    let all = e.proposals(None, None).unwrap();
+    assert_eq!(e.0.store.query_count(), 1);
+    let status_of = |id: &str| all.iter().find(|p| p.id == id).unwrap().status.as_str();
+    assert_eq!(status_of("prp_expired"), "expired");
+    assert_eq!(status_of("prp_task_done"), "done");
+    assert_eq!(status_of("prp_task_running"), "approved");
+    assert_eq!(status_of("prp_dup_running_first"), "approved");
+    assert_eq!(status_of("prp_dup_done_first"), "done");
+    assert_eq!(status_of("prp_legacy_active"), "approved");
+    assert_eq!(status_of("prp_legacy_done"), "done");
+    assert_eq!(status_of("prp_missing_task"), "approved");
+
+    // Single-proposal read transitions only the targeted proposal (expired or approved->done).
+    seed_proposal(&e, "prp_single_expired", "open", past, None);
+    seed_proposal(&e, "prp_single_other_done", "approved", future.clone(), Some("run_other_finished"));
+    e.0.store.reset_query_count();
+    assert_eq!(e.proposal("prp_single_expired").unwrap().status, "expired");
+    assert_eq!(e.0.store.query_count(), 0);
+    assert_eq!(
+        e.0.store.proposal_get("prp_single_other_done").unwrap().unwrap().status,
+        "approved",
+        "single-proposal read must not refresh unrelated approved proposals"
+    );
+
+    seed_proposal(&e, "prp_single_task_done", "approved", future, None);
+    seed_bg_task(&e, "tsk_single_done", Some("prp_single_task_done"), "cancelled");
+    e.0.store.reset_query_count();
+    assert_eq!(e.proposal("prp_single_task_done").unwrap().status, "done");
+    assert_eq!(e.0.store.query_count(), 1);
+    assert_eq!(e.0.store.proposal_get("prp_single_other_done").unwrap().unwrap().status, "approved");
+}

@@ -270,7 +270,7 @@ impl Engine {
                 action: action.into(),
                 tool: Some("a2a".into()),
                 decision: None,
-                detail,
+                detail: self.audit_detail(None, run_id, detail),
             });
         };
         audit("a2a.delegate", format!("{} ({}) · {short}", remote.name, crate::secrets::scrub_url(&remote.url)));

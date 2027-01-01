@@ -46,7 +46,12 @@ export const devicesIt = {
   "devices.spenta": "spenta",
   "devices.aiw_serve_lan": "aiw serve --lan",
   "devices.attiva_accesso_dalla_lan_nelle":
-    "Attiva «Accesso dalla LAN» nelle Impostazioni (o avvia {span}): le richieste dalla LAN richiedono sempre il token di pairing.",
+    "Attiva «Accesso dalla LAN» in {link} (o avvia {span}): le richieste dalla LAN richiedono sempre il token di pairing.",
+  "devices.sicurezza_accessi_e_rete": "Sicurezza → Accessi e rete",
+  "devices.accessi_e_sicurezza": "Accessi, cifratura e segreti",
+  "devices.accessi_e_sicurezza_nota":
+    "Gestisci accesso dalla LAN, cifratura TLS, token dei dispositivi accoppiati, token per le app e stato dei segreti in Sicurezza.",
+  "devices.apri_accessi_e_rete": "Apri Accessi e rete",
   "devices.dispositivi_accoppiati": "Dispositivi accoppiati",
   "devices.runtime_condivisi_da": "Runtime condivisi da {name}",
   "devices.rimuovi": "Rimuovi {name}",
@@ -89,7 +94,7 @@ export const devicesIt = {
   "devices.indica_l_indirizzo_del_dispositivo": "Indica l'indirizzo del dispositivo (host:porta)",
   "devices.il_codice_e_di_6": "Il codice è di 6 cifre",
   "devices.serve_l_impronta_del_certificato":
-    "Serve l'impronta del certificato (64 cifre esadecimali), che trovi in Sicurezza → Rete sull'altro dispositivo",
+    "Serve l'impronta del certificato (64 cifre esadecimali), che trovi in Sicurezza → Accessi e rete sull'altro dispositivo",
   "devices.vuoi_rimuovere_il_dispositivo":
     "Vuoi rimuovere {name}? I suoi modelli e agenti non saranno più disponibili qui; potrai accoppiarlo di nuovo con il codice.",
   "devices.densi_da_70b_moe_da": "Densi da 70B, MoE da oltre 100B con offload",

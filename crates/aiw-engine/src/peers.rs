@@ -64,7 +64,7 @@ impl Engine {
         };
         if base.starts_with("https://") && pin.is_none() {
             return Err(Error::Invalid(
-                "il dispositivo usa HTTPS: serve l'impronta del suo certificato (la trovi in Sicurezza → Rete su quel dispositivo, o nel suo QR di pairing)".into(),
+                "il dispositivo usa HTTPS: serve l'impronta del suo certificato (la trovi in Sicurezza → Accessi e rete su quel dispositivo, o nel suo QR di pairing)".into(),
             ));
         }
         let http = peer_client(&base, pin.as_deref(), Duration::from_secs(20))?;

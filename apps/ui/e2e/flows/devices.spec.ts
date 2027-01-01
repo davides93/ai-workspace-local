@@ -1,7 +1,7 @@
 import { expect, openApp, test } from "../support/app";
 
-test("devices: create an app token, copy it once, revoke it", async ({ page }) => {
-  await openApp(page, "/devices", { mode: "developer" });
+test("security access: create an app token, copy it once, revoke it", async ({ page }) => {
+  await openApp(page, "/security/access", { mode: "developer" });
   const tokens = page.getByRole("list", { name: "Token per le app" });
   await expect(tokens.getByText(/^Nessun token per app\./)).toBeVisible();
 

@@ -300,6 +300,54 @@ table.data tr.current-os th.cell-os {
   margin-top: 2px;
 }
 
+/* ---------- Access & network tab ---------- */
+.net-lan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.net-lan-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+}
+.net-lan-title {
+  font-weight: 600;
+  color: var(--fg);
+}
+.net-enc-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.net-cert-section {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.net-cert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.net-cert-row > .grow {
+  flex: 1 1 min(100%, 24rem);
+}
+.net-notice {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--r-md);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  background: var(--warn-soft);
+  color: var(--fg);
+  font-size: var(--fs-sm);
+}
+
 /* ---------- Narrow screens: every row becomes a small form ---------- */
 @media (max-width: 900px) {
   .rule-head {

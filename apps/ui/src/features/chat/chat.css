@@ -2199,9 +2199,14 @@ button.ws-note-link {
   gap: 4px;
   min-width: 0;
 }
-.ws-ctrl-label {
+.ws-ctrl-label,
+.field .ws-ctrl-label {
   font-size: var(--fs-xs);
   font-weight: 500;
+  color: var(--fg-muted);
+}
+.ws-ctrl-field .hint {
+  line-height: 1.4;
   color: var(--fg-muted);
 }
 .ws-ctrl-grid {

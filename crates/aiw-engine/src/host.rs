@@ -327,9 +327,7 @@ impl RunHost for EngineHost {
     fn audit(&self, mut entry: AuditEntry) {
         // A temporary chat promises that nothing of it reaches the disk: the audit keeps that a tool was called and the
         // decision, not its arguments or output.
-        if self.in_temporary_session() {
-            entry.detail = crate::TEMPORARY_AUDIT_DETAIL.into();
-        }
+        entry.detail = self.engine.audit_detail(self.session_id.as_deref(), entry.run_id.as_deref(), std::mem::take(&mut entry.detail));
         self.engine.record_audit(&entry);
     }
 
@@ -453,6 +451,11 @@ impl RunHost for EngineHost {
         // Register the parent link before `build_input_at` so root-run origin checks (such as
         // owner-only browser tools) and interactive prompts resolve through `run_parents`.
         self.engine.0.run_parents.lock().unwrap().insert(run_id.to_string(), parent.run_id.clone());
+        if let Some(session_id) = self.engine.session_of_run(&self.engine.root_run(run_id)) {
+            if let Some(entry) = self.engine.0.temporary.lock().unwrap().get_mut(&session_id) {
+                entry.sub_runs.push(run_id.to_string());
+            }
+        }
         let _forget = ForgetSubrun(self.engine.clone(), run_id.to_string());
         let mut input = self.engine.build_input_at(
             run_id,

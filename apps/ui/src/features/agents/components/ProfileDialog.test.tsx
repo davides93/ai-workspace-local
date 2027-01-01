@@ -125,9 +125,17 @@ describe("ProfileDialog ARIA associations", () => {
     );
 
     await waitFor(() => expect(document.getElementById("pf-ctx")).not.toBeNull());
+    expect(document.getElementById("pf-ctx")).toHaveAttribute("min", "512");
+    expect(document.getElementById("pf-ctx")).toHaveAttribute("max", "1048576");
     expect(document.getElementById("pf-ctx")).toHaveAttribute("placeholder", "16384");
+    expect(document.getElementById("pf-gpu-layers")).toHaveAttribute("min", "-1");
+    expect(document.getElementById("pf-gpu-layers")).toHaveAttribute("max", "999");
     expect(document.getElementById("pf-gpu-layers")).toHaveAttribute("placeholder", "28");
+    expect(document.getElementById("pf-threads")).toHaveAttribute("min", "1");
+    expect(document.getElementById("pf-threads")).toHaveAttribute("max", "256");
     expect(document.getElementById("pf-threads")).toHaveAttribute("placeholder", "6");
+    const cacheSelect = document.getElementById("pf-cache-type") as HTMLSelectElement;
+    expect(Array.from(cacheSelect.options).map((o) => o.value)).toEqual(["", "f16", "q8_0", "q4_0"]);
 
     // Override gpu_layers, flash_attn, cache_type, and threads in the profile
     fireEvent.change(document.getElementById("pf-gpu-layers")!, { target: { value: "0" } });

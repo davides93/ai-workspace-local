@@ -111,7 +111,7 @@ for (const size of SIZES) {
       });
 
       test("new token dialog and the token shown once", async ({ page }, info) => {
-        await openApp(page, "/devices", { theme, mode: "developer" });
+        await openApp(page, "/security/access", { theme, mode: "developer" });
         await page.getByRole("button", { name: "Nuovo token per un'app" }).click();
         const form = page.getByRole("dialog", { name: "Nuovo token per un'app" });
         await expectNoBlockingViolations(page, info);
