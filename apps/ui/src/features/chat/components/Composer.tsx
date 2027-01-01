@@ -566,6 +566,7 @@ export const Composer = memo(function Composer({
           )}
           {webSearch &&
             (() => {
+              const effectiveMode = webSearch.disabled ? "off" : webSearch.value;
               const searchDisabled = disabled || webSearch.disabled === true;
               const isOn = !webSearch.disabled && webSearch.value === "on";
               const isOff = !webSearch.disabled && webSearch.value === "off";
@@ -580,8 +581,7 @@ export const Composer = memo(function Composer({
                 <IconButton
                   icon="globe"
                   className={`ws-attach ws-web-search-btn${isOn ? " is-on" : ""}${isOff ? " is-off" : ""}`}
-                  aria-label={t("chat.ricerca_web")}
-                  aria-pressed={isOn}
+                  aria-label={`${t("chat.ricerca_web")}: ${WEB_SEARCH_LABEL[effectiveMode]}`}
                   title={title}
                   disabled={searchDisabled}
                   onClick={() => webSearch.onChange(webSearch.value === "on" ? "auto" : "on")}

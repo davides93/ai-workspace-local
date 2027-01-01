@@ -1417,7 +1417,9 @@ async fn cancel_task(State(s): State<AppState>, Path(id): Path<String>) -> ApiRe
 }
 // ---- channels (Telegram, Slack, email) and the IMAP accounts of the mail connector
 async fn channels(State(s): State<AppState>) -> ApiResult<Vec<ChannelInfo>> {
-    ok(s.engine.channels()?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.channels()).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn create_channel(State(s): State<AppState>, Json(body): Json<ChannelCreate>) -> ApiResult<ChannelInfo> {
     ok(s.engine.channel_create(body)?)
