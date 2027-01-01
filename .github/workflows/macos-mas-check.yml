@@ -1,0 +1,72 @@
+name: macOS MAS check
+
+# Compiles and lints the Mac App Store (`mas`) build of `aiw-desktop` and
+# `tauri-plugin-aiw-native` on macOS whenever desktop, Rust, or store files
+# change. This exercises the macOS-only Swift and Rust code gated by
+# `macos-browser` and `macos-folders` without adding macOS runner load to
+# unrelated pull requests.
+#
+# `AIW_REQUIRE_APPLE_FM` is intentionally unset here because `macos-latest` may
+# not provide Xcode 26; `build_apple_helper()` warns and skips cleanly when it
+# is unset. Do not add this path-filtered workflow as a required branch
+# protection check, because GitHub leaves skipped path-filtered checks pending
+# on unrelated pull requests.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/desktop/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/macos-mas-check.yml"
+      - ".github/workflows/store.yml"
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/macos-mas-check.yml"
+      - ".github/workflows/store.yml"
+  workflow_dispatch:
+
+# The job only reads the repository: no token with write access is needed.
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-mas-check-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  macos-mas:
+    name: Tauri shell (macOS MAS compile & test)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      # tauri::generate_context!() embeds apps/ui/dist at compile time.
+      - name: Build UI bundle
+        run: npm ci --prefix apps/ui && npm run build --prefix apps/ui
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: macos-mas
+      # Compiles Browser.swift and Folders.swift via build.rs and lints all mas-gated Rust code.
+      - name: Clippy (macOS MAS)
+        run: cargo clippy -p aiw-desktop -p tauri-plugin-aiw-native --features aiw-desktop/mas --all-targets -- -D warnings
+      - name: Test native plugin (macos-browser, macos-folders)
+        run: cargo test -p tauri-plugin-aiw-native --features macos-browser,macos-folders
