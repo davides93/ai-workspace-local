@@ -126,6 +126,17 @@ export function LiveTrafficPanel() {
     });
   }, []);
 
+  /**
+   * Nobody knows whether capture is on. The rows lose their texts here, so that details, search and copy all lack them:
+   * the server may have deleted them. Only a log read with capture on brings them back.
+   */
+  const markUnknown = useCallback(() => {
+    confirmedRef.current = false;
+    captureRef.current = null;
+    setCapture(null);
+    setEntries((prev) => prev.map(withoutCapture));
+  }, []);
+
   /** The answer of the snapshot on its way, if any, no longer counts. */
   const dropSnapshot = useCallback(() => {
     loadSeq.current++;
@@ -148,12 +159,13 @@ export function LiveTrafficPanel() {
       const snap = await api.gatewayLogs();
       if (seq !== loadSeq.current) return;
       const byId = new Map(snap.entries.map((e) => [e.id, e]));
+      // Read here, not in the update below: the next snapshot empties it.
+      const arrived = arrivedRef.current.filter((e) => !byId.has(e.id));
       setForbidden(false);
       setEntries((prev) => {
         // Paused: the same rows, without what the server has deleted.
         if (pausedRef.current && prev.length > 0) return prev.flatMap((e) => byId.get(e.id) ?? []);
         // The snapshot is oldest first, the table newest first.
-        const arrived = arrivedRef.current.filter((e) => !byId.has(e.id));
         const newer = snap.capture_payloads ? arrived : arrived.map(withoutCapture);
         return [...newer, ...[...snap.entries].reverse()].slice(0, MAX_BUFFER);
       });
@@ -161,21 +173,24 @@ export function LiveTrafficPanel() {
       const unsure = !snap.capture_payloads && textsRef.current;
       if (unsure) againRef.current = true;
       confirmedRef.current = !againRef.current;
-      setCapture(unsure ? null : snap.capture_payloads);
+      captureRef.current = unsure ? null : snap.capture_payloads;
+      setCapture(captureRef.current);
+      // Their errors were left out above: the log has the ones that can be shown.
+      if (!snap.capture_payloads && arrived.some((e) => e.error)) againRef.current = true;
       setCapacity(snap.capacity || MAX_BUFFER);
     } catch (err) {
       if (seq !== loadSeq.current) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setForbidden(true);
       }
-      if (!confirmedRef.current) setCapture(null);
+      if (!confirmedRef.current) markUnknown();
     }
     readingRef.current = false;
     if (againRef.current) {
       againRef.current = false;
       void loadSnapshot();
     }
-  }, [api]);
+  }, [api, markUnknown]);
 
   /** Drops what is still on its way and reads the log again on a new stream. */
   const restart = useCallback(() => {
@@ -193,15 +208,13 @@ export function LiveTrafficPanel() {
         if (!current()) return;
         const texts = Boolean(entry.request_body || entry.response_body);
         if (texts) textsRef.current = true;
-        // No texts until the switch says on: the log read again has them.
-        if (!pausedRef.current) mergeEntry(entry, texts && captureRef.current !== true);
-        if (texts && captureRef.current === false) {
-          // Turned on from elsewhere, or on its way when it was turned off. Not off any more, until the server says so.
-          confirmedRef.current = false;
-          captureRef.current = null;
-          setCapture(null);
-          if (!readingRef.current) void loadSnapshot();
-        }
+        // No texts until the switch says on: the log read again has them. Nor errors, even without bodies: if capture was
+        // turned on from elsewhere, they may quote the prompt.
+        if (!pausedRef.current) mergeEntry(entry, captureRef.current !== true);
+        if (captureRef.current !== false) return;
+        // Turned on from elsewhere, or on its way when it was turned off. Not off any more, until the server says so.
+        if (texts) markUnknown();
+        if ((texts || (entry.error && !pausedRef.current)) && !readingRef.current) void loadSnapshot();
       },
       (isConnected) => {
         if (current()) setConnected(isConnected);
@@ -219,7 +232,7 @@ export function LiveTrafficPanel() {
       dropSnapshot();
       unsub?.();
     };
-  }, [api, stream, mergeEntry, dropSnapshot, loadSnapshot]);
+  }, [api, stream, mergeEntry, markUnknown, dropSnapshot, loadSnapshot]);
 
   const handleToggleCapture = async (next: boolean) => {
     setCaptureBusy(true);
@@ -243,9 +256,10 @@ export function LiveTrafficPanel() {
       void loadSnapshot();
       return;
     }
-    // The server has just deleted what it captured. Drop it here at once, even if the reload fails; the new stream
-    // reloads the log, which brings back the errors it can still show.
-    if (confirmed === false) setEntries((prev) => prev.map(withoutCapture));
+    // The server has deleted what it captured, or may have. Drop it here at once, even if the reload fails; the new
+    // stream reloads the log, which brings back what it can still show.
+    if (confirmed === null) markUnknown();
+    else setEntries((prev) => prev.map(withoutCapture));
     restart();
   };
 
@@ -257,6 +271,8 @@ export function LiveTrafficPanel() {
       toast(t("integrations.live_cleared"));
     } catch (err) {
       toast(errorMessage(err), "crit");
+      // The texts may be gone: they do not stay if the log cannot be read either.
+      confirmedRef.current = false;
     }
     // Also after an error: the log may be empty all the same.
     restart();

@@ -511,6 +511,83 @@ describe("LiveTrafficPanel", () => {
       expect(answers).toHaveLength(2);
     });
 
+    it.each(["a gap", "a gap while paused", "a lost change", "a lost clear"])(
+      "takes the texts off the rows already there after %s, until the log is read again",
+      async (what) => {
+        const mock = new MockTransport();
+        await mock.clearGatewayLogs();
+        await mock.setGatewayLogCapture(true);
+        const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+        await act(async () => renderPanel(mock));
+        act(() => mock.emitGatewayLog(late));
+        fireEvent.click(screen.getByText("/v1/late"));
+        expect(document.body).toHaveTextContent("my prompt");
+        expect(document.body).toHaveTextContent("my detail");
+
+        const read = vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
+        if (what === "a lost change") {
+          vi.spyOn(mock, "setGatewayLogCapture").mockRejectedValueOnce(new Error("answer lost"));
+          await act(async () => fireEvent.click(toggle() as HTMLElement));
+        } else if (what === "a lost clear") {
+          vi.spyOn(mock, "clearGatewayLogs").mockRejectedValueOnce(new Error("answer lost"));
+          await act(async () => fireEvent.click(screen.getByRole("button", { name: t("integrations.live_clear") })));
+        } else {
+          if (what.endsWith("paused"))
+            fireEvent.click(screen.getByRole("button", { name: t("integrations.live_pause") }));
+          await act(async () => subscribe.mock.calls[0][2]?.());
+        }
+        expect(unknown()).toBeInTheDocument();
+        expect(paths()).toEqual(["/v1/late"]);
+        expect(document.body).not.toHaveTextContent("my prompt");
+        expect(document.body).not.toHaveTextContent("my detail");
+        // Nor does what is copied or searched have them.
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText } } }));
+        await act(async () => fireEvent.click(screen.getByRole("button", { name: t("integrations.live_copy_json") })));
+        vi.unstubAllGlobals();
+        expect(writeText).toHaveBeenCalledTimes(1);
+        expect(writeText.mock.calls[0][0]).toContain("/v1/late");
+        expect(writeText.mock.calls[0][0]).not.toMatch(/my prompt|my detail/);
+        const search = screen.getByPlaceholderText(t("integrations.live_search_placeholder"));
+        fireEvent.change(search, { target: { value: "my detail" } });
+        expect(paths()).toEqual([]);
+        fireEvent.change(search, { target: { value: "" } });
+
+        read.mockRestore();
+        await act(async () => fireEvent.click(screen.getByRole("button", { name: t("ui.riprova") })));
+        expect(toggle()).toHaveAttribute("aria-checked", "true");
+        expect(document.body).toHaveTextContent("my prompt");
+      },
+    );
+
+    it("shows the error of a live request only as the log has it, while the switch says off", async () => {
+      const mock = new MockTransport();
+      await act(async () => renderPanel(mock));
+      const get = mock.gatewayLogs.bind(mock);
+      let answer = () => {};
+      const read = vi.spyOn(mock, "gatewayLogs").mockImplementation(async () => {
+        const snap = await get();
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return snap;
+      });
+      // No body: nothing tells an error that quotes the prompt from one that does not.
+      await act(async () => mock.emitGatewayLog(entry("first", { status: 502, error: "first detail" })));
+      await act(async () => mock.emitGatewayLog(entry("second", { status: 502, error: "second detail" })));
+      expect(toggleOff()).toBeInTheDocument();
+      fireEvent.click(screen.getByText("/v1/second"));
+      expect(document.body).not.toHaveTextContent("second detail");
+      // This answer is too early to have the second one: it is asked for again.
+      await act(async () => answer());
+      expect(document.body).not.toHaveTextContent("second detail");
+      expect(read).toHaveBeenCalledTimes(2);
+      await act(async () => answer());
+      expect(document.body).toHaveTextContent("second detail");
+      expect(toggleOff()).toBeInTheDocument();
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+
     it("notices that capture was turned on from elsewhere", async () => {
       const mock = new MockTransport();
       await act(async () => renderPanel(mock));
