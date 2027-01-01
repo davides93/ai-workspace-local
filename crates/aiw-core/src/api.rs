@@ -1634,10 +1634,6 @@ pub const CLOUD_NOTICE_MESSAGE: &str = "aiw.cloud_notice";
 /// (`content` is JSON matching `aiw.privacy`: mode, image_policy, counts, optional runtime/model).
 /// Never carries raw secrets, PII values, or image bytes; never sent to the model.
 pub const PRIVACY_NOTICE_MESSAGE: &str = "aiw.privacy";
-/// `name` of a stored `system` audit message recording a cloud token budget fallback notice
-/// (`content` is metadata-only JSON: used, limit, role, fallback, optional message). Part of chat
-/// history, never sent to the model.
-pub const CLOUD_BUDGET_NOTICE_MESSAGE: &str = "aiw.cloud_budget";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatMessage {
@@ -3954,6 +3950,18 @@ pub struct ApiTokenCreate {
     pub scopes: Option<Vec<String>>,
 }
 
+/// A certificate that is chosen but not served yet (see [`TlsStatus::pending`]).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TlsPending {
+    pub fingerprint: String,
+    /// `ca` | `certificate`.
+    pub fingerprint_of: String,
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+}
+
 /// `GET /api/tls`: how this device is served.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TlsStatus {
@@ -3975,10 +3983,15 @@ pub struct TlsStatus {
     pub names: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    /// The certificate of the saved setting, when the listener is still serving another one: it takes over at the
+    /// restart. The fields above stay those of the certificate in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<TlsPending>,
     /// A problem to show the person (missing files, certificate that does not load…).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// The CA certificate can be downloaded (`GET /api/tls/ca.pem`).
+    /// The CA certificate can be downloaded (`GET /api/tls/ca.pem`). It is the one of the saved setting: with `pending`,
+    /// its fingerprint is the one in there.
     pub ca_available: bool,
     /// Plain HTTP beyond this computer: the warning of the Security page.
     pub warning: bool,
