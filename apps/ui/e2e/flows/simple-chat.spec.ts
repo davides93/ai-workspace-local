@@ -163,7 +163,7 @@ test.describe("nothing leads to a hidden section", () => {
     expect(linksOutsideChat(await appLinks(page))).toEqual([]);
 
     await page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: "Altro" }).click();
-    await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Strumenti rapidi" })).toBeVisible();
     expect(linksOutsideChat(await appLinks(page)), "menu").toEqual([]);
     await page.keyboard.press("Escape");
 
@@ -184,8 +184,8 @@ test.describe("nothing leads to a hidden section", () => {
     await expect(sidebar.getByRole("button", { name: "Kill switch" })).toHaveCount(0);
     await expect(sidebar.getByRole("button", { name: "Altro" })).toBeVisible();
     await sidebar.getByRole("button", { name: "Altro" }).click();
-    const menu = page.getByRole("dialog", { name: "Altro" });
-    await expect(menu.locator(".device-chip")).toContainText("Studio-PC");
+    const menu = page.getByRole("dialog", { name: "Strumenti rapidi" });
+    await expect(menu.getByRole("link", { name: "Tutte le impostazioni" })).toBeVisible();
     await expect(menu.getByRole("button", { name: /Kill switch/ })).toBeVisible();
   });
 
@@ -567,7 +567,7 @@ test.describe("proactive assistant in simple chat", () => {
     await openApp(page, "/chat/ses_pdf");
     const sidebar = page.getByRole("complementary", { name: "Sessioni" });
     await sidebar.getByRole("button", { name: "Altro" }).click();
-    const menu = page.getByRole("dialog", { name: "Altro" });
+    const menu = page.getByRole("dialog", { name: "Strumenti rapidi" });
     const group = menu.getByRole("group", { name: "Assistente proattivo" });
     await expect(group.getByRole("button", { name: "Propone", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(menu.getByText(/di 15 min usati oggi/)).toBeVisible();

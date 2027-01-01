@@ -345,6 +345,9 @@ export const securityIt = {
   "security.senza_freni_piu_nessun_contenimento": "«Senza freni» più «Nessun contenimento» non lascia protezioni",
   "security.un_agente_con_entrambe_le":
     "Un agente con entrambe le impostazioni può fare ciò che puoi fare tu, senza chiedere. Solo le regole «Nega» della policy e gli hook di blocco restano in vigore.",
+  "security.computer_agenti_hint":
+    "Controlla se questo computer può ospitare un container separato per gli agenti. Non installa nulla.",
+  "security.controlla_docker": "Controlla Docker",
   "security.non_scade": "Non scade",
   "security.30_giorni": "30 giorni",
   "security.90_giorni": "90 giorni",

@@ -360,6 +360,9 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.senza_freni_piu_nessun_contenimento": "“No brakes” plus “No containment” leaves no protection",
   "security.un_agente_con_entrambe_le":
     "An agent with both settings can do anything you can do, without asking. Only the policy's “Deny” rules and blocking hooks remain in force.",
+  "security.computer_agenti_hint":
+    "Check whether this computer can host a separate container for the agents. It installs nothing.",
+  "security.controlla_docker": "Check Docker",
   "security.non_scade": "Never expires",
   "security.30_giorni": "30 days",
   "security.90_giorni": "90 days",

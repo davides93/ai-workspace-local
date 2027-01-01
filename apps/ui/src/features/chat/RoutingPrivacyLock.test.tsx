@@ -41,7 +41,7 @@ describe("Solo locale derived routing ceiling across MoreSheet, ConversationOpti
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Opzioni della conversazione" })).toBeNull());
 
     // MoreSheet shows routing locked to local-only, hybrid segments disabled, and privacy notice shown.
-    const more = await screen.findByRole("dialog", { name: "Altro" });
+    const more = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
     const routingSection = within(more).getByTestId("more-routing-section");
     const privacyNotice = within(routingSection).getByTestId("more-routing-privacy-notice");
     expect(privacyNotice).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("Solo locale derived routing ceiling across MoreSheet, ConversationOpti
 
     // Close MoreSheet: ChatHeader restores the hybrid routing pill and shows the neutral Hybrid destination badge.
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Altro" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Strumenti rapidi" })).toBeNull());
     expect(await screen.findByTestId("chat-routing-pill")).toBeInTheDocument();
     const updatedMeta = screen.getByRole("list", { name: "Come lavora questa sessione" });
     expect(within(updatedMeta).getByText("Ibrido")).toBeInTheDocument();
