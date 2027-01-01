@@ -1,16 +1,13 @@
 //! SQLite persistence: documents (agents, profiles, workflows, MCP servers, settings), sessions,
 //! messages, run events (replay), audit trail and workflow runs.
 
-use aiw_core::api::{
-    AttachmentUpload, AuditEntry, ChatMessage, Feedback, QueuedAttachmentMeta, QueuedMessage, Session, SessionSearchHit, ThinkingMode,
-    WebSearchMode, WorkflowRun,
-};
+use aiw_core::api::{AuditEntry, ChatMessage, Feedback, Session, SessionSearchHit, WorkflowRun};
 use aiw_core::events::SeqEvent;
 use aiw_core::sealed::{is_sealed, SecretCodec, SecretRead};
 use aiw_core::{Error, Result};
 use aiw_workflow::WorkflowState;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
@@ -55,90 +52,6 @@ pub struct TurnVersionMeta {
     pub version_index: i64,
     pub created_at: String,
     pub content_hash: String,
-}
-
-/// Full internal representation of a queued follow-up message (persisted in SQLite or held in memory for temporary chats).
-#[derive(Debug, Clone, PartialEq)]
-pub struct StoredQueuedMessage {
-    pub id: String,
-    pub session_id: String,
-    pub seq: i64,
-    pub input: String,
-    pub attachments: Vec<AttachmentUpload>,
-    pub attachment_metas: Vec<QueuedAttachmentMeta>,
-    pub knowledge_collections: Vec<String>,
-    pub thinking: Option<ThinkingMode>,
-    pub web_search: Option<WebSearchMode>,
-    pub origin_owner: bool,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-impl StoredQueuedMessage {
-    pub fn to_public(&self) -> QueuedMessage {
-        QueuedMessage {
-            id: self.id.clone(),
-            session_id: self.session_id.clone(),
-            seq: self.seq,
-            input: self.input.clone(),
-            attachments: self.attachment_metas.clone(),
-            knowledge_collections: self.knowledge_collections.clone(),
-            thinking: self.thinking,
-            web_search: self.web_search,
-            created_at: self.created_at.clone(),
-            updated_at: self.updated_at.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct QueuedMessagePayload {
-    input: String,
-    #[serde(default)]
-    attachments: Vec<AttachmentUpload>,
-    #[serde(default)]
-    attachment_metas: Vec<QueuedAttachmentMeta>,
-    #[serde(default)]
-    knowledge_collections: Vec<String>,
-    #[serde(default)]
-    thinking: Option<ThinkingMode>,
-    #[serde(default)]
-    web_search: Option<WebSearchMode>,
-    #[serde(default)]
-    origin_owner: bool,
-}
-
-impl StoredQueuedMessage {
-    fn to_payload_json(&self) -> Result<String> {
-        let payload = QueuedMessagePayload {
-            input: self.input.clone(),
-            attachments: self.attachments.clone(),
-            attachment_metas: self.attachment_metas.clone(),
-            knowledge_collections: self.knowledge_collections.clone(),
-            thinking: self.thinking,
-            web_search: self.web_search,
-            origin_owner: self.origin_owner,
-        };
-        Ok(serde_json::to_string(&payload)?)
-    }
-
-    fn from_row(id: String, session_id: String, seq: i64, payload_json: &str, created_at: String, updated_at: String) -> Result<Self> {
-        let payload: QueuedMessagePayload = serde_json::from_str(payload_json)?;
-        Ok(Self {
-            id,
-            session_id,
-            seq,
-            input: payload.input,
-            attachments: payload.attachments,
-            attachment_metas: payload.attachment_metas,
-            knowledge_collections: payload.knowledge_collections,
-            thinking: payload.thinking,
-            web_search: payload.web_search,
-            origin_owner: payload.origin_owner,
-            created_at,
-            updated_at,
-        })
-    }
 }
 
 const TURN_VERSION_EMPTY_TAG: &[u8] = b"aiw.turn_version.empty.v1";
@@ -244,6 +157,8 @@ pub struct CompareResolution<'a> {
     pub merged_message_id: Option<&'a str>,
     /// Replies kept as versions of the turn, in version order.
     pub archived: &'a [ChatMessage],
+    /// Count-only cloud/privacy audit system messages persisted right before `reply`.
+    pub audit_messages: &'a [ChatMessage],
     /// The reply that joins the history.
     pub reply: &'a ChatMessage,
     pub resolved_at: &'a str,
@@ -371,7 +286,7 @@ fn feedback_row(r: &rusqlite::Row) -> rusqlite::Result<Feedback> {
 /// the latest version and finds its old tables already there.
 ///
 /// A database stamped with a higher number was written by a newer build: it is refused and not touched.
-pub const SCHEMA_VERSION: i64 = 21;
+pub const SCHEMA_VERSION: i64 = 20;
 
 type Step = fn(&Connection) -> Result<()>;
 
@@ -415,9 +330,25 @@ CREATE INDEX IF NOT EXISTS compare_candidates_group
 const CHANNEL_DOC_KINDS_PREDICATE: &str = "kind IN ('channel_conv', 'channel_context') AND json_valid(json)";
 const CHANNEL_SESSION_ID_EXPR: &str = "CASE WHEN json_valid(json) THEN json_extract(json, '$.session_id') END";
 
+/// Answers the retention questions about the stored `/v1/responses` without reading their JSON. It is no step of the schema:
+/// it is derived data, created at the start if missing, and an older build ignores it.
+const OAI_RESPONSE_INDEX: &str = "CREATE INDEX IF NOT EXISTS documents_oai_response
+    ON documents(kind, json_extract(json, '$.created_at'), id, json_extract(json, '$.owner'), length(CAST(json AS BLOB)))
+    WHERE kind = 'oai_response'";
+const OAI_RESPONSE_METAS: &str = "SELECT id, json_extract(json, '$.owner'), json_extract(json, '$.created_at'), length(CAST(json AS BLOB))
+     FROM documents INDEXED BY documents_oai_response WHERE kind = 'oai_response' ORDER BY json_extract(json, '$.created_at') DESC, id DESC";
+
+/// What retention needs to know of a stored response.
+pub(crate) struct OaiResponseMeta {
+    pub id: String,
+    pub owner: String,
+    pub created_at: i64,
+    pub bytes: u64,
+}
+
 /// The schema steps in order: `(version, what it adds, how)`. A step runs when the database is below its version.
 /// The history is in `git log -p -- crates/aiw-engine/src/store*`; `migration_tests` rebuilds each stage from it.
-const MIGRATIONS: [(i64, &str, Step); 21] = [
+const MIGRATIONS: [(i64, &str, Step); 20] = [
     (1, "tabelle di base: documenti, sessioni, messaggi, eventi, run, audit, workflow", migrate_v1),
     (2, "workflow durevoli, feedback, valutazioni e task A2A", migrate_v2),
     (3, "addestramento e router a bandit", migrate_v3),
@@ -441,7 +372,6 @@ const MIGRATIONS: [(i64, &str, Step); 21] = [
     (18, "hash del contenuto e indice di deduplicazione per turn_versions", migrate_v18),
     (19, "parametri RAG per raccolta (chunk_size, chunk_overlap, top_k, min_similarity)", kb::migrate_rag_settings),
     (20, "convergenza degli schemi v16 e indici su documents(id, kind) e session_id dei canali", migrate_v20),
-    (21, "coda dei messaggi per sessione (queued_messages)", migrate_v21),
 ];
 
 fn migrate_v1(conn: &Connection) -> Result<()> {
@@ -778,21 +708,6 @@ fn migrate_v20(conn: &Connection) -> Result<()> {
     conn.execute_batch(&sql).map_err(db)
 }
 
-fn migrate_v21(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS queued_messages (
-            id TEXT PRIMARY KEY,
-            session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-            seq INTEGER NOT NULL,
-            payload_json TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-         );
-         CREATE INDEX IF NOT EXISTS queued_messages_session_seq ON queued_messages(session_id, seq);",
-    )
-    .map_err(db)
-}
-
 fn text_col(r: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<Option<String>> {
     match r.get_ref(idx)? {
         rusqlite::types::ValueRef::Text(bytes) => Ok(std::str::from_utf8(bytes).ok().map(str::to_owned)),
@@ -921,6 +836,7 @@ impl Store {
         let fts = memory::has_fts(&conn)?;
         let kb_fts = kb::start(&conn)?;
         let msg_fts = has_messages_fts(&conn)?;
+        conn.execute_batch(OAI_RESPONSE_INDEX).map_err(db)?;
         Ok(Self {
             conn: Mutex::new(conn),
             fts,
@@ -1323,6 +1239,24 @@ impl Store {
         Ok(deleted)
     }
 
+    /// The metadata of every stored `/v1/responses` record, newest first.
+    pub(crate) fn oai_response_metas(&self) -> Result<Vec<OaiResponseMeta>> {
+        self.count_query();
+        let c = self.conn.lock().unwrap();
+        let mut st = c.prepare_cached(OAI_RESPONSE_METAS).map_err(db)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(OaiResponseMeta {
+                    id: r.get(0)?,
+                    owner: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    created_at: r.get::<_, Option<i64>>(2)?.unwrap_or_default(),
+                    bytes: r.get::<_, i64>(3)? as u64,
+                })
+            })
+            .map_err(db)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(db)
+    }
+
     /// Writes a document only if there is none of that kind and id yet; says whether it did. Two processes starting together
     /// race on this (see the vault): the loser reads what the winner wrote.
     pub(crate) fn insert_doc_if_absent<T: Serialize>(&self, kind: &str, id: &str, v: &T) -> Result<bool> {
@@ -1454,7 +1388,6 @@ impl Store {
         run_events: &HashMap<String, Vec<SeqEvent>>,
         feedback: &[Feedback],
         turn_versions: &[TurnVersionRow],
-        queued_messages: &[StoredQueuedMessage],
     ) -> Result<()> {
         let kind = if s.kind.trim().is_empty() { "user" } else { s.kind.as_str() };
         let mut c = self.conn.lock().unwrap();
@@ -1599,181 +1532,7 @@ impl Store {
             )
             .map_err(db)?;
         }
-        for qm in queued_messages {
-            let payload_json = qm.to_payload_json()?;
-            tx.execute(
-                "INSERT OR REPLACE INTO queued_messages(id, session_id, seq, payload_json, created_at, updated_at)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![&qm.id, &s.id, qm.seq, payload_json, &qm.created_at, &qm.updated_at],
-            )
-            .map_err(db)?;
-        }
         tx.commit().map_err(db)
-    }
-
-    /// Lists all queued messages for a saved session in FIFO (`seq ASC`) order.
-    pub fn list_queued_messages(&self, session_id: &str) -> Result<Vec<StoredQueuedMessage>> {
-        let c = self.conn.lock().unwrap();
-        let mut st = c
-            .prepare(
-                "SELECT id, session_id, seq, payload_json, created_at, updated_at
-                 FROM queued_messages WHERE session_id = ?1 ORDER BY seq ASC",
-            )
-            .map_err(db)?;
-        let rows = st
-            .query_map(params![session_id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, i64>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                ))
-            })
-            .map_err(db)?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, sid, seq, payload_json, created_at, updated_at) = row.map_err(db)?;
-            out.push(StoredQueuedMessage::from_row(id, sid, seq, &payload_json, created_at, updated_at)?);
-        }
-        Ok(out)
-    }
-
-    /// Fetches a single queued message for a saved session.
-    pub fn get_queued_message(&self, session_id: &str, id: &str) -> Result<Option<StoredQueuedMessage>> {
-        let c = self.conn.lock().unwrap();
-        let row = c
-            .query_row(
-                "SELECT id, session_id, seq, payload_json, created_at, updated_at
-                 FROM queued_messages WHERE session_id = ?1 AND id = ?2",
-                params![session_id, id],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(db)?;
-        match row {
-            Some((id, sid, seq, payload_json, created_at, updated_at)) => {
-                Ok(Some(StoredQueuedMessage::from_row(id, sid, seq, &payload_json, created_at, updated_at)?))
-            }
-            None => Ok(None),
-        }
-    }
-
-    /// Appends a queued message to a saved session with the next FIFO sequence number.
-    pub fn enqueue_message(&self, mut item: StoredQueuedMessage) -> Result<StoredQueuedMessage> {
-        let mut c = self.conn.lock().unwrap();
-        let tx = c.transaction().map_err(db)?;
-        let next_seq: i64 = tx
-            .query_row("SELECT COALESCE(MAX(seq), 0) + 1 FROM queued_messages WHERE session_id = ?1", params![&item.session_id], |r| {
-                r.get(0)
-            })
-            .map_err(db)?;
-        item.seq = next_seq;
-        let payload_json = item.to_payload_json()?;
-        tx.execute(
-            "INSERT INTO queued_messages(id, session_id, seq, payload_json, created_at, updated_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![&item.id, &item.session_id, item.seq, payload_json, &item.created_at, &item.updated_at],
-        )
-        .map_err(db)?;
-        tx.commit().map_err(db)?;
-        Ok(item)
-    }
-
-    /// Replaces the payload and `updated_at` timestamp of an existing queued message.
-    pub fn update_queued_message(&self, item: &StoredQueuedMessage) -> Result<bool> {
-        let payload_json = item.to_payload_json()?;
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
-            .execute(
-                "UPDATE queued_messages SET payload_json = ?3, updated_at = ?4 WHERE session_id = ?1 AND id = ?2",
-                params![&item.session_id, &item.id, payload_json, &item.updated_at],
-            )
-            .map_err(db)?;
-        Ok(n > 0)
-    }
-
-    /// Removes a queued message from a saved session. Returns `true` if a row was deleted.
-    pub fn delete_queued_message(&self, session_id: &str, id: &str) -> Result<bool> {
-        let n = self
-            .conn
-            .lock()
-            .unwrap()
-            .execute("DELETE FROM queued_messages WHERE session_id = ?1 AND id = ?2", params![session_id, id])
-            .map_err(db)?;
-        Ok(n > 0)
-    }
-
-    /// Atomically pops the head (lowest `seq`) queued message for a saved session.
-    pub fn take_head_queued_message(&self, session_id: &str) -> Result<Option<StoredQueuedMessage>> {
-        let mut c = self.conn.lock().unwrap();
-        let tx = c.transaction().map_err(db)?;
-        let row = tx
-            .query_row(
-                "SELECT id, session_id, seq, payload_json, created_at, updated_at
-                 FROM queued_messages WHERE session_id = ?1 ORDER BY seq ASC LIMIT 1",
-                params![session_id],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(db)?;
-        let Some((id, sid, seq, payload_json, created_at, updated_at)) = row else {
-            return Ok(None);
-        };
-        tx.execute("DELETE FROM queued_messages WHERE session_id = ?1 AND id = ?2", params![session_id, &id]).map_err(db)?;
-        tx.commit().map_err(db)?;
-        Ok(Some(StoredQueuedMessage::from_row(id, sid, seq, &payload_json, created_at, updated_at)?))
-    }
-
-    /// Atomically pops a specific queued message by ID for a saved session.
-    pub fn take_queued_message_by_id(&self, session_id: &str, id: &str) -> Result<Option<StoredQueuedMessage>> {
-        let mut c = self.conn.lock().unwrap();
-        let tx = c.transaction().map_err(db)?;
-        let row = tx
-            .query_row(
-                "SELECT id, session_id, seq, payload_json, created_at, updated_at
-                 FROM queued_messages WHERE session_id = ?1 AND id = ?2",
-                params![session_id, id],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                        r.get::<_, String>(5)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(db)?;
-        let Some((id, sid, seq, payload_json, created_at, updated_at)) = row else {
-            return Ok(None);
-        };
-        tx.execute("DELETE FROM queued_messages WHERE session_id = ?1 AND id = ?2", params![session_id, &id]).map_err(db)?;
-        tx.commit().map_err(db)?;
-        Ok(Some(StoredQueuedMessage::from_row(id, sid, seq, &payload_json, created_at, updated_at)?))
     }
     /// Changes only the title: renaming is not activity, so `updated_at` (the sort key) stays.
     pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
@@ -2750,9 +2509,18 @@ impl Store {
         for archived in r.archived {
             insert_turn_version(&tx, r.session_id, r.anchor_message_id, &[anchor.clone(), archived.clone()])?;
         }
+        let mut next_seq = last_seq + 1;
+        for audit_msg in r.audit_messages {
+            tx.execute(
+                "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
+                params![audit_msg.id, r.session_id, next_seq, serde_json::to_string(audit_msg)?],
+            )
+            .map_err(db)?;
+            next_seq += 1;
+        }
         tx.execute(
             "INSERT INTO messages(id,session_id,seq,json) VALUES(?1,?2,?3,?4)",
-            params![r.reply.id, r.session_id, last_seq + 1, serde_json::to_string(r.reply)?],
+            params![r.reply.id, r.session_id, next_seq, serde_json::to_string(r.reply)?],
         )
         .map_err(db)?;
         tx.execute(
@@ -3137,11 +2905,14 @@ impl Store {
     }
     /// Runs still marked `running` when the process starts were interrupted by a crash or a kill:
     /// mark them failed (and the sessions that were running them), so nothing waits forever.
+    /// A comparison of models ends the same way; the answers it already had stay there to be chosen.
     pub fn fail_interrupted_runs(&self) -> Result<usize> {
         let c = self.conn.lock().unwrap();
-        let n = c
-            .execute("UPDATE runs SET status='failed', finished_at=?1 WHERE status='running'", params![aiw_core::now_rfc3339()])
+        let now = aiw_core::now_rfc3339();
+        c.execute("UPDATE compare_candidates SET status='failed', finished_at=?1 WHERE status IN ('running','queued')", params![now])
             .map_err(db)?;
+        c.execute("UPDATE compare_groups SET status='completed' WHERE status='running'", []).map_err(db)?;
+        let n = c.execute("UPDATE runs SET status='failed', finished_at=?1 WHERE status='running'", params![now]).map_err(db)?;
         Ok(n)
     }
     /// The top-level runs of a session, oldest first.
@@ -3461,6 +3232,21 @@ impl Store {
 mod tests {
     use super::*;
     use aiw_core::events::{AgEvent, TimedEvent};
+
+    #[test]
+    fn retention_of_stored_responses_reads_only_the_index() {
+        let s = Store::in_memory().unwrap();
+        let doc = serde_json::json!({"id": "r", "owner": "tok_a", "created_at": 7, "text": "è"});
+        s.put_doc("oai_response", "r", &doc).unwrap();
+        s.put_doc("agent", "a", &doc).unwrap();
+        let metas = s.oai_response_metas().unwrap();
+        assert_eq!(metas.len(), 1);
+        let m = &metas[0];
+        assert_eq!((m.id.as_str(), m.owner.as_str(), m.created_at, m.bytes), ("r", "tok_a", 7, doc.to_string().len() as u64));
+        let c = s.conn.lock().unwrap();
+        let plan: String = c.query_row(&format!("EXPLAIN QUERY PLAN {OAI_RESPONSE_METAS}"), [], |r| r.get(3)).unwrap();
+        assert!(plan.contains("COVERING INDEX documents_oai_response"), "{plan}");
+    }
 
     #[test]
     fn roundtrips_everything() {

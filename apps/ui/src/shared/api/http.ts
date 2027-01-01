@@ -56,13 +56,14 @@ import type {
   EmailDraftCreate,
   EmailDraftPatch,
   EmailDraftSend,
-  EnqueueMessageBody,
   EvalComparison,
   EvalReport,
   EvalRunRequest,
   EvalSuite,
   Feedback,
   FoldersInfo,
+  GatewayLogEntry,
+  GatewayLogSnapshot,
   HarnessOrigin,
   HarnessRefInfo,
   HarnessSummary,
@@ -115,7 +116,6 @@ import type {
   PullRequest,
   Question,
   QuestionReply,
-  QueuedMessage,
   Recommendations,
   RemoteAgent,
   RemoteModelDetail,
@@ -154,7 +154,6 @@ import type {
   TrainJobRequest,
   Transcript,
   TurnVersionsResponse,
-  UpdateQueuedMessageBody,
   UpdateStatus,
   VoiceStatus,
   WebSearchMode,
@@ -181,6 +180,8 @@ export class ApiError extends Error {
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const LONG_TIMEOUT_MS = 60_000;
+/** A request that lasts as long as a model's answer and may also wait for the user to approve a remote model. */
+export const MODEL_TIMEOUT_MS = 30 * 60_000;
 
 export class RequestTimeoutError extends Error {
   constructor(message = t("common.error_timeout")) {
@@ -554,7 +555,14 @@ export class HttpTransport implements Transport {
       candidate_id: candidateId,
     });
   mergeCompareResponses = (sessionId: string, groupId: string) =>
-    this.req<CompareResolveResponse>("POST", `/sessions/${enc(sessionId)}/compare/${enc(groupId)}/merge`, {});
+    this.req<CompareResolveResponse>(
+      "POST",
+      `/sessions/${enc(sessionId)}/compare/${enc(groupId)}/merge`,
+      {},
+      {
+        timeoutMs: MODEL_TIMEOUT_MS,
+      },
+    );
   activateMessageVersion = (sessionId: string, messageId: string, versionId: string) =>
     this.req<TurnVersionsResponse>(
       "POST",
@@ -598,15 +606,6 @@ export class HttpTransport implements Transport {
   sessionImages = (sessionId: string) => this.req<SessionImage[]>("GET", `/sessions/${enc(sessionId)}/images`);
   activeRun = async (sessionId: string) =>
     (await this.req<{ run_id: string | null }>("GET", `/sessions/${enc(sessionId)}/active-run`)).run_id;
-  sessionQueue = (sessionId: string) => this.req<QueuedMessage[]>("GET", `/sessions/${enc(sessionId)}/queue`);
-  enqueueMessage = (sessionId: string, body: EnqueueMessageBody) =>
-    this.req<QueuedMessage>("POST", `/sessions/${enc(sessionId)}/queue`, body);
-  updateQueuedMessage = (sessionId: string, itemId: string, body: UpdateQueuedMessageBody) =>
-    this.req<QueuedMessage>("PATCH", `/sessions/${enc(sessionId)}/queue/${enc(itemId)}`, body);
-  deleteQueuedMessage = (sessionId: string, itemId: string) =>
-    this.req<void>("DELETE", `/sessions/${enc(sessionId)}/queue/${enc(itemId)}`);
-  sendQueuedMessageNow = (sessionId: string, itemId: string) =>
-    this.req<{ run_id: string }>("POST", `/sessions/${enc(sessionId)}/queue/${enc(itemId)}/send-now`);
   runEvents = async (runId: string) =>
     (await this.req<{ seq: number; event: AgEvent }[]>("GET", `/runs/${enc(runId)}/events.json`)).map((e) => e.event);
   approvals = () => this.req<ApprovalRequest[]>("GET", "/approvals");
@@ -1050,6 +1049,107 @@ export class HttpTransport implements Transport {
   setConfig = (layer: "global" | "device" | "workspace", key: string, value: unknown) =>
     this.req<ConfigView>("PUT", "/config", { layer, key, value });
   audit = () => this.req<AuditEntry[]>("GET", "/audit");
+
+  gatewayLogs = () => this.req<GatewayLogSnapshot>("GET", "/gateway/logs");
+  clearGatewayLogs = () => this.req<{ cleared: number }>("DELETE", "/gateway/logs");
+  setGatewayLogCapture = (enabled: boolean) =>
+    this.req<{ capture_payloads: boolean }>("PUT", "/gateway/logs/capture", { enabled });
+
+  /**
+   * Opens a native `EventSource` to `/api/gateway/logs/stream` for live `/v1/*` gateway request logs.
+   * Reconnects with exponential backoff on transient failures; stops permanently on 403/404/405/501.
+   */
+  subscribeGatewayLogs(
+    onEntry: (entry: GatewayLogEntry) => void,
+    onStatus?: (connected: boolean) => void,
+    onLagged?: () => void,
+  ): () => void {
+    if (typeof EventSource === "undefined") {
+      onStatus?.(false);
+      return () => {};
+    }
+    let es: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let closed = false;
+    let everOpened = false;
+    let attempt = 0;
+
+    const scheduleReconnect = () => {
+      if (closed) return;
+      const delay = Math.min(30_000, 1_000 * 2 ** Math.min(attempt, 5));
+      attempt++;
+      timer = setTimeout(connect, delay);
+    };
+
+    const connect = () => {
+      if (closed) return;
+      const q = queryString({ token: this.token });
+      const url = `${this.base}/api/gateway/logs/stream${q}`;
+      es = new EventSource(url);
+      es.onopen = () => {
+        if (closed) return;
+        everOpened = true;
+        const again = attempt > 0;
+        attempt = 0;
+        onStatus?.(true);
+        // What happened while it was down was never sent here.
+        if (again) onLagged?.();
+      };
+      const handleFrame = (m: MessageEvent) => {
+        if (closed) return;
+        let entry: GatewayLogEntry;
+        try {
+          entry = JSON.parse(String(m.data)) as GatewayLogEntry;
+        } catch {
+          return;
+        }
+        if (entry && typeof entry.id === "string") onEntry(entry);
+      };
+      es.onmessage = handleFrame;
+      es.addEventListener("gateway_log", handleFrame as EventListener);
+      es.addEventListener("lagged", () => {
+        if (!closed) onLagged?.();
+      });
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        onStatus?.(false);
+        if (closed) return;
+        if (!everOpened && typeof fetch === "function") {
+          const headers: Record<string, string> = {};
+          if (this.token) headers.Authorization = `Bearer ${this.token}`;
+          void fetch(url, { method: "HEAD", headers })
+            .then((res) => {
+              if (closed) return;
+              if (
+                res.status === 401 ||
+                res.status === 403 ||
+                res.status === 404 ||
+                res.status === 405 ||
+                res.status === 501
+              ) {
+                closed = true;
+                onStatus?.(false);
+                return;
+              }
+              scheduleReconnect();
+            })
+            .catch(() => scheduleReconnect());
+          return;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (timer) clearTimeout(timer);
+      es?.close();
+      es = null;
+      onStatus?.(false);
+    };
+  }
 
   /** Exchanges the 6-digit pairing code shown on the host device for the API token. */
   async pair(code: string): Promise<void> {

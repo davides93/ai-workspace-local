@@ -60,7 +60,6 @@ import { useConfig } from "../settings/api";
 import {
   cloudMaskingMode,
   cloudPrivacySummary,
-  configuredRemoteRuntimes,
   isExternalRuntime,
   isLocalOnly,
   isMaskingActiveForRuntime,
@@ -109,6 +108,7 @@ import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
 import { toUploads } from "./model/pending";
 import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
+import { resolveSecretWarningState } from "./model/secretWarning";
 import { resolveOpenSession } from "./model/sessions";
 import { forgetThinkingChoice, setThinkingChoice } from "./model/thinkingChoice";
 import { forgetWebSearchChoice, getWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
@@ -411,6 +411,7 @@ export function ChatView() {
   const [seedTick, setSeedTick] = useState(0);
   const [showSessions, setShowSessions] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [optionsSection, setOptionsSection] = useState<"technical" | undefined>(undefined);
   const [focusModelTick, setFocusModelTick] = useState(0);
   const [compareProfileIds, setCompareProfileIds] = useState<string[]>([]);
   const compactSessions = useMediaQuery(COMPACT_SESSIONS_QUERY);
@@ -866,7 +867,6 @@ export function ChatView() {
     compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
-    enqueueConv: conv.enqueue,
     sendCompare: conv.sendCompare,
     compareProfileIds,
     primaryProfileId,
@@ -892,7 +892,6 @@ export function ChatView() {
     compareRunning: conv.compareRunning,
     hasOpenPrompt: conv.hasOpenPrompt,
     sendConv: conv.send,
-    enqueueConv: conv.enqueue,
     sendCompare: conv.sendCompare,
     compareProfileIds,
     primaryProfileId,
@@ -1040,34 +1039,6 @@ export function ChatView() {
       return;
     }
     void sendConv(rawText, restore, files, pickedIds);
-  }, []);
-
-  const queueMessage = useCallback((submittedText?: string) => {
-    const {
-      draftKey: curDraftKey,
-      attachments: curAttachments,
-      openId: curOpenId,
-      lazySending: curLazySending,
-      running: curRunning,
-      compareRunning: curCompareRunning,
-      hasOpenPrompt: curHasOpenPrompt,
-      enqueueConv,
-      selectedCollections: curSelectedCollections,
-    } = latestSendRef.current;
-    const curInput = submittedText ?? getDraft(curDraftKey);
-    const rawText = curInput.trim();
-    const files = curAttachments.files;
-    if ((!rawText && files.length === 0) || !curOpenId || curLazySending || curCompareRunning) return;
-    if (!curRunning || curHasOpenPrompt) return;
-    const pickedIds = curSelectedCollections.map((c) => c.id);
-    setDraft(curDraftKey, "");
-    curAttachments.clear();
-    setSelectedCollectionIds([]);
-    setKnowledgePickerOpen(false);
-    const restore = () => giveBack(curDraftKey, { text: rawText, files, collections: pickedIds });
-    void enqueueConv(rawText, restore, files, pickedIds).then((queued) => {
-      if (queued) setAnnounce(tr("chat.coda_messaggio_aggiunto", { n: queued.seq }));
-    });
   }, []);
 
   const sendInNewBranch = useCallback((submittedText?: string) => {
@@ -1245,6 +1216,12 @@ export function ChatView() {
   const closeSessionsDrawer = useCallback(() => setShowSessions(false), []);
   const refetchModels = models.refetch;
   const openOptionsDialog = useCallback(() => {
+    setOptionsSection(undefined);
+    setShowOptions(true);
+    void refetchModels();
+  }, [refetchModels]);
+  const openTechnicalOptionsDialog = useCallback(() => {
+    setOptionsSection("technical");
     setShowOptions(true);
     void refetchModels();
   }, [refetchModels]);
@@ -1379,7 +1356,7 @@ export function ChatView() {
   const onSwitchVersion = useMemo(
     () =>
       openId && !isTemporary
-        ? (messageId: string, versionId: string) => void conv.switchVersion(messageId, versionId)
+        ? (messageId: string, versionId: string) => conv.switchVersion(messageId, versionId)
         : undefined,
     [openId, isTemporary, conv.switchVersion],
   );
@@ -1485,12 +1462,27 @@ export function ChatView() {
     runtimeActionMutate({ runtime: activeRuntime, action: "unload" });
   }, [activeRuntime, runtimeActionMutate]);
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
-  const hybridMaskingActive = (() => {
-    const remotes = configuredRemoteRuntimes(runtimes.data);
-    if (remotes.length > 0) return remotes.every((r) => isMaskingActiveForRuntime(r, config.data?.effective));
-    return cloudMaskingMode(config.data?.effective) !== "off";
-  })();
-  const secretMaskingActive = routing === "cloud" ? cloudMasked : routing === "hybrid" ? hybridMaskingActive : false;
+  const secretWarningState = useMemo(
+    () =>
+      resolveSecretWarningState({
+        primaryProfile: profile,
+        activeRuntime,
+        compareProfileIds,
+        profiles: profiles.data,
+        runtimes: runtimes.data,
+        effectiveChatRouting,
+        effectiveConfig: config.data?.effective,
+      }),
+    [
+      profile,
+      activeRuntime,
+      compareProfileIds,
+      profiles.data,
+      runtimes.data,
+      effectiveChatRouting,
+      config.data?.effective,
+    ],
+  );
   const composerRuntimeId = conv.runState.runtime ?? profile?.runtime_id;
   const composerModel = conv.runState.model ?? profile?.model;
   const headerRoutingMode = useMemo(
@@ -1579,53 +1571,6 @@ export function ChatView() {
     }),
     [webSearch, setWebSearch, webSearchLocked, webSearchDisabledReason],
   );
-  const handleSendQueuedNow = useCallback(
-    (id: string) => {
-      log.current?.scrollToBottom();
-      void conv.sendQueuedNow(id).then((ok) => {
-        if (ok) setAnnounce(tr("chat.coda_messaggio_avviato"));
-      });
-    },
-    [conv.sendQueuedNow],
-  );
-  const handleEditQueued = useCallback(
-    async (id: string, input: string) => {
-      const ok = await conv.updateQueued(id, input);
-      if (ok) setAnnounce(tr("chat.coda_messaggio_aggiornato"));
-      return ok;
-    },
-    [conv.updateQueued],
-  );
-  const handleDeleteQueued = useCallback(
-    (id: string) => {
-      void conv.deleteQueued(id).then((ok) => {
-        if (ok) setAnnounce(tr("chat.coda_messaggio_eliminato"));
-      });
-    },
-    [conv.deleteQueued],
-  );
-  const composerQueue = useMemo(
-    () =>
-      openId && conv.queuedMessages.length > 0
-        ? {
-            items: conv.queuedMessages,
-            ephemeral: isTemporary,
-            busyId: conv.queueBusyId,
-            onSendNow: handleSendQueuedNow,
-            onEdit: handleEditQueued,
-            onDelete: handleDeleteQueued,
-          }
-        : undefined,
-    [
-      openId,
-      conv.queuedMessages,
-      isTemporary,
-      conv.queueBusyId,
-      handleSendQueuedNow,
-      handleEditQueued,
-      handleDeleteQueued,
-    ],
-  );
   const anyRunning = conv.running || conv.compareRunning;
   const headerCompare = useMemo(
     () =>
@@ -1702,6 +1647,7 @@ export function ChatView() {
               compare={headerCompare}
               onOpenMenu={simple ? openMenu : undefined}
               onOpenOptions={simple ? openOptionsDialog : undefined}
+              onOpenStructuredOutput={simple ? openTechnicalOptionsDialog : undefined}
               onOpenModelControls={!simple ? openModelControls : undefined}
               sessionsButton={headerSessionsButton}
               inspectorOpen={inspectorVisible}
@@ -1813,9 +1759,9 @@ export function ChatView() {
             would ask for something it cannot do); the warning is shown anyway. */}
             <SecretWarning
               draftKey={draftKey}
-              remote={routing === "cloud"}
-              hybrid={routing === "hybrid"}
-              maskingActive={secretMaskingActive}
+              remote={secretWarningState.remote}
+              hybrid={secretWarningState.hybrid}
+              maskingActive={secretWarningState.maskingActive}
               onAskProtectedField={canRequestSecret(agent) ? askProtectedField : undefined}
             />
             {openId && !isTemporary && active?.topic_suggestion && (
@@ -1858,10 +1804,8 @@ export function ChatView() {
             <Composer
               attachments={composerAttachments}
               knowledge={composerKnowledge}
-              queue={composerQueue}
               draftKey={draftKey}
               onSend={send}
-              onQueue={openId && conv.running && !conv.hasOpenPrompt && !conv.compareRunning ? queueMessage : undefined}
               onBranchSend={!simple && openId && !isTemporary ? sendInNewBranch : undefined}
               onStop={conv.compareRunning ? conv.stopAllCompares : conv.stop}
               running={anyRunning}
@@ -2010,9 +1954,13 @@ export function ChatView() {
               }}
               running={conv.running || lazySending}
               preparingChat={lazySending}
+              initialSection={optionsSection}
               onPatchSession={openId ? handlePatchSession : undefined}
               onDeleted={onDeleted}
-              onClose={() => setShowOptions(false)}
+              onClose={() => {
+                setShowOptions(false);
+                setOptionsSection(undefined);
+              }}
             />
           )}
           {simple && showLessons && (

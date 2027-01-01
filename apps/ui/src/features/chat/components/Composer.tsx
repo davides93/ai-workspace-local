@@ -24,7 +24,6 @@ import { useDraft } from "../useLayout";
 import type { VoiceController } from "../useVoice";
 import { PendingAttachments } from "./Attachments";
 import { PROMPTS_PANEL_ID } from "./PromptLibraryDrawer";
-import { QueuedMessagesTray, type QueuedMessagesTrayProps } from "./QueuedMessagesTray";
 import { SlashCommandPopover, type SlashPromptItem, slashOptionId } from "./SlashCommandPopover";
 import { VoiceBar } from "./VoiceBar";
 
@@ -45,7 +44,6 @@ export const Composer = memo(function Composer({
   value: valueProp,
   onChange: onChangeProp,
   onSend,
-  onQueue,
   onBranchSend,
   onStop,
   running,
@@ -64,7 +62,6 @@ export const Composer = memo(function Composer({
   webSearch,
   attachments,
   knowledge,
-  queue,
   onMcpPrompt,
   onOpenPrompts,
   promptsOpen = false,
@@ -77,8 +74,6 @@ export const Composer = memo(function Composer({
   value?: string;
   onChange?: (v: string) => void;
   onSend: (text: string) => void;
-  /** Enqueues the current draft in the session's FIFO queue while a run is active. */
-  onQueue?: (text: string) => void;
   /** Sends the current draft in a new linked child branch without stopping an active run. */
   onBranchSend?: (text: string) => void;
   onStop: () => void;
@@ -131,8 +126,6 @@ export const Composer = memo(function Composer({
     pickerOpen?: boolean;
     onPickerOpenChange?: (open: boolean) => void;
   };
-  /** Docked per-session FIFO queue tray shown directly above the composer box when items are queued. */
-  queue?: Omit<QueuedMessagesTrayProps, "fallbackRef">;
   /** Opens the «Prompt MCP» picker (developer mode, when a connected server has prompts). */
   onMcpPrompt?: () => void;
   /** Opens the saved Prompt Library drawer/panel. */
@@ -370,7 +363,6 @@ export const Composer = memo(function Composer({
   const hasFiles = (attachments?.items.length ?? 0) > 0;
   const hasPayload = value.trim() !== "" || hasFiles;
   const canSend = !disabled && (!running || waitingPrompt) && hasPayload;
-  const canQueue = !disabled && running && !waitingPrompt && !!onQueue && hasPayload;
   const canBranchSend = !disabled && !!onBranchSend && running && !waitingPrompt && hasPayload;
 
   const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
@@ -434,7 +426,6 @@ export const Composer = memo(function Composer({
           onStop={voice.stopConvo}
         />
       )}
-      {queue && queue.items.length > 0 && <QueuedMessagesTray {...queue} fallbackRef={ref} />}
       <div
         className="ws-composer-anchor"
         onBlur={(e) => {
@@ -566,6 +557,7 @@ export const Composer = memo(function Composer({
           )}
           {webSearch &&
             (() => {
+              const effectiveMode = webSearch.disabled ? "off" : webSearch.value;
               const searchDisabled = disabled || webSearch.disabled === true;
               const isOn = !webSearch.disabled && webSearch.value === "on";
               const isOff = !webSearch.disabled && webSearch.value === "off";
@@ -580,8 +572,7 @@ export const Composer = memo(function Composer({
                 <IconButton
                   icon="globe"
                   className={`ws-attach ws-web-search-btn${isOn ? " is-on" : ""}${isOff ? " is-off" : ""}`}
-                  aria-label={t("chat.ricerca_web")}
-                  aria-pressed={isOn}
+                  aria-label={`${t("chat.ricerca_web")}: ${WEB_SEARCH_LABEL[effectiveMode]}`}
                   title={title}
                   disabled={searchDisabled}
                   onClick={() => webSearch.onChange(webSearch.value === "on" ? "auto" : "on")}
@@ -693,9 +684,6 @@ export const Composer = memo(function Composer({
                 if (canSend) {
                   if (kbOpen) setKbOpen(false);
                   onSend(value);
-                } else if (canQueue) {
-                  if (kbOpen) setKbOpen(false);
-                  onQueue?.(value);
                 }
               } else if (e.key === "Escape" && running && !converse) {
                 e.preventDefault();
@@ -787,17 +775,6 @@ export const Composer = memo(function Composer({
           {running && (
             <Button variant="danger" icon="stop" onClick={onStop} aria-keyshortcuts="Escape">
               {t("chat.ferma")}
-            </Button>
-          )}
-          {running && !waitingPrompt && onQueue && (
-            <Button
-              variant="primary"
-              icon="send"
-              className="ws-queue-send"
-              onClick={() => onQueue(value)}
-              disabled={!canQueue}
-            >
-              {t("chat.accoda")}
             </Button>
           )}
           {(!running || waitingPrompt) && (
@@ -1023,25 +1000,7 @@ export const Composer = memo(function Composer({
           ))}
         <span id={hintId} className={simple ? "sr-only" : "ws-composer-hint"}>
           {running ? (
-            !waitingPrompt && onQueue ? (
-              onBranchSend ? (
-                <>
-                  {trNode("chat.risposta_in_corso_coda_branch", {
-                    kbd: <kbd>{tr("chat.invio")}</kbd>,
-                    kbd2: <kbd>{tr("chat.ctrl")}</kbd>,
-                    kbd3: <kbd>{tr("chat.invio")}</kbd>,
-                    kbd4: <kbd>{tr("chat.esc")}</kbd>,
-                  })}
-                </>
-              ) : (
-                <>
-                  {trNode("chat.risposta_in_corso_coda", {
-                    kbd: <kbd>{tr("chat.invio")}</kbd>,
-                    kbd2: <kbd>{tr("chat.esc")}</kbd>,
-                  })}
-                </>
-              )
-            ) : !waitingPrompt && onBranchSend ? (
+            !waitingPrompt && onBranchSend ? (
               <>
                 {trNode("chat.risposta_in_corso_branch", {
                   kbd: <kbd>{tr("chat.esc")}</kbd>,
