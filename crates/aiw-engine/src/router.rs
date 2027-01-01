@@ -1846,12 +1846,6 @@ impl crate::Engine {
                 if cancel.as_ref().is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
                     return Err(Error::Cancelled);
                 }
-                if let Some(sid) = session_id.as_deref() {
-                    if engine.session_allow(sid).lock().unwrap().contains("cloud_image_consent") {
-                        let decisions = consent_req.image_fingerprints.into_iter().map(|fp| (fp, true)).collect();
-                        return Ok(decisions);
-                    }
-                }
                 let cache_scope = session_id.clone().unwrap_or_else(|| rid.clone());
                 let cache = engine.session_image_consent(&cache_scope);
                 let mut decisions = std::collections::HashMap::with_capacity(consent_req.image_fingerprints.len());

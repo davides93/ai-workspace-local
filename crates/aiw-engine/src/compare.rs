@@ -632,7 +632,23 @@ impl Engine {
     /// Synthesizes one combined assistant reply from the completed compare candidates using the
     /// session's active profile, promotes it into linear history, and archives all sibling replies
     /// into inspectable `turn_versions`.
+    ///
+    /// The work has its own task: it may wait for the user to approve a remote model, and a caller that stops
+    /// waiting (a request timeout, a closed page) must not leave the run half done.
     pub async fn merge_compare_responses(&self, session_id: &str, group_id: &str) -> Result<CompareResolveResponse> {
+        let merge_run_id = new_id("run");
+        let (engine, sid, gid, rid) = (self.clone(), session_id.to_string(), group_id.to_string(), merge_run_id.clone());
+        let merge = tokio::spawn(async move { engine.run_compare_merge(&sid, &gid, rid).await });
+        match merge.await {
+            Ok(res) => res,
+            Err(e) => {
+                let _ = self.0.store.finish_run(&merge_run_id, "failed");
+                Err(Error::other(e))
+            }
+        }
+    }
+
+    async fn run_compare_merge(&self, session_id: &str, group_id: &str, merge_run_id: String) -> Result<CompareResolveResponse> {
         let session = self.session(session_id)?;
         let group = self.0.store.compare_group(session_id, group_id)?;
         if group.status == "selected" || group.status == "merged" {
@@ -668,7 +684,6 @@ impl Engine {
             merge_prompt.push_str(&format!("## Candidate {} ({})\n{}\n\n", idx + 1, label, cand.content));
         }
 
-        let merge_run_id = new_id("run");
         let cancel = CancellationToken::new();
         {
             let mut runs = self.0.runs.lock().unwrap();
@@ -834,10 +849,11 @@ mod tests {
         .unwrap();
     }
 
+    /// Waits until the group is over and the session is free again: its registration goes away just after the status.
     async fn wait_compare_done(e: &Engine, sid: &str, gid: &str) -> CompareGroup {
         for _ in 0..200 {
             let g = e.0.store.compare_group(sid, gid).unwrap();
-            if g.status != "running" {
+            if g.status != "running" && e.active_compare_for_session(sid).is_none() {
                 return g;
             }
             tokio::time::sleep(Duration::from_millis(15)).await;
@@ -1604,6 +1620,87 @@ mod tests {
         let finished2 = wait_compare_done(&e, &s.id, &group2.id).await;
         assert!(finished2.candidates.iter().all(|c| c.status == "succeeded"));
         assert!(e.approvals().is_empty());
+    }
+
+    /// The page may give up waiting (a timeout, a reload) while the user still has to approve the remote model.
+    #[tokio::test]
+    async fn a_merge_goes_on_when_its_caller_stops_waiting() {
+        let (e, _dir) = test_engine().await;
+        let (_backend, sid, group) = unresolved_compare(&e).await;
+        e.set_config("global", "routing.mode", json!("hybrid_ask")).unwrap();
+        e.set_config("global", "privacy.allow_cloud_models", json!(true)).unwrap();
+        e.register_native_runtime(
+            "remote-openai",
+            Arc::new(ScriptedBackend::new(vec![ScriptedBackend::text_turn("Sintesi arrivata dopo")])),
+        );
+        save_profile(&e, "prof_cloud", "Cloud", "remote-openai", "gpt-4o-mini");
+        e.set_session_profile(&sid, Some("prof_cloud")).unwrap();
+
+        let caller = tokio::spawn({
+            let (e, sid, gid) = (e.clone(), sid.clone(), group.id.clone());
+            async move { e.merge_compare_responses(&sid, &gid).await }
+        });
+        let req = wait_for_approval(&e, "cloud_escalation").await;
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+
+        e.respond_approval_as(&req.id, true, false, true).expect("the request is still open");
+        for _ in 0..200 {
+            if e.0.store.compare_group(&sid, &group.id).unwrap().status == "merged" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert_eq!(history(&e, &sid).last().unwrap().1, "Sintesi arrivata dopo");
+        let runs = e.0.store.session_runs(&sid).unwrap();
+        assert!(runs.iter().all(|r| r.status != "running"), "no run is left open");
+    }
+
+    #[tokio::test]
+    async fn a_compare_interrupted_by_a_restart_is_closed() {
+        let (e, _dir) = test_engine().await;
+        let (_backend, sid, group) = unresolved_compare(&e).await;
+        let db = rusqlite::Connection::open(e.0.dirs.db_file()).unwrap();
+        db.execute("UPDATE compare_groups SET status='running'", []).unwrap();
+        db.execute("UPDATE compare_candidates SET status='queued', content='', finished_at=NULL WHERE slot_index=1", []).unwrap();
+
+        e.0.store.fail_interrupted_runs().unwrap();
+
+        let after = e.0.store.compare_group(&sid, &group.id).unwrap();
+        assert_eq!(after.status, "completed");
+        assert_eq!(after.candidates[0].status, "succeeded", "a finished answer stays usable");
+        assert_eq!(after.candidates[1].status, "failed");
+        assert!(after.candidates[1].finished_at.is_some());
+        e.select_compare_candidate(&sid, &group.id, &group.candidates[0].id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn image_consent_is_never_remembered_for_the_whole_session_and_gates_go_with_the_chat() {
+        let (e, _dir) = test_engine().await;
+        let s = e.create_session("operator", Some("Consenso immagini".into())).unwrap();
+        let waiting = tokio::spawn({
+            let (e, sid) = (e.clone(), s.id.clone());
+            async move {
+                let req = aiw_core::api::ApprovalRequest {
+                    id: new_id("apr"),
+                    run_id: new_id("run"),
+                    tool: "cloud_image_consent".into(),
+                    args: json!({}),
+                    reason: "una immagine".into(),
+                    risk: "medium".into(),
+                };
+                e.wait_approval(req, Some(sid)).await
+            }
+        });
+        let req = wait_for_approval(&e, "cloud_image_consent").await;
+        e.respond_approval_as(&req.id, true, true, true).unwrap();
+        assert!(waiting.await.unwrap(), "this image is allowed");
+        assert!(!e.session_allow(&s.id).lock().unwrap().contains("cloud_image_consent"), "the next one must be asked about");
+
+        e.session_approval_gate(&s.id, "cloud_image_consent");
+        e.session_approval_gate(&s.id, "cloud_escalation");
+        e.delete_session(&s.id).unwrap();
+        assert!(e.0.session_approval_gates.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -143,13 +143,36 @@ describe("Solo locale", () => {
     expect(isMaskingActiveForRuntime({ ...remote, settings: { privacy_mode: "off" } }, eff)).toBe(false);
     expect(
       isMaskingActiveForRuntime(
-        { ...remote, settings: { privacy_mode: "strict" } },
+        { ...remote, settings: { privacy_mode: "strict" }, cloud_masking: "strict" },
         { "privacy.cloud_masking_mode": "off" },
       ),
     ).toBe(true);
     expect(
       isMaskingActiveForRuntime(remoteRuntime({ id: "aiw-peer", endpoint: "http://192.168.1.42:7777/v1" }), eff),
     ).toBe(false);
+  });
+
+  it("believes the engine on what leaves the device and on the masking applied", () => {
+    const off = { "privacy.cloud_masking_mode": "off" };
+    const mask = { "privacy.cloud_masking_mode": "mask" };
+    // `settings` shows the default of the manifest although masking is off for everything.
+    const inherited = remoteRuntime({
+      endpoint: "https://api.openai.com/v1",
+      settings: { privacy_mode: "mask" },
+      is_external: true,
+    });
+    expect(isMaskingActiveForRuntime({ ...inherited, cloud_masking: "off" }, mask)).toBe(false);
+    expect(isMaskingActiveForRuntime({ ...inherited, cloud_masking: "mask" }, off)).toBe(true);
+    // Written and not read again yet.
+    expect(isMaskingActiveForRuntime({ ...inherited, cloud_masking: "unknown" }, mask)).toBe(false);
+    // A server that does not say it: no promise when the general setting is off.
+    expect(isMaskingActiveForRuntime(inherited, off)).toBe(false);
+
+    expect(isExternalRuntime({ ...inherited, is_external: false })).toBe(false);
+    const tunnel = remoteRuntime({ id: "aiw-peer", name: "Studio", endpoint: "http://127.0.0.1:7777/v1" });
+    expect(isExternalRuntime(tunnel)).toBe(true);
+    expect(isMaskingActiveForRuntime(tunnel, mask)).toBe(false);
+    expect(privacyLines({ "privacy.allow_cloud_models": true }, [tunnel])[0].text).toContain("Studio");
   });
 
   it("enforces workspace tighten-only ceilings for cloud masking and cloud image policy", () => {

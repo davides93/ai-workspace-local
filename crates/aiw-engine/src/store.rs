@@ -2870,11 +2870,14 @@ impl Store {
     }
     /// Runs still marked `running` when the process starts were interrupted by a crash or a kill:
     /// mark them failed (and the sessions that were running them), so nothing waits forever.
+    /// A comparison of models ends the same way; the answers it already had stay there to be chosen.
     pub fn fail_interrupted_runs(&self) -> Result<usize> {
         let c = self.conn.lock().unwrap();
-        let n = c
-            .execute("UPDATE runs SET status='failed', finished_at=?1 WHERE status='running'", params![aiw_core::now_rfc3339()])
+        let now = aiw_core::now_rfc3339();
+        c.execute("UPDATE compare_candidates SET status='failed', finished_at=?1 WHERE status IN ('running','queued')", params![now])
             .map_err(db)?;
+        c.execute("UPDATE compare_groups SET status='completed' WHERE status='running'", []).map_err(db)?;
+        let n = c.execute("UPDATE runs SET status='failed', finished_at=?1 WHERE status='running'", params![now]).map_err(db)?;
         Ok(n)
     }
     /// The top-level runs of a session, oldest first.

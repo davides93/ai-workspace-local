@@ -178,6 +178,8 @@ export class ApiError extends Error {
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
 export const LONG_TIMEOUT_MS = 60_000;
+/** A request that lasts as long as a model's answer and may also wait for the user to approve a remote model. */
+export const MODEL_TIMEOUT_MS = 30 * 60_000;
 
 export class RequestTimeoutError extends Error {
   constructor(message = t("common.error_timeout")) {
@@ -551,7 +553,14 @@ export class HttpTransport implements Transport {
       candidate_id: candidateId,
     });
   mergeCompareResponses = (sessionId: string, groupId: string) =>
-    this.req<CompareResolveResponse>("POST", `/sessions/${enc(sessionId)}/compare/${enc(groupId)}/merge`, {});
+    this.req<CompareResolveResponse>(
+      "POST",
+      `/sessions/${enc(sessionId)}/compare/${enc(groupId)}/merge`,
+      {},
+      {
+        timeoutMs: MODEL_TIMEOUT_MS,
+      },
+    );
   activateMessageVersion = (sessionId: string, messageId: string, versionId: string) =>
     this.req<TurnVersionsResponse>(
       "POST",

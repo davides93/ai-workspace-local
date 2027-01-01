@@ -60,7 +60,6 @@ import { useConfig } from "../settings/api";
 import {
   cloudMaskingMode,
   cloudPrivacySummary,
-  configuredRemoteRuntimes,
   isExternalRuntime,
   isLocalOnly,
   isMaskingActiveForRuntime,
@@ -109,6 +108,7 @@ import { findLocalModel, memoryFitNotice } from "./model/memoryFit";
 import { toUploads } from "./model/pending";
 import { extractPromptVariables, replaceSlashToken, type SlashTrigger } from "./model/prompts";
 import { describeRunError, lastRunNotice } from "./model/runNotice";
+import { resolveSecretWarningState } from "./model/secretWarning";
 import { resolveOpenSession } from "./model/sessions";
 import { forgetThinkingChoice, setThinkingChoice } from "./model/thinkingChoice";
 import { forgetWebSearchChoice, getWebSearchChoice, setWebSearchChoice } from "./model/webSearchChoice";
@@ -1462,12 +1462,27 @@ export function ChatView() {
     runtimeActionMutate({ runtime: activeRuntime, action: "unload" });
   }, [activeRuntime, runtimeActionMutate]);
   const cloudMasked = isMaskingActiveForRuntime(activeRuntime, config.data?.effective);
-  const hybridMaskingActive = (() => {
-    const remotes = configuredRemoteRuntimes(runtimes.data);
-    if (remotes.length > 0) return remotes.every((r) => isMaskingActiveForRuntime(r, config.data?.effective));
-    return cloudMaskingMode(config.data?.effective) !== "off";
-  })();
-  const secretMaskingActive = routing === "cloud" ? cloudMasked : routing === "hybrid" ? hybridMaskingActive : false;
+  const secretWarningState = useMemo(
+    () =>
+      resolveSecretWarningState({
+        primaryProfile: profile,
+        activeRuntime,
+        compareProfileIds,
+        profiles: profiles.data,
+        runtimes: runtimes.data,
+        effectiveChatRouting,
+        effectiveConfig: config.data?.effective,
+      }),
+    [
+      profile,
+      activeRuntime,
+      compareProfileIds,
+      profiles.data,
+      runtimes.data,
+      effectiveChatRouting,
+      config.data?.effective,
+    ],
+  );
   const composerRuntimeId = conv.runState.runtime ?? profile?.runtime_id;
   const composerModel = conv.runState.model ?? profile?.model;
   const headerRoutingMode = useMemo(
@@ -1744,9 +1759,9 @@ export function ChatView() {
             would ask for something it cannot do); the warning is shown anyway. */}
             <SecretWarning
               draftKey={draftKey}
-              remote={routing === "cloud"}
-              hybrid={routing === "hybrid"}
-              maskingActive={secretMaskingActive}
+              remote={secretWarningState.remote}
+              hybrid={secretWarningState.hybrid}
+              maskingActive={secretWarningState.maskingActive}
               onAskProtectedField={canRequestSecret(agent) ? askProtectedField : undefined}
             />
             {openId && !isTemporary && active?.topic_suggestion && (
