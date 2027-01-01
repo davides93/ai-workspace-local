@@ -44,7 +44,7 @@ for (const size of SIZES) {
           .getByRole("button", { name: /^Altro\b/ })
           .first()
           .click();
-        await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
+        await expect(page.getByRole("dialog", { name: "Strumenti rapidi" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });

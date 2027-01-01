@@ -587,15 +587,12 @@
   width: 6.5rem;
   flex: none;
 }
-.mh-load-switch-row {
+.mh-load-segmented {
+  width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
+}
+.mh-load-segmented > button {
+  flex: 1 1 0;
 }
 .mh-load-foot {
   display: flex;

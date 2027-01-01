@@ -477,34 +477,75 @@ impl Engine {
     /// Proposals, newest first. `status` / `kind` narrow the list. Approved proposals whose run ended become `done`,
     /// and open ones past their date `expired`, before the list is read.
     pub fn proposals(&self, status: Option<&str>, kind: Option<&str>) -> Result<Vec<Proposal>> {
-        if let Some(s) = status.filter(|s| !s.is_empty()) {
+        let status = status.filter(|s| !s.is_empty());
+        if let Some(s) = status {
             if !aiw_core::api::PROPOSAL_STATUSES.contains(&s) {
                 return Err(Error::Invalid(format!("stato non valido «{s}»: usa {}", aiw_core::api::PROPOSAL_STATUSES.join(", "))));
             }
         }
-        if let Some(k) = kind.filter(|k| !k.is_empty()) {
+        let kind = kind.filter(|k| !k.is_empty());
+        if let Some(k) = kind {
             if !aiw_core::api::PROPOSAL_KINDS.contains(&k) {
                 return Err(Error::Invalid(format!("tipo non valido «{k}»: usa {}", aiw_core::api::PROPOSAL_KINDS.join(", "))));
             }
         }
-        self.refresh_proposals(&Zoned::now());
-        let mut list = self.0.store.proposal_list(status.filter(|s| !s.is_empty()), 500)?;
-        if let Some(k) = kind.filter(|k| !k.is_empty()) {
+        if matches!(status, None | Some("open" | "expired")) {
+            let _ = self.0.store.proposal_expire(&format_rfc3339_zoned(&Zoned::now(), SecondsFormat::Auto, false));
+        }
+        if matches!(status, None | Some("approved" | "done")) {
+            self.refresh_approved_proposals();
+        }
+        let mut list = self.0.store.proposal_list(status, 500)?;
+        if let Some(k) = kind {
             list.retain(|p| p.kind == k);
         }
         Ok(list)
     }
 
-    pub fn proposal(&self, id: &str) -> Result<Proposal> {
-        self.refresh_proposals(&Zoned::now());
+    fn proposal_get_or_not_found(&self, id: &str) -> Result<Proposal> {
         self.0.store.proposal_get(id)?.ok_or_else(|| Error::NotFound(format!("proposta {id} non trovata")))
+    }
+
+    pub fn proposal(&self, id: &str) -> Result<Proposal> {
+        let p = self.proposal_get_or_not_found(id)?;
+        match p.status.as_str() {
+            "open" => {
+                let now = format_rfc3339_zoned(&Zoned::now(), SecondsFormat::Auto, false);
+                if p.expires_at <= now {
+                    let _ = self.0.store.proposal_transition(&p.id, &["open"], "expired", Some(&now), None, None)?;
+                    return self.proposal_get_or_not_found(id);
+                }
+            }
+            "approved" => {
+                // A proposal that became a task is done when the task is; one approved before tasks existed, when its run is.
+                let finished = match self.proposal_task_finished(&p.id) {
+                    Some(done) => done,
+                    None => p.run_id.as_deref().is_some_and(|r| self.run_done(r)),
+                };
+                if finished {
+                    let _ = self.0.store.proposal_transition(&p.id, &["approved"], "done", None, None, None)?;
+                    return self.proposal_get_or_not_found(id);
+                }
+            }
+            _ => {}
+        }
+        Ok(p)
     }
 
     fn refresh_proposals(&self, now: &Zoned) {
         let _ = self.0.store.proposal_expire(&format_rfc3339_zoned(now, SecondsFormat::Auto, false));
-        for p in self.0.store.proposal_list(Some("approved"), 100).unwrap_or_default() {
+        self.refresh_approved_proposals();
+    }
+
+    fn refresh_approved_proposals(&self) {
+        let approved = self.0.store.proposal_list(Some("approved"), 100).unwrap_or_default();
+        if approved.is_empty() {
+            return;
+        }
+        let finished_by_proposal = self.proposal_tasks_finished_map();
+        for p in approved {
             // A proposal that became a task is done when the task is; one approved before tasks existed, when its run is.
-            let finished = match self.proposal_task_finished(&p.id) {
+            let finished = match finished_by_proposal.get(&p.id).copied() {
                 Some(done) => done,
                 None => p.run_id.as_deref().is_some_and(|r| self.run_done(r)),
             };
@@ -521,7 +562,7 @@ impl Engine {
         }
         self.audit_user("proposal.dismiss", &p.title);
         self.notify(crate::WorkspaceTopic::Proposals);
-        self.proposal(id)
+        self.proposal_get_or_not_found(id)
     }
 
     /// Approves a proposal: a normal run of its agent starts in a new session with the instruction (edited or not),
@@ -553,7 +594,7 @@ impl Engine {
                 self.0.store.proposal_link(id, task.run_ids.first().map(String::as_str), &task.session_id)?;
                 self.audit_user("proposal.approve", &format!("{} → lavoro {}", p.title, task.id));
                 self.notify(crate::WorkspaceTopic::Proposals);
-                self.proposal(id)
+                self.proposal_get_or_not_found(id)
             }
             Err(e) => {
                 // It did not start: it is waiting again.

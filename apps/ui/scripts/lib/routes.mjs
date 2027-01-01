@@ -19,7 +19,7 @@ export const SAMPLES = {
   "capabilities/tab": ["tools", "mcp", "browser"],
   "models/tab": ["installed", "explore", "downloads", "profiles"],
   "runtimes/runtimeId": ["llama-server", "vllm"],
-  "security/tab": ["policy", "hooks", "sandbox"],
+  "security/tab": ["policy", "hooks", "sandbox", "access"],
 };
 /** Paths that no route matches: the "not found" page. */
 export const EXTRA_PATHS = ["/questa-pagina-non-esiste"];
