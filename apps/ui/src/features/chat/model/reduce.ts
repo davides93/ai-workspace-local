@@ -1,5 +1,5 @@
 import { formatRouteExclusion } from "../../../shared/api/errors";
-import type { AgEvent, AiwImage, ApprovalRequest } from "../../../shared/api/types";
+import { type AgEvent, type AiwImage, type ApprovalRequest, CLOUD_NOTICE_MESSAGE } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
 import {
   asQuestionOutcome,
@@ -469,7 +469,8 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case "aiw.runtime":
       append(state, ...runtimeRows(items.length, value));
       return;
-    case ESCALATION_EVENT: {
+    case ESCALATION_EVENT:
+    case CLOUD_NOTICE_MESSAGE: {
       const notice = parseCloudNotice(value);
       if (!notice) return;
       append(state, { kind: "cloud_notice", id: `cn-${items.length}`, ...notice });
@@ -539,13 +540,16 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
     case "aiw.format_error":
       append(state, { kind: "note", id: `fe-${items.length}`, text: tr("chat.la_risposta_non_rispetta_lo") });
       return;
-    case "aiw.approval_request":
+    case "aiw.approval_request": {
+      const req = value as ApprovalRequest;
+      if (!req?.id || items.some((x) => x.kind === "approval" && x.req.id === req.id)) return;
       append(state, {
         kind: "approval",
-        req: value as ApprovalRequest,
+        req,
         ...(readsExternalContent(items) ? { afterExternal: true } : {}),
       });
       return;
+    }
     case QUESTION_EVENT: {
       const q = parseQuestion(value);
       // The same question again (the events of a run replayed on re-attach): the row is already there.
