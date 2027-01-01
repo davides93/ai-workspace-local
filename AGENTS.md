@@ -158,6 +158,16 @@ cargo build -p aiw-desktop -p tauri-plugin-aiw-native
 cargo test -p tauri-plugin-aiw-native
 ```
 
+### Tauri desktop shell — Mac App Store (`.github/workflows/macos-mas-check.yml`)
+
+Requires macOS (Xcode command line tools / `xcrun swiftc`) and a built `apps/ui` bundle. Compiles `Browser.swift` and `Folders.swift`, lints `mas`-gated Rust code, and runs `tauri-plugin-aiw-native` tests with both macOS sandbox features enabled:
+
+```sh
+npm ci --prefix apps/ui && npm run build --prefix apps/ui
+cargo clippy -p aiw-desktop -p tauri-plugin-aiw-native --features aiw-desktop/mas --all-targets -- -D warnings
+cargo test -p tauri-plugin-aiw-native --features macos-browser,macos-folders
+```
+
 ### Dependency audits (`.github/workflows/audit.yml`)
 
 Triggered on pull requests and pushes to `main` when lockfiles (`Cargo.lock`, `Cargo.toml`, `deny.toml`, `apps/ui/package-lock.json`, `apps/desktop/package-lock.json`, `tests/agui-client/package-lock.json`, `tests/agui-copilotkit/package-lock.json`) change:
