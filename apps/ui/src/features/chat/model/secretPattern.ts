@@ -1,22 +1,27 @@
-// Whether what is being typed looks like a secret (a key, a token, a private key). The same shapes the engine masks when it
-// exports a trace (crates/aiw-engine/src/traces.rs, `Redactor::new`): if the two lists drift, a secret the engine would mask
-// goes unwarned. It is only a warning in the message box; nothing is blocked and nothing is stored here.
+// Whether what is being typed looks like a secret (a key, a token, a private key). When the text goes to a cloud model with
+// masking on, the warning says that the engine tries to mask it: every shape here has to be masked by the engine too
+// (crates/aiw-core/src/redaction.rs). A new one goes in both lists and in secret-samples.contract.json, which the
+// tests of both read. It is only a warning in the message box; nothing is blocked and nothing is stored here.
 //
-// One difference, on purpose: `sk-` must not be the tail of a word. The engine masks inside words too (harmless in a
-// trace), but in the message box "disk-usage-analyzer-tool" or "task-force-ricerca" would raise a false alarm. It is written
+// The engine masks a little more, on purpose: `Basic …` headers and shorter `Bearer …` ones, which here would raise a false
+// alarm on ordinary sentences, and secrets in addresses.
+//
+// `sk-` must not be the tail of a word: "disk-usage-analyzer-tool" or "task-force-ricerca" are not keys. It is written
 // without a lookbehind (`(?<!…)`): WebKit has it only from Safari 16.4, and on an older macOS (the app runs on macOS 11) the
 // literal is a SyntaxError when the file is parsed, which would take the whole chat block down with it.
 //
-// Also covered: `hf_…` Hugging Face tokens (`hf_[A-Za-z0-9]{20,}`). Tokens of providers that have no fixed prefix are not covered.
+// Tokens of providers that have no fixed prefix are not covered.
 
 export const SECRET_PATTERNS: readonly RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
   /(?:^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/,
   /\bhf_[A-Za-z0-9]{20,}/,
   /gh[pousr]_[A-Za-z0-9]{20,}/,
   /github_pat_[A-Za-z0-9_]{20,}/,
   /\bAKIA[0-9A-Z]{16}\b/,
-  /xox[bp]-[A-Za-z0-9-]{10,}/,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/,
+  /\bAIza[0-9A-Za-z_-]{35,}/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
 ];
 

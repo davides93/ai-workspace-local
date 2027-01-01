@@ -321,7 +321,7 @@ export const ROUTES: AppRoute[] = [
       icon: "shield",
       group: "control",
       keywords: "nav.security_keywords",
-      namespaces: ["security", "settings"],
+      namespaces: ["security", "settings", "containers"],
     },
     () => import("../features/security/SecurityView"),
     "SecurityView",

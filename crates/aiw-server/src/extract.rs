@@ -8,12 +8,27 @@
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, OptionalFromRequest, Request};
+use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::json;
+use std::time::Instant;
+
+/// When the request came in: the auth middleware notes it before the body is read. A handler that took the time itself
+/// would start only once the whole body is there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RequestStarted(pub(crate) Instant);
+
+impl<S: Send + Sync> FromRequestParts<S> for RequestStarted {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts.extensions.get().copied().unwrap_or_else(|| Self(Instant::now())))
+    }
+}
 
 /// A refused request: `{"error": message, "error_code"?: ..., "error_params"?: ...}` with `status` (400 unless the body was too large).
 pub struct ApiRejection {
@@ -26,6 +41,14 @@ pub struct ApiRejection {
 impl ApiRejection {
     fn bad_request(message: String, code: &'static str, params: Option<serde_json::Value>) -> Self {
         Self { status: StatusCode::BAD_REQUEST, message, code: Some(code), params }
+    }
+
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        &self.message
     }
 }
 
@@ -168,6 +191,33 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Json<T> {
     type Rejection = ApiRejection;
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
         <axum::Json<T> as FromRequest<S>>::from_request(req, state).await.map(|axum::Json(v)| Json(v)).map_err(json_rejection)
+    }
+}
+
+/// A JSON body a handler reads twice: loosely for the traffic log, then typed, refused exactly as `Json<T>` refuses it.
+pub struct JsonBody(axum::body::Bytes);
+
+impl JsonBody {
+    /// The body as it is, `null` when it is not JSON.
+    pub(crate) fn value(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.0).unwrap_or_default()
+    }
+
+    pub(crate) fn parse<T: DeserializeOwned>(&self) -> Result<T, ApiRejection> {
+        axum::Json::from_bytes(&self.0).map(|axum::Json(v)| v).map_err(json_rejection)
+    }
+}
+
+impl<S: Send + Sync> FromRequest<S> for JsonBody {
+    type Rejection = ApiRejection;
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        // axum's own check of the Content-Type, on a probe that carries only that header.
+        let mut probe = Request::new("null".into());
+        if let Some(ct) = req.headers().get(CONTENT_TYPE) {
+            probe.headers_mut().insert(CONTENT_TYPE, ct.clone());
+        }
+        let axum::Json(()) = <axum::Json<()> as FromRequest<S>>::from_request(probe, state).await.map_err(json_rejection)?;
+        axum::body::Bytes::from_request(req, state).await.map(JsonBody).map_err(|e| json_rejection(e.into()))
     }
 }
 

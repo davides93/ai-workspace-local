@@ -1697,7 +1697,7 @@ mod tests {
     // ------------------------------------------------------------------ interrupts and resume: the rules of the protocol
 
     fn state_with_pause(e: &Engine, thread: &str, interrupts: &[(&str, Kind)]) -> AppState {
-        let st = AppState { engine: e.clone(), agui: Default::default() };
+        let st = AppState { engine: e.clone(), agui: Default::default(), gateway_logs: Default::default() };
         st.agui.pauses.lock().unwrap().insert(
             thread.into(),
             Slot {
@@ -1888,7 +1888,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_made_for_a_request_that_failed_goes_unless_another_request_uses_it() {
         let (app, e, _d, _w) = fixture(vec![ScriptedBackend::text_turn("Ok")]).await;
-        let st = AppState { engine: e.clone(), agui: Default::default() };
+        let st = AppState { engine: e.clone(), agui: Default::default(), gateway_logs: Default::default() };
         assert_eq!(approval_expiry(&e), None, "no limit unless approvals.timeout_s is set");
         let empty = e.create_session("planner", None).unwrap();
         abandon_new_session(&st, &empty.id, "thr-empty");

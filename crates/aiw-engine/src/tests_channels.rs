@@ -1068,3 +1068,269 @@ async fn imap_accounts_keep_the_password_out_of_the_settings_and_the_api() {
     assert!(e.0.store.get_doc::<Value>("secret", "imap:casa").unwrap().is_none());
     assert!(e.0.connectors.get().imap.is_empty());
 }
+
+// ------------------------------------------------------------------------------------ channel listing preloading & benchmark
+
+#[tokio::test]
+async fn channels_list_uses_constant_query_count() {
+    let (e, _d, _w) = engine(vec![]).await;
+
+    // Empty listing must run only 1 query (channels_raw) and skip preloading agents, states, and conversations.
+    e.0.store.reset_query_count();
+    let empty = e.channels().unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(e.0.store.query_count(), 1, "empty Engine::channels must execute exactly 1 SQLite query");
+
+    // Seed 1 channel.
+    let first = e
+        .channel_create(ChannelCreate {
+            kind: "telegram".into(),
+            name: "Canale 0".into(),
+            mode: Some("read_only".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    e.0.store.put_doc("channel_state", &first.channel.id, &channels::State { ignored: 2, handled: 5, ..Default::default() }).unwrap();
+    e.0.store
+        .put_doc(
+            "channel_conv",
+            &format!("{}|conv-0", first.channel.id),
+            &json!({
+                "channel_id": first.channel.id,
+                "kind": "telegram",
+                "conv": "conv-0",
+                "session_id": "sess-0",
+                "name": "Chat 0"
+            }),
+        )
+        .unwrap();
+
+    e.0.store.reset_query_count();
+    let one = e.channels().unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(e.0.store.query_count(), 4, "Engine::channels with 1 channel must execute exactly 4 SQLite queries");
+
+    // Seed 19 more channels (total 20) plus states, conversations, and orphaned channel_conv rows.
+    for i in 1..20usize {
+        let ch = e
+            .channel_create(ChannelCreate {
+                kind: "telegram".into(),
+                name: format!("Canale {i}"),
+                mode: Some("read_only".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        if i % 2 == 0 {
+            e.0.store
+                .put_doc(
+                    "channel_state",
+                    &ch.channel.id,
+                    &channels::State { ignored: i as u64, handled: (i * 2) as u64, ..Default::default() },
+                )
+                .unwrap();
+        }
+        for j in 0..3usize {
+            e.0.store
+                .put_doc(
+                    "channel_conv",
+                    &format!("{}|conv-{j}", ch.channel.id),
+                    &json!({
+                        "channel_id": ch.channel.id,
+                        "kind": "telegram",
+                        "conv": format!("conv-{j}"),
+                        "session_id": format!("sess-{i}-{j}"),
+                        "name": format!("Chat {i}-{j}")
+                    }),
+                )
+                .unwrap();
+        }
+    }
+    // Orphaned conversation row for a deleted channel must be ignored without extra queries.
+    e.0.store
+        .put_doc(
+            "channel_conv",
+            "deleted-channel|conv-orphan",
+            &json!({
+                "channel_id": "deleted-channel",
+                "kind": "telegram",
+                "conv": "conv-orphan",
+                "session_id": "sess-orphan",
+                "name": "Orphan"
+            }),
+        )
+        .unwrap();
+
+    e.0.store.reset_query_count();
+    let twenty = e.channels().unwrap();
+    assert_eq!(twenty.len(), 20);
+    assert_eq!(e.0.store.query_count(), 4, "Engine::channels with 20 channels must still execute exactly 4 SQLite queries");
+}
+
+#[tokio::test]
+async fn channels_list_matches_single_channel_on_every_field() {
+    let (e, _d, _w) = engine(vec![]).await;
+
+    // Create an "auto" mode agent so an "ask" channel is marked downgraded.
+    let base_agent = e.agent("operator").unwrap();
+    e.save_agent(AgentProfile { id: "auto-agent".into(), name: "Auto".into(), mode: "auto".into(), ..base_agent }).unwrap();
+
+    // 1. Channel with secrets, downgraded=true, state counters, and 3 conversations.
+    let ch_ask = e
+        .channel_create(ChannelCreate {
+            kind: "telegram".into(),
+            name: "Bot Ask".into(),
+            agent_id: Some("auto-agent".into()),
+            mode: Some("ask".into()),
+            secrets: [("bot_token".to_string(), "123:SUPERSECRET".to_string())].into(),
+            ..Default::default()
+        })
+        .unwrap();
+    e.0.store.put_doc("channel_state", &ch_ask.channel.id, &channels::State { ignored: 7, handled: 19, ..Default::default() }).unwrap();
+    for j in 0..3usize {
+        e.0.store
+            .put_doc(
+                "channel_conv",
+                &format!("{}|c{j}", ch_ask.channel.id),
+                &json!({
+                    "channel_id": ch_ask.channel.id,
+                    "kind": "telegram",
+                    "conv": format!("c{j}"),
+                    "session_id": format!("s{j}"),
+                    "name": format!("Chat {j}")
+                }),
+            )
+            .unwrap();
+    }
+
+    // 2. Channel with no channel_state row and zero conversations.
+    let ch_empty = e
+        .channel_create(ChannelCreate {
+            kind: "slack".into(),
+            name: "Slack Vuoto".into(),
+            mode: Some("read_only".into()),
+            secrets: [("bot_token".to_string(), "xoxb-secret".to_string()), ("app_token".to_string(), String::new())].into(),
+            ..Default::default()
+        })
+        .unwrap();
+
+    // 3. Channel referencing a missing agent row (agent deleted after channel creation).
+    let mut ch_missing_agent = ch_ask.channel.clone();
+    ch_missing_agent.id = "ch_missing_agent".into();
+    ch_missing_agent.name = "Missing Agent".into();
+    ch_missing_agent.agent_id = "nonexistent-agent".into();
+    ch_missing_agent.mode = "ask".into();
+    ch_missing_agent.secrets = [("bot_token".to_string(), "456:OTHER".to_string())].into();
+    e.0.store.put_doc("channel", &ch_missing_agent.id, &ch_missing_agent).unwrap();
+
+    // 4. Orphaned channel_conv rows for a deleted channel must not affect any listed channel.
+    for j in 0..4usize {
+        e.0.store
+            .put_doc(
+                "channel_conv",
+                &format!("deleted-ch|orphan-{j}"),
+                &json!({
+                    "channel_id": "deleted-ch",
+                    "kind": "telegram",
+                    "conv": format!("orphan-{j}"),
+                    "session_id": format!("s-orphan-{j}"),
+                    "name": "Orphan"
+                }),
+            )
+            .unwrap();
+    }
+
+    let list = e.channels().unwrap();
+    assert_eq!(list.len(), 3);
+
+    for listed in &list {
+        let single = e.channel(&listed.channel.id).unwrap();
+        assert_eq!(
+            serde_json::to_value(listed).unwrap(),
+            serde_json::to_value(&single).unwrap(),
+            "Engine::channels entry for {} must match Engine::channel on every field",
+            listed.channel.id
+        );
+    }
+
+    let ask_info = list.iter().find(|c| c.channel.id == ch_ask.channel.id).unwrap();
+    assert!(ask_info.downgraded);
+    assert_eq!(ask_info.channel.secrets.get("bot_token").map(String::as_str), Some(SECRET_MASK));
+    assert_eq!(ask_info.status.ignored, 7);
+    assert_eq!(ask_info.status.handled, 19);
+    assert_eq!(ask_info.status.conversations, 3);
+
+    let empty_info = list.iter().find(|c| c.channel.id == ch_empty.channel.id).unwrap();
+    assert!(!empty_info.downgraded);
+    assert_eq!(empty_info.channel.secrets.get("bot_token").map(String::as_str), Some(SECRET_MASK));
+    assert!(!empty_info.channel.secrets.contains_key("app_token"));
+    assert_eq!(empty_info.status.ignored, 0);
+    assert_eq!(empty_info.status.handled, 0);
+    assert_eq!(empty_info.status.conversations, 0);
+
+    let missing_info = list.iter().find(|c| c.channel.id == ch_missing_agent.id).unwrap();
+    assert!(missing_info.downgraded, "missing agent_id must default agent_mode to empty string so downgraded matches Engine::channel");
+    assert_eq!(missing_info.channel.secrets.get("bot_token").map(String::as_str), Some(SECRET_MASK));
+    assert_eq!(missing_info.status.ignored, 0);
+    assert_eq!(missing_info.status.handled, 0);
+    assert_eq!(missing_info.status.conversations, 0);
+}
+
+#[tokio::test]
+async fn channels_list_benchmark_20_channels_500_convs() {
+    let (e, _d, _w) = engine(vec![]).await;
+
+    let mut ids = Vec::with_capacity(20);
+    for i in 0..20usize {
+        let ch = e
+            .channel_create(ChannelCreate {
+                kind: "telegram".into(),
+                name: format!("Bench {i}"),
+                mode: Some("read_only".into()),
+                secrets: [("bot_token".to_string(), format!("tok-{i}"))].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        e.0.store
+            .put_doc("channel_state", &ch.channel.id, &channels::State { ignored: i as u64, handled: (i * 3) as u64, ..Default::default() })
+            .unwrap();
+        ids.push(ch.channel.id);
+    }
+
+    for m in 0..500usize {
+        let ch_id = &ids[m % ids.len()];
+        e.0.store
+            .put_doc(
+                "channel_conv",
+                &format!("{ch_id}|bench-conv-{m}"),
+                &json!({
+                    "channel_id": ch_id,
+                    "kind": "telegram",
+                    "conv": format!("bench-conv-{m}"),
+                    "session_id": format!("bench-sess-{m}"),
+                    "name": format!("Bench Chat {m}")
+                }),
+            )
+            .unwrap();
+    }
+
+    // Warm up once, then measure 20 iterations for repeatable latency and query counts.
+    let warm = e.channels().unwrap();
+    assert_eq!(warm.len(), 20);
+    assert!(warm.iter().all(|c| c.status.conversations == 25));
+
+    const ITERATIONS: usize = 20;
+    e.0.store.reset_query_count();
+    let started = Instant::now();
+    for _ in 0..ITERATIONS {
+        let listed = e.channels().unwrap();
+        assert_eq!(listed.len(), 20);
+    }
+    let elapsed = started.elapsed();
+    let total_queries = e.0.store.query_count();
+    let queries_per_call = total_queries / ITERATIONS;
+    let avg_us = elapsed.as_micros() / ITERATIONS as u128;
+    eprintln!(
+        "channels_list_benchmark_20_channels_500_convs: {ITERATIONS} iters, total={elapsed:?}, avg={avg_us}us/call, queries/call={queries_per_call}"
+    );
+    assert_eq!(queries_per_call, 4, "Engine::channels must execute 4 SQLite queries per call");
+}
