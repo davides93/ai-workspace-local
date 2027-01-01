@@ -36,6 +36,7 @@ mod mcp_oauth;
 pub mod memory;
 mod models;
 pub mod notices;
+pub mod oai_responses;
 pub mod optimize;
 pub mod pairing;
 pub mod peers;
@@ -897,6 +898,7 @@ impl Engine {
         management::register(&engine);
         browser_live::register(&engine);
         engine.seed()?;
+        engine.prune_oai_responses();
         engine.tasks_recover();
         engine.resume_workflows();
         if !opts.offline {
@@ -2272,7 +2274,13 @@ impl Engine {
         evicted
     }
 
-    /// Periodically sweeps expired idle temporary sessions in the background.
+    /// What the background sweep does at every pass.
+    pub(crate) fn periodic_eviction(&self) {
+        self.evict_expired_temporary_sessions();
+        self.prune_oai_responses();
+    }
+
+    /// Periodically sweeps expired idle temporary sessions and stored responses in the background.
     fn start_temporary_eviction(&self) {
         let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
         let weak = Arc::downgrade(&self.0);
@@ -2283,7 +2291,7 @@ impl Engine {
             loop {
                 interval.tick().await;
                 let Some(inner) = weak.upgrade() else { break };
-                Engine(inner).evict_expired_temporary_sessions();
+                Engine(inner).periodic_eviction();
             }
         });
     }

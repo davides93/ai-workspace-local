@@ -1,3 +1,4 @@
+use super::tests_security::{req, send, LAN, LOOPBACK};
 use super::*;
 use aiw_engine::EngineOptions;
 use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream, TokenUsage};
@@ -333,7 +334,7 @@ async fn store_false_leaves_no_record_on_disk() {
 }
 
 #[tokio::test]
-async fn invalid_text_format_and_unsupported_tools_return_400() {
+async fn invalid_or_unsupported_parameters_return_400() {
     let data = tempfile::tempdir().unwrap();
     let ws = tempfile::tempdir().unwrap();
     let (app, _e, _seen) = make_app(data.path(), ws.path(), vec![]).await;
@@ -347,8 +348,116 @@ async fn invalid_text_format_and_unsupported_tools_return_400() {
         json!({"model": "default", "input": "hi", "text": {"format": {"type": "yaml"}}}),
         json!({"model": "default", "input": "hi", "reasoning": {"effort": "extreme"}}),
         json!({"model": "default", "input": "hi", "background": true}),
+        json!({"model": "default", "input": "hi", "store": "false"}),
+        json!({"model": "default", "input": "hi", "stream": "true"}),
+        json!({"model": "default", "input": "hi", "tool_choice": "required"}),
+        json!({"model": "default", "input": "hi", "max_output_tokens": 4_294_967_297u64}),
     ] {
         let (st, out) = dispatch(app.clone(), "POST", "/v1/responses", Some(bad_body.clone())).await;
         assert_eq!(st, 400, "expected 400 for {bad_body}, got {st}: {out}");
     }
+}
+
+#[tokio::test]
+async fn a_token_cannot_read_continue_or_delete_the_conversation_of_another() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let (app, e, seen) = make_app(data.path(), ws.path(), vec![]).await;
+    let token = |name: &str| format!("Bearer {}", e.create_api_token(name, "gateway", None, None, None).unwrap().token);
+    let (a, b) = (token("A"), token("B"));
+    let owner = format!("Bearer {}", e.token());
+    let call = |method: &'static str, uri: String, auth: String, body: Option<Value>| {
+        let app = app.clone();
+        async move {
+            let headers = [("host", "192.168.1.5:7777"), ("authorization", auth.as_str())];
+            let (st, _, v) = send(&app, req(method, &uri, Some(LAN), &headers, body)).await;
+            (st.as_u16(), v)
+        }
+    };
+    let (st, out) = call("POST", "/v1/responses".into(), a.clone(), Some(json!({"model": "default", "input": "private"}))).await;
+    assert_eq!(st, 200, "{out}");
+    let id = out["id"].as_str().unwrap().to_string();
+    let uri = format!("/v1/responses/{id}");
+    let next = json!({"model": "default", "input": "go on", "previous_response_id": id});
+
+    // The owner token over plain HTTP from the network is isolated too: it does not see sessions of others either.
+    for other in [&b, &owner] {
+        assert_eq!(call("GET", uri.clone(), other.clone(), None).await.0, 404);
+        assert_eq!(call("DELETE", uri.clone(), other.clone(), None).await.0, 404);
+        assert_eq!(call("POST", "/v1/responses".into(), other.clone(), Some(next.clone())).await.0, 404);
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1, "a refused request never reaches the model");
+
+    assert_eq!(call("POST", "/v1/responses".into(), a.clone(), Some(next)).await.0, 200);
+    let (st, _, v) = send(&app, req("GET", &uri, Some(LOOPBACK), &[("host", "127.0.0.1:7777")], None)).await;
+    assert_eq!(st, 200, "the person at this computer sees everything: {v}");
+    assert_eq!(call("DELETE", uri.clone(), a.clone(), None).await.0, 200);
+    assert_eq!(call("GET", uri, a, None).await.0, 404);
+}
+
+/// Over plain HTTP from the network the owner token is not the person at this computer: knowing the id is not enough.
+#[tokio::test]
+async fn the_owner_token_from_the_network_does_not_reach_local_conversations() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let (app, e, seen) = make_app(data.path(), ws.path(), vec![]).await;
+    let owner = format!("Bearer {}", e.token());
+    let call = |method: &'static str, uri: String, local: bool, auth: bool, body: Option<Value>| {
+        let (app, owner) = (app.clone(), owner.clone());
+        async move {
+            let (from, host) = if local { (LOOPBACK, "127.0.0.1:7777") } else { (LAN, "192.168.1.5:7777") };
+            let mut headers = vec![("host", host)];
+            if auth {
+                headers.push(("authorization", owner.as_str()));
+            }
+            let (st, _, v) = send(&app, req(method, &uri, Some(from), &headers, body)).await;
+            (st.as_u16(), v)
+        }
+    };
+    let create = || "/v1/responses".to_string();
+    let new = |input: &str| Some(json!({"model": "default", "input": input}));
+
+    for auth in [false, true] {
+        let (st, out) = call("POST", create(), true, auth, new("private")).await;
+        assert_eq!(st, 200, "{out}");
+        let id = out["id"].as_str().unwrap();
+        let uri = format!("/v1/responses/{id}");
+        let asked = seen.lock().unwrap().len();
+        assert_eq!(call("GET", uri.clone(), false, true, None).await.0, 404);
+        assert_eq!(call("DELETE", uri.clone(), false, true, None).await.0, 404);
+        let next = json!({"model": "default", "input": "go on", "previous_response_id": id});
+        assert_eq!(call("POST", create(), false, true, Some(next)).await.0, 404);
+        assert_eq!(seen.lock().unwrap().len(), asked, "a refused request never reaches the model");
+        assert_eq!(call("GET", uri, true, auth, None).await.0, 200, "it is still there for the person at this computer");
+    }
+
+    // What it creates from the network it can use again, and so can the person at this computer.
+    let (_, out) = call("POST", create(), false, true, new("from the network")).await;
+    let uri = format!("/v1/responses/{}", out["id"].as_str().unwrap());
+    assert_eq!(call("GET", uri.clone(), true, false, None).await.0, 200);
+    assert_eq!(call("GET", uri.clone(), false, true, None).await.0, 200);
+    assert_eq!(call("DELETE", uri, false, true, None).await.0, 200);
+}
+
+#[tokio::test]
+async fn tools_are_echoed_and_a_truncated_stream_ends_as_incomplete() {
+    let data = tempfile::tempdir().unwrap();
+    let ws = tempfile::tempdir().unwrap();
+    let cut = vec![ChatDelta::Text("half an ans".into()), ChatDelta::Done { finish_reason: Some("length".into()) }];
+    let (app, _e, seen) = make_app(data.path(), ws.path(), vec![cut]).await;
+    let tool = json!({"type": "function", "name": "ping", "description": "Ping", "parameters": {"type": "object"}});
+    let body = json!({"model": "default", "input": "hi", "stream": true, "tools": [tool], "tool_choice": "none"});
+    let (st, _, raw) = raw_post(app.clone(), "/v1/responses", body).await;
+    assert_eq!(st, StatusCode::OK, "{raw}");
+    assert!(seen.lock().unwrap()[0].tools.is_empty(), "`none` keeps the tools away from the model");
+    let events = parse_sse(&raw);
+    let (name, last) = events.last().unwrap();
+    assert_eq!(name, "response.incomplete");
+    assert_eq!(last["response"]["status"], "incomplete");
+    assert_eq!(last["response"]["tool_choice"], "none");
+    assert_eq!(last["response"]["tools"][0]["name"], "ping");
+    assert_eq!(last["response"]["tools"][0]["parameters"], json!({"type": "object"}));
+    let id = last["response"]["id"].as_str().unwrap();
+    let (st, got) = dispatch(app, "GET", &format!("/v1/responses/{id}"), None).await;
+    assert_eq!((st, &got), (200, &last["response"]), "what is stored is what was sent");
 }

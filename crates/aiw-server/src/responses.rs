@@ -7,9 +7,10 @@
 //! responses in local SQLite storage unless `store: false`.
 
 use crate::extract::{Json, Path};
-use crate::{ApiError, AppState};
+use crate::{ApiError, AppState, AuthContext};
 use aiw_core::Error;
 use aiw_engine::oai_responses::StoredResponse;
+use aiw_engine::tokens::{TokenKind, OWNER_ID};
 use aiw_engine::Engine;
 use aiw_runtimes::{
     ChatDelta, ChatRequest, ContentPart, ImageUrl, JsonSchemaFormat, Msg, MsgContent, OaiFunctionCall, OaiToolCall, ResponseFormat,
@@ -18,6 +19,7 @@ use aiw_runtimes::{
 use axum::extract::State;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use axum::Extension;
 use futures::StreamExt;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -35,11 +37,45 @@ pub struct ParsedRequest {
     pub stream: bool,
     pub reasoning_effort: Option<String>,
     pub text_format: Value,
+    /// `tools` and `tool_choice` as the response repeats them.
+    pub tools_echo: Vec<Value>,
+    pub tool_choice: &'static str,
     pub metadata: Value,
 }
 
 fn invalid(msg: impl Into<String>) -> Error {
     Error::Invalid(msg.into())
+}
+
+/// An optional boolean: absent or `null` is `default`, anything else that is not a boolean is refused (`"store": "false"`
+/// must not store).
+fn parse_bool(body: &Value, key: &str, default: bool) -> Result<bool, Error> {
+    match body.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Bool(b)) => Ok(*b),
+        Some(_) => Err(invalid(format!("`{key}` deve essere true o false"))),
+    }
+}
+
+fn parse_max_output_tokens(body: &Value) -> Result<Option<u32>, Error> {
+    match body.get("max_output_tokens") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0) {
+            Some(n) => Ok(Some(n)),
+            None => Err(invalid(format!("`max_output_tokens` deve essere un intero tra 1 e {}", u32::MAX))),
+        },
+    }
+}
+
+/// The runtimes take no `tool_choice`: the model decides (`auto`), or gets no tool at all (`none`).
+fn parse_tool_choice(body: &Value) -> Result<&'static str, Error> {
+    match body.get("tool_choice") {
+        None | Some(Value::Null) => Ok("auto"),
+        Some(Value::String(s)) if s == "auto" => Ok("auto"),
+        Some(Value::String(s)) if s == "none" => Ok("none"),
+        Some(Value::String(_)) => Err(invalid("`tool_choice` non supportato su /v1/responses (valori supportati: auto, none)")),
+        Some(_) => Err(invalid("`tool_choice` non può imporre un tool su /v1/responses (valori supportati: auto, none)")),
+    }
 }
 
 fn parse_reasoning_effort(body: &Value) -> Result<(Option<ThinkingRequest>, Option<String>), Error> {
@@ -112,15 +148,17 @@ fn parse_text_format(body: &Value) -> Result<(Option<ResponseFormat>, Value), Er
     Ok((Some(rf), fmt.clone()))
 }
 
-fn parse_tools(body: &Value) -> Result<Vec<ToolSpec>, Error> {
+/// The tools for the model, and the same ones as the response repeats them (always in the flat form).
+fn parse_tools(body: &Value) -> Result<(Vec<ToolSpec>, Vec<Value>), Error> {
     let Some(tools_val) = body.get("tools") else {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     };
     if tools_val.is_null() {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
     let arr = tools_val.as_array().ok_or_else(|| invalid("`tools` deve essere un array"))?;
     let mut out = Vec::with_capacity(arr.len());
+    let mut echo = Vec::with_capacity(arr.len());
     for tool in arr {
         let obj = tool.as_object().ok_or_else(|| invalid("ogni elemento di `tools` deve essere un oggetto"))?;
         let kind = obj.get("type").and_then(Value::as_str).unwrap_or_default();
@@ -137,9 +175,16 @@ fn parse_tools(body: &Value) -> Result<Vec<ToolSpec>, Error> {
             .ok_or_else(|| invalid("tool di tipo `function` richiede `name` non vuoto"))?;
         let description = src.get("description").and_then(Value::as_str).unwrap_or_default();
         let parameters = src.get("parameters").cloned().unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+        echo.push(json!({
+            "type": "function",
+            "name": name,
+            "description": description,
+            "parameters": parameters,
+            "strict": src.get("strict").and_then(Value::as_bool),
+        }));
         out.push(ToolSpec::function(name, description, parameters));
     }
-    Ok(out)
+    Ok((out, echo))
 }
 
 fn extract_image_url(item: &Value) -> Result<String, Error> {
@@ -304,13 +349,17 @@ fn parse_input_items(input: &Value, tool_names: &mut HashMap<String, String>) ->
 
 /// Translates an OpenAI Responses API request into a [`ParsedRequest`] containing a [`ChatRequest`].
 pub fn to_chat_request(body: &Value, model: &str, prior_messages: Vec<Msg>) -> Result<ParsedRequest, Error> {
-    if body.get("background").and_then(Value::as_bool) == Some(true) {
+    if parse_bool(body, "background", false)? {
         return Err(invalid("la modalità `background: true` non è supportata"));
     }
 
     let (thinking, reasoning_effort) = parse_reasoning_effort(body)?;
     let (response_format, text_format) = parse_text_format(body)?;
-    let tools = parse_tools(body)?;
+    let (mut tools, tools_echo) = parse_tools(body)?;
+    let tool_choice = parse_tool_choice(body)?;
+    if tool_choice == "none" {
+        tools.clear();
+    }
 
     let mut tool_names = HashMap::new();
     for m in &prior_messages {
@@ -337,8 +386,8 @@ pub fn to_chat_request(body: &Value, model: &str, prior_messages: Vec<Msg>) -> R
 
     let previous_response_id = body.get("previous_response_id").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(String::from);
 
-    let store = body.get("store").and_then(Value::as_bool).unwrap_or(true);
-    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let store = parse_bool(body, "store", true)?;
+    let stream = parse_bool(body, "stream", false)?;
     let metadata = body.get("metadata").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
 
     let chat = ChatRequest {
@@ -347,18 +396,32 @@ pub fn to_chat_request(body: &Value, model: &str, prior_messages: Vec<Msg>) -> R
         tools,
         temperature: body.get("temperature").and_then(Value::as_f64),
         top_p: body.get("top_p").and_then(Value::as_f64),
-        max_tokens: body.get("max_output_tokens").and_then(Value::as_u64).map(|v| v as u32),
+        max_tokens: parse_max_output_tokens(body)?,
         stop: Vec::new(),
         thinking,
         response_format,
     };
 
-    Ok(ParsedRequest { chat, history_messages, instructions, previous_response_id, store, stream, reasoning_effort, text_format, metadata })
+    Ok(ParsedRequest {
+        chat,
+        history_messages,
+        instructions,
+        previous_response_id,
+        store,
+        stream,
+        reasoning_effort,
+        text_format,
+        tools_echo,
+        tool_choice,
+        metadata,
+    })
 }
 
 #[derive(Debug, Clone)]
 struct ResponseMeta {
     id: String,
+    /// Id of the token that asked (see [`caller_id`]).
+    owner: String,
     model: String,
     created_at: i64,
     instructions: Option<String>,
@@ -369,6 +432,8 @@ struct ResponseMeta {
     store: bool,
     reasoning_effort: Option<String>,
     text_format: Value,
+    tools: Vec<Value>,
+    tool_choice: &'static str,
     metadata: Value,
 }
 
@@ -408,6 +473,8 @@ impl ResponseMeta {
             "text": {
                 "format": self.text_format,
             },
+            "tool_choice": self.tool_choice,
+            "tools": self.tools,
             "top_p": self.top_p,
             "usage": usage_val,
             "metadata": self.metadata,
@@ -457,7 +524,7 @@ enum ActiveItem {
     Message { output_index: usize, item_id: String },
 }
 
-/// Output of [`StreamEncoder::finish`]: final SSE events and the assembled response record fields.
+/// Output of [`StreamEncoder::finish`]: the SSE events of the last items and the assembled response record fields.
 pub struct StreamFinished {
     pub events: Vec<(String, Value)>,
     pub response: Value,
@@ -471,10 +538,13 @@ pub struct StreamEncoder {
     seq: u64,
     next_output_index: usize,
     active: Option<ActiveItem>,
-    reasoning_buf: String,
+    /// Text of the open reasoning or message item.
+    item_buf: String,
+    /// Text of all the messages.
     text_buf: String,
     tool_calls: BTreeMap<usize, OpenToolCall>,
-    completed_output: Vec<Value>,
+    /// Finished items with their `output_index`.
+    completed_output: Vec<(usize, Value)>,
     input_tokens: u64,
     output_tokens: u64,
     finish_reason: Option<String>,
@@ -487,7 +557,7 @@ impl StreamEncoder {
             seq: 0,
             next_output_index: 0,
             active: None,
-            reasoning_buf: String::new(),
+            item_buf: String::new(),
             text_buf: String::new(),
             tool_calls: BTreeMap::new(),
             completed_output: Vec::new(),
@@ -513,7 +583,7 @@ impl StreamEncoder {
     fn close_active(&mut self, out: &mut Vec<(String, Value)>) {
         match self.active.take() {
             Some(ActiveItem::Reasoning { output_index, item_id }) => {
-                let text = self.reasoning_buf.clone();
+                let text = std::mem::take(&mut self.item_buf);
                 let part = json!({"type": "reasoning_text", "text": text});
                 let item = json!({
                     "id": item_id,
@@ -531,10 +601,10 @@ impl StreamEncoder {
                     json!({"item_id": item_id, "output_index": output_index, "content_index": 0, "part": part}),
                 ));
                 out.push(self.emit("response.output_item.done", json!({"output_index": output_index, "item": item})));
-                self.completed_output.push(item);
+                self.completed_output.push((output_index, item));
             }
             Some(ActiveItem::Message { output_index, item_id }) => {
-                let text = self.text_buf.clone();
+                let text = std::mem::take(&mut self.item_buf);
                 let part = json!({"type": "output_text", "text": text, "annotations": []});
                 let item = json!({
                     "id": item_id,
@@ -552,7 +622,7 @@ impl StreamEncoder {
                     json!({"item_id": item_id, "output_index": output_index, "content_index": 0, "part": part}),
                 ));
                 out.push(self.emit("response.output_item.done", json!({"output_index": output_index, "item": item})));
-                self.completed_output.push(item);
+                self.completed_output.push((output_index, item));
             }
             None => {}
         }
@@ -587,7 +657,7 @@ impl StreamEncoder {
                 }
                 if let Some(ActiveItem::Reasoning { output_index, item_id }) = &self.active {
                     let (oi, iid) = (*output_index, item_id.clone());
-                    self.reasoning_buf.push_str(&r);
+                    self.item_buf.push_str(&r);
                     out.push(self.emit(
                         "response.reasoning_text.delta",
                         json!({"item_id": iid, "output_index": oi, "content_index": 0, "delta": r}),
@@ -620,6 +690,7 @@ impl StreamEncoder {
                 }
                 if let Some(ActiveItem::Message { output_index, item_id }) = &self.active {
                     let (oi, iid) = (*output_index, item_id.clone());
+                    self.item_buf.push_str(&t);
                     self.text_buf.push_str(&t);
                     out.push(
                         self.emit(
@@ -669,7 +740,9 @@ impl StreamEncoder {
                 }
             }
             ChatDelta::Usage(u) => {
-                self.input_tokens = u.prompt_tokens.max(self.input_tokens);
+                if u.prompt_tokens > 0 {
+                    self.input_tokens = u.prompt_tokens;
+                }
                 self.output_tokens = u.completion_tokens;
             }
             ChatDelta::Done { finish_reason } => {
@@ -679,7 +752,8 @@ impl StreamEncoder {
         out
     }
 
-    /// Finalizes open items, returning the terminal SSE events and assembled response payload.
+    /// Finalizes open items, returning their last SSE events and the assembled response payload; the caller stores it and
+    /// then sends [`StreamEncoder::terminal`].
     pub fn finish(&mut self) -> StreamFinished {
         let mut out = Vec::new();
         self.close_active(&mut out);
@@ -700,20 +774,31 @@ impl StreamEncoder {
                 json!({"item_id": tc.item_id, "output_index": tc.output_index, "arguments": tc.arguments}),
             ));
             out.push(self.emit("response.output_item.done", json!({"output_index": tc.output_index, "item": item})));
-            self.completed_output.push(item);
+            self.completed_output.push((tc.output_index, item));
             saved_calls.push((tc.call_id, tc.name, tc.arguments));
         }
 
         let status = response_status(self.finish_reason.as_deref());
-        let response =
-            self.meta.build_object(status, &self.completed_output, &self.text_buf, Some((self.input_tokens, self.output_tokens)), None);
-        out.push(self.emit("response.completed", json!({"response": response})));
+        let output = self.ordered_output();
+        let response = self.meta.build_object(status, &output, &self.text_buf, Some((self.input_tokens, self.output_tokens)), None);
         let assistant_msg = assistant_msg_from_output(&self.text_buf, &saved_calls);
-        StreamFinished { events: out, response, output: self.completed_output.clone(), assistant_msg }
+        StreamFinished { events: out, response, output, assistant_msg }
+    }
+
+    /// The terminal event: `response.completed`, or `response.incomplete` for an answer that was cut.
+    fn terminal(&mut self, response: &Value) -> (String, Value) {
+        let event = if response["status"] == "incomplete" { "response.incomplete" } else { "response.completed" };
+        self.emit(event, json!({"response": response}))
+    }
+
+    fn ordered_output(&self) -> Vec<Value> {
+        let mut items = self.completed_output.clone();
+        items.sort_by_key(|(i, _)| *i);
+        items.into_iter().map(|(_, item)| item).collect()
     }
 
     pub fn fail(&mut self, msg: &str) -> Vec<(String, Value)> {
-        let response = self.meta.build_object("failed", &self.completed_output, &self.text_buf, None, Some(msg));
+        let response = self.meta.build_object("failed", &self.ordered_output(), &self.text_buf, None, Some(msg));
         vec![self.emit("response.failed", json!({"response": response}))]
     }
 }
@@ -723,13 +808,14 @@ fn estimate_input_tokens(messages: &[Msg]) -> u64 {
     (chars as u64 / 4).max(1)
 }
 
+/// Stores the response unless `store` is false. One that is too large is not stored, and then `response` says `store: false`.
 fn persist_if_enabled(
     engine: &Engine,
     meta: &ResponseMeta,
     mut history_messages: Vec<Msg>,
     assistant_msg: Option<Msg>,
     output: Vec<Value>,
-    response: Value,
+    response: &mut Value,
 ) {
     if !meta.store {
         return;
@@ -739,17 +825,21 @@ fn persist_if_enabled(
     }
     let record = StoredResponse {
         id: meta.id.clone(),
+        owner: meta.owner.clone(),
         model: meta.model.clone(),
         created_at: meta.created_at,
         previous_response_id: meta.previous_response_id.clone(),
         instructions: meta.instructions.clone(),
         messages: history_messages,
         output,
-        response,
+        response: response.clone(),
     };
-    if let Err(e) = engine.save_oai_response(&record) {
-        tracing::warn!(response_id = %meta.id, "failed to persist /v1/responses record: {e}");
+    match engine.save_oai_response(&record) {
+        Ok(true) => return,
+        Ok(false) => tracing::warn!(response_id = %meta.id, "/v1/responses record too large: not stored"),
+        Err(e) => tracing::warn!(response_id = %meta.id, "failed to persist /v1/responses record: {e}"),
     }
+    response["store"] = json!(false);
 }
 
 fn async_stream_events(
@@ -774,10 +864,11 @@ fn async_stream_events(
                     Some((evs, (stream, enc, history, true)))
                 }
                 None => {
-                    let fin = enc.finish();
+                    let mut fin = enc.finish();
                     if let Some(hist) = history.take() {
-                        persist_if_enabled(&engine, &enc.meta, hist, fin.assistant_msg, fin.output, fin.response);
+                        persist_if_enabled(&engine, &enc.meta, hist, fin.assistant_msg, fin.output, &mut fin.response);
                     }
+                    fin.events.push(enc.terminal(&fin.response));
                     Some((fin.events, (stream, enc, history, true)))
                 }
             }
@@ -787,12 +878,37 @@ fn async_stream_events(
     head.chain(body)
 }
 
+/// The owner of what is stored through the owner token over plain HTTP from the network: whoever sends it is not
+/// trusted as the person at this computer, so it does not share their id. Random ids never look like this one.
+const REMOTE_OWNER_ID: &str = "tok_owner_remote";
+
+/// Who owns what this request stores: its token, or the person at this computer.
+fn caller_id(ctx: &AuthContext) -> &str {
+    match &ctx.token {
+        Some(t) if t.kind == TokenKind::Owner && !ctx.full => REMOTE_OWNER_ID,
+        Some(t) => &t.id,
+        None => OWNER_ID,
+    }
+}
+
+/// Whose stored responses this request may use: its own. The person at this computer, who can already read every
+/// session, is not limited (`None`).
+fn visible_owner(ctx: &AuthContext) -> Option<&str> {
+    (!ctx.full).then(|| caller_id(ctx))
+}
+
 /// `POST /v1/responses`
-pub async fn create(State(s): State<AppState>, Json(body): Json<Value>) -> Result<Response, ApiError> {
+pub(crate) async fn create(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthContext>,
+    Json(body): Json<Value>,
+) -> Result<Response, ApiError> {
     let prior_messages = if let Some(prev_id) = body.get("previous_response_id").and_then(Value::as_str).filter(|id| !id.trim().is_empty())
     {
-        let prev =
-            s.engine.get_oai_response(prev_id)?.ok_or_else(|| Error::NotFound(format!("risposta precedente '{prev_id}' non trovata")))?;
+        let prev = s
+            .engine
+            .get_oai_response(prev_id, visible_owner(&ctx))?
+            .ok_or_else(|| Error::NotFound(format!("risposta precedente '{prev_id}' non trovata")))?;
         prev.messages
     } else {
         Vec::new()
@@ -806,6 +922,7 @@ pub async fn create(State(s): State<AppState>, Json(body): Json<Value>) -> Resul
 
     let meta = ResponseMeta {
         id: aiw_core::ids::new_id("resp"),
+        owner: caller_id(&ctx).to_string(),
         model: shown_model,
         created_at: aiw_core::datetime::unix_seconds(jiff::Timestamp::now()),
         instructions: parsed.instructions,
@@ -816,6 +933,8 @@ pub async fn create(State(s): State<AppState>, Json(body): Json<Value>) -> Resul
         store: parsed.store,
         reasoning_effort: parsed.reasoning_effort,
         text_format: parsed.text_format,
+        tools: parsed.tools_echo,
+        tool_choice: parsed.tool_choice,
         metadata: parsed.metadata,
     };
 
@@ -851,7 +970,9 @@ pub async fn create(State(s): State<AppState>, Json(body): Json<Value>) -> Resul
                 entry.2.push_str(&arguments);
             }
             ChatDelta::Usage(u) => {
-                usage_in = u.prompt_tokens.max(usage_in);
+                if u.prompt_tokens > 0 {
+                    usage_in = u.prompt_tokens;
+                }
                 usage_out = u.completion_tokens;
             }
             ChatDelta::Done { finish_reason: fr } => finish_reason = fr,
@@ -892,22 +1013,31 @@ pub async fn create(State(s): State<AppState>, Json(body): Json<Value>) -> Resul
     }
 
     let status = response_status(finish_reason.as_deref());
-    let response = meta.build_object(status, &output, &text, Some((usage_in, usage_out)), None);
+    let mut response = meta.build_object(status, &output, &text, Some((usage_in, usage_out)), None);
     let assistant_msg = assistant_msg_from_output(&text, &saved_calls);
-    persist_if_enabled(&s.engine, &meta, parsed.history_messages, assistant_msg, output, response.clone());
+    persist_if_enabled(&s.engine, &meta, parsed.history_messages, assistant_msg, output, &mut response);
 
     Ok(Json(response).into_response())
 }
 
 /// `GET /v1/responses/{id}`
-pub async fn get(State(s): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    let rec = s.engine.get_oai_response(&id)?.ok_or_else(|| Error::NotFound(format!("risposta '{id}' non trovata")))?;
+pub(crate) async fn get(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthContext>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let rec =
+        s.engine.get_oai_response(&id, visible_owner(&ctx))?.ok_or_else(|| Error::NotFound(format!("risposta '{id}' non trovata")))?;
     Ok(Json(rec.response))
 }
 
 /// `DELETE /v1/responses/{id}`
-pub async fn delete(State(s): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, ApiError> {
-    if !s.engine.delete_oai_response(&id)? {
+pub(crate) async fn delete(
+    State(s): State<AppState>,
+    Extension(ctx): Extension<AuthContext>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    if !s.engine.delete_oai_response(&id, visible_owner(&ctx))? {
         return Err(ApiError::new(Error::NotFound(format!("risposta '{id}' non trovata"))));
     }
     Ok(Json(json!({"id": id, "object": "response", "deleted": true})))
@@ -1010,10 +1140,10 @@ mod tests {
         assert!(to_chat_request(&json!({"input": "hi", "background": true}), "m", vec![]).is_err());
     }
 
-    #[test]
-    fn stream_encoder_emits_ordered_lifecycle_events_for_reasoning_text_and_tools() {
-        let meta = ResponseMeta {
+    fn test_meta() -> ResponseMeta {
+        ResponseMeta {
             id: "resp_test".into(),
+            owner: OWNER_ID.into(),
             model: "default".into(),
             created_at: 1_700_000_000,
             instructions: None,
@@ -1024,9 +1154,71 @@ mod tests {
             store: true,
             reasoning_effort: Some("medium".into()),
             text_format: json!({"type": "text"}),
+            tools: vec![],
+            tool_choice: "auto",
             metadata: json!({}),
-        };
-        let mut enc = StreamEncoder::new(meta, 5);
+        }
+    }
+
+    #[test]
+    fn refuses_values_it_would_otherwise_misread() {
+        for bad in [
+            json!({"store": "false"}),
+            json!({"store": 0}),
+            json!({"stream": "true"}),
+            json!({"background": "true"}),
+            json!({"max_output_tokens": 4_294_967_297u64}),
+            json!({"max_output_tokens": -1}),
+            json!({"max_output_tokens": "100"}),
+            json!({"tool_choice": "required"}),
+            json!({"tool_choice": {"type": "function", "name": "ping"}}),
+        ] {
+            let mut body = bad.clone();
+            body["input"] = json!("hi");
+            assert!(matches!(to_chat_request(&body, "m", vec![]), Err(Error::Invalid(_))), "should reject {bad}");
+        }
+        let nulls = json!({"input": "hi", "store": null, "stream": null, "max_output_tokens": null, "tool_choice": null});
+        let parsed = to_chat_request(&nulls, "m", vec![]).unwrap();
+        assert!(parsed.store && !parsed.stream && parsed.chat.max_tokens.is_none() && parsed.tool_choice == "auto");
+    }
+
+    #[test]
+    fn tool_choice_none_hides_the_tools_from_the_model_and_keeps_them_in_the_response() {
+        let tools = json!([{"type": "function", "function": {"name": "ping", "parameters": {"type": "object"}}}]);
+        let parsed = to_chat_request(&json!({"input": "hi", "tools": tools, "tool_choice": "none"}), "m", vec![]).unwrap();
+        assert!(parsed.chat.tools.is_empty());
+        assert_eq!(parsed.tool_choice, "none");
+        assert_eq!(parsed.tools_echo[0]["name"], "ping");
+    }
+
+    #[test]
+    fn each_item_has_its_own_text_and_the_output_follows_the_indexes() {
+        let mut enc = StreamEncoder::new(test_meta(), 500);
+        let mut events = enc.push(ChatDelta::Text("first".into()));
+        let call = ChatDelta::ToolCall { index: 0, id: Some("call_1".into()), name: Some("ping".into()), arguments: "{}".into() };
+        events.extend(enc.push(call));
+        events.extend(enc.push(ChatDelta::Text("second".into())));
+        events.extend(enc.push(ChatDelta::Usage(TokenUsage { prompt_tokens: 10, completion_tokens: 2, ..Default::default() })));
+        events.extend(enc.push(ChatDelta::Done { finish_reason: Some("length".into()) }));
+        let fin = enc.finish();
+        events.extend(fin.events);
+        events.push(enc.terminal(&fin.response));
+
+        let done: Vec<&Value> = events.iter().filter(|(n, _)| n == "response.output_text.done").map(|(_, d)| &d["text"]).collect();
+        assert_eq!(done, ["first", "second"]);
+        let kinds: Vec<&Value> = fin.output.iter().map(|o| &o["type"]).collect();
+        assert_eq!(kinds, ["message", "function_call", "message"]);
+        assert_eq!(fin.output[2]["content"][0]["text"], "second");
+        assert_eq!(fin.response["output_text"], "firstsecond");
+        assert_eq!(fin.response["usage"]["input_tokens"], 10, "the real number wins over a larger estimate");
+        let (last, data) = events.last().unwrap();
+        assert_eq!(last, "response.incomplete");
+        assert_eq!(data["response"]["incomplete_details"]["reason"], "max_output_tokens");
+    }
+
+    #[test]
+    fn stream_encoder_emits_ordered_lifecycle_events_for_reasoning_text_and_tools() {
+        let mut enc = StreamEncoder::new(test_meta(), 5);
         let mut events = enc.start();
         events.extend(enc.push(ChatDelta::Reasoning("thinking...".into())));
         events.extend(enc.push(ChatDelta::Text("Hello ".into())));
@@ -1041,6 +1233,7 @@ mod tests {
         events.extend(enc.push(ChatDelta::Done { finish_reason: Some("tool_calls".into()) }));
         let fin = enc.finish();
         events.extend(fin.events);
+        events.push(enc.terminal(&fin.response));
         let final_resp = fin.response;
 
         let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
