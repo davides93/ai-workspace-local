@@ -3,6 +3,7 @@ import { currentLocaleTag } from "../../../shared/lib/format";
 
 import type { InferenceProfile, LocalModel, RuntimeInfo } from "../../../shared/api/types";
 import { t, t as tr } from "../../../shared/i18n";
+import { normalizeModelLoadInt, validateModelLoadConfig } from "../../../shared/lib/modelLimits";
 import { isThinkingMode } from "../../../shared/lib/thinking";
 import { slugify, uniqueId } from "./agents";
 /** A speech model (Whisper to listen, a Piper voice to speak): it serves the voice mode, never a chat profile. */
@@ -71,19 +72,19 @@ export function normalizeProfile(p: InferenceProfile): InferenceProfile {
   put("temperature", p.params.temperature);
   put("top_p", p.params.top_p);
   put("max_tokens", p.params.max_tokens === undefined ? undefined : Math.round(p.params.max_tokens));
-  put("context", p.params.context === undefined ? undefined : Math.round(p.params.context));
+  put("context", normalizeModelLoadInt(p.params.context));
   if (isThinkingMode(p.params.thinking)) params.thinking = p.params.thinking;
   const budget = p.params.thinking_budget;
   if (budget !== undefined && Number.isFinite(budget) && budget >= 1) params.thinking_budget = Math.round(budget);
   // Only with the automatic runtime; adapters need a runtime that loads them at start.
   if (p.runtime_id === AUTO_RUNTIME && p.params.allow_remote) params.allow_remote = true;
-  const gpuLayers = p.params.gpu_layers;
-  if (gpuLayers !== undefined && Number.isFinite(gpuLayers)) params.gpu_layers = Math.round(gpuLayers);
+  const gpuLayers = normalizeModelLoadInt(p.params.gpu_layers);
+  if (gpuLayers !== undefined) params.gpu_layers = gpuLayers;
   if (typeof p.params.flash_attn === "boolean") params.flash_attn = p.params.flash_attn;
   const cacheType = p.params.cache_type?.trim();
   if (cacheType) params.cache_type = cacheType;
-  const threads = p.params.threads;
-  if (threads !== undefined && Number.isFinite(threads)) params.threads = Math.round(threads);
+  const threads = normalizeModelLoadInt(p.params.threads);
+  if (threads !== undefined) params.threads = threads;
   const adapters =
     p.runtime_id === AUTO_RUNTIME
       ? []
@@ -138,8 +139,13 @@ export function validateProfile(
   if (tp !== undefined && (!Number.isFinite(tp) || tp <= 0 || tp > 1))
     issues.push({ field: "top_p", level: "error", message: tr("agents.top_p_va_da_0") });
   const c = p.params.context;
-  if (c !== undefined && (!Number.isFinite(c) || c < 512))
-    issues.push({ field: "context", level: "error", message: tr("agents.il_contesto_minimo_e_512") });
+  const loadErrors = validateModelLoadConfig({
+    ctx_size: c,
+    gpu_layers: p.params.gpu_layers,
+    cache_type: p.params.cache_type,
+    threads: p.params.threads,
+  });
+  if (loadErrors.ctx_size) issues.push({ field: "context", level: "error", message: tr("models.load_err_ctx") });
   const m = p.params.max_tokens;
   if (m !== undefined && (!Number.isFinite(m) || m < 1))
     issues.push({ field: "max_tokens", level: "error", message: tr("agents.indica_almeno_1_token_di") });
@@ -149,15 +155,9 @@ export function validateProfile(
   const tb = p.params.thinking_budget;
   if (tb !== undefined && (!Number.isFinite(tb) || tb < 1))
     issues.push({ field: "thinking_budget", level: "error", message: tr("agents.indica_almeno_1_token_di_2") });
-  const gl = p.params.gpu_layers;
-  if (gl !== undefined && (!Number.isFinite(gl) || gl < -1 || gl > 999))
-    issues.push({ field: "gpu_layers", level: "error", message: tr("agents.gpu_layers_err") });
-  const ct = p.params.cache_type?.trim();
-  if (ct && ct !== "f16" && ct !== "q8_0" && ct !== "q4_0")
-    issues.push({ field: "cache_type", level: "error", message: tr("agents.cache_type_err") });
-  const th = p.params.threads;
-  if (th !== undefined && (!Number.isFinite(th) || th < 1 || th > 256))
-    issues.push({ field: "threads", level: "error", message: tr("agents.cpu_threads_err") });
+  if (loadErrors.gpu_layers) issues.push({ field: "gpu_layers", level: "error", message: tr("agents.gpu_layers_err") });
+  if (loadErrors.cache_type) issues.push({ field: "cache_type", level: "error", message: tr("agents.cache_type_err") });
+  if (loadErrors.threads) issues.push({ field: "threads", level: "error", message: tr("agents.cpu_threads_err") });
   const named = (p.params.adapters ?? []).filter((a) => a.path.trim() !== "");
   const runtime = ctx.runtimes.find((r) => r.id === p.runtime_id);
   if (named.length > 0 && p.runtime_id === AUTO_RUNTIME) {
