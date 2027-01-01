@@ -2,6 +2,8 @@
 
 ## Non rilasciato
 
+- **Dipendenze: chiusi gli avvisi di sicurezza di `zbus` e `zvariant`** (RUSTSEC-2026-0724, -0740, -0741 e -0752), usate su Linux per il portachiavi e l'integrazione con il desktop; `field-offset` 0.3.6, ritirata dal registro, passa alla 0.3.8.
+
 ## 0.5.0-beta.18 - pre-release
 
 - **Attenzione: il database passa allo schema v20 (dalla v13 della beta.17) e l'aggiornamento non si può annullare. Fai un backup prima di aggiornare.** Una versione precedente rifiuta di aprire un database già aggiornato.
