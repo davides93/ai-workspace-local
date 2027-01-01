@@ -12,7 +12,6 @@ mod harness_api;
 mod kb_api;
 mod mcp_server;
 pub mod mesh;
-mod responses;
 mod scopes;
 mod security;
 mod tls;
@@ -293,7 +292,7 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
                 "auth.owner_token_over_lan",
             ),
             (Some(a), Required::Scope(Scope::Gateway | Scope::A2a | Scope::Mcp)) if a.kind == TokenKind::Gateway => (
-                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi",
+                "questo token di app non ha il permesso per questo servizio: crealo con l'ambito giusto in Sicurezza → Accessi e rete",
                 "auth.gateway_scope_denied",
             ),
             _ => ("questo token non ha il permesso per questa funzione: serve l'accesso completo di questo computer", "auth.insufficient_scope"),
@@ -559,8 +558,6 @@ pub fn router(engine: Engine, ui_dir: Option<PathBuf>) -> Router {
         .route("/api/adapters/{id}", get(adapter).delete(delete_adapter))
         .route("/v1/models", get(gateway::models))
         .route("/v1/chat/completions", post(gateway::chat_completions))
-        .route("/v1/responses", post(responses::create))
-        .route("/v1/responses/{id}", get(responses::get).delete(responses::delete))
         .route("/v1/embeddings", post(gateway::embeddings))
         .route("/v1/messages", post(anthropic::messages))
         .route("/v1/messages/count_tokens", post(anthropic::count_tokens))
@@ -1411,7 +1408,9 @@ async fn cancel_task(State(s): State<AppState>, Path(id): Path<String>) -> ApiRe
 }
 // ---- channels (Telegram, Slack, email) and the IMAP accounts of the mail connector
 async fn channels(State(s): State<AppState>) -> ApiResult<Vec<ChannelInfo>> {
-    ok(s.engine.channels()?)
+    let e = s.engine.clone();
+    let out = tokio::task::spawn_blocking(move || e.channels()).await.map_err(Error::other)??;
+    ok(out)
 }
 async fn create_channel(State(s): State<AppState>, Json(body): Json<ChannelCreate>) -> ApiResult<ChannelInfo> {
     ok(s.engine.channel_create(body)?)
@@ -1748,7 +1747,7 @@ async fn run_events_sse(
 
 /// Workspace-level topic invalidation stream (`GET /api/events`).
 /// Carries only lightweight topic names and timestamps; owner-only topics (`browser`,
-/// `browser_view`, `channels`) are filtered out when the caller does not hold `FULL` access.
+/// `browser_view`, `channels`, `contexts`, `mesh`) are filtered out when the caller does not hold `FULL` access.
 async fn workspace_events_sse(State(s): State<AppState>, IsOwner(owner): IsOwner) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = s.engine.subscribe_workspace();
     // Send an immediate comment frame so browsers fire EventSource.onopen without waiting for the first event.
@@ -2742,8 +2741,6 @@ mod tests_prompts;
 mod tests_recommend;
 #[cfg(test)]
 mod tests_remote;
-#[cfg(test)]
-mod tests_responses;
 #[cfg(test)]
 mod tests_security;
 #[cfg(test)]

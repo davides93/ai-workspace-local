@@ -7,10 +7,10 @@ export const integrationsIt = {
   "integrations.da_dove_si_collega_il": "Da dove si collega il client",
   "integrations.da_questo_computer": "Da questo computer",
   "integrations.da_un_altro_dispositivo": "Da un altro dispositivo",
-  "integrations.impostazioni": "Impostazioni",
+  "integrations.sicurezza_accessi_e_rete": "Sicurezza → Accessi e rete",
   "integrations.aiw_serve_lan": "aiw serve --lan",
   "integrations.il_server_ascolta_solo_su":
-    "Il server ascolta solo su questo computer. Attiva «Accesso dalla LAN» nelle {link} (o avvia {code}): gli esempi qui sotto usano un indirizzo da sostituire.",
+    "Il server ascolta solo su questo computer. Attiva «Accesso dalla LAN» e la cifratura TLS in {link} (o avvia {code}): gli esempi qui sotto usano un indirizzo da sostituire.",
   "integrations.host": "Host",
   "integrations.origin": "Origin",
   "integrations.script_curl_e_sdk_rispondono":
@@ -26,7 +26,7 @@ export const integrationsIt = {
   "integrations.x_api_key": "x-api-key",
   "integrations.dispositivi": "Dispositivi",
   "integrations.servono_l_accesso_dalla_lan":
-    "Servono l'accesso dalla LAN e il token del pairing, da inviare come {code} oppure {code2}. Il token si ottiene accoppiando il dispositivo da {link}.",
+    "Servono l'accesso dalla LAN (configurabile con TLS in {link2}) e il token del pairing, da inviare come {code} oppure {code2}. Il token si ottiene accoppiando il dispositivo da {link}.",
   "integrations.richiede_il_token": "richiede il token",
   "integrations.usa_il_segreto_del_workflow": "usa il segreto del workflow",
   "integrations.url_di_base": "URL di base",
@@ -73,7 +73,6 @@ export const integrationsIt = {
   "integrations.usa_i_modelli_locali_da":
     "Usa i modelli locali da qualsiasi client o SDK OpenAI: cambia solo la base URL.",
   "integrations.elenco_dei_modelli": "Elenco dei modelli",
-  "integrations.responses_api": "Responses API",
   "integrations.python_sdk_openai": "Python (SDK openai)",
   "integrations.javascript_fetch": "JavaScript (fetch)",
   "integrations.api_compatibile_anthropic": "API compatibile Anthropic",
@@ -103,7 +102,7 @@ export const integrationsIt = {
   "integrations.sicurezza": "Sicurezza",
   "integrations.guida_titolo": "Guida: modelli su /v1, agenti su /agui",
   "integrations.guida_intro":
-    "Due ingressi con scopi diversi. I modelli stanno su {code}: API compatibile OpenAI (Responses, Chat Completions, embeddings, voce). Gli agenti stanno su {code2}: il protocollo AG-UI, con l'agente di AI Workspace, i suoi strumenti, le sue regole e le sue approvazioni, non il modello nudo.",
+    "Due ingressi con scopi diversi. I modelli stanno su {code}: API compatibile OpenAI (Chat Completions, embeddings, voce; non l'API Responses). Gli agenti stanno su {code2}: il protocollo AG-UI, con l'agente di AI Workspace, i suoi strumenti, le sue regole e le sue approvazioni, non il modello nudo.",
   "integrations.guida_token_titolo": "Token",
   "integrations.guida_token_testo":
     "Da questo computer non serve nessun token. Da un altro dispositivo {code} accetta un token «gateway» (per le app di terzi) o «device»; {code2} vuole un token «device»: uno «gateway» riceve 403, perché l'agente usa i suoi strumenti. I token si creano in {link}. I segreti e le conferme degli strumenti di gestione restano del solo proprietario: da un token «device» non si danno.",
