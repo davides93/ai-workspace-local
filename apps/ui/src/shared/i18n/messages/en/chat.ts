@@ -666,4 +666,7 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.confronta_scegli_per_continuare": "Pick a reply to continue this chat",
   "chat.confronta_promossa": "Reply added to conversation",
   "chat.confronta_unita": "Merged reply added to conversation",
+  "chat.cloud_budget_fallback_role":
+    "Cloud budget reached ({used}/{limit} tokens): the {role} turn stays on the local model.",
+  "chat.cloud_budget_fallback": "Cloud budget reached ({used}/{limit} tokens): this turn stays on the local model.",
 } as const;
