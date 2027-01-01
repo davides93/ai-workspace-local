@@ -118,13 +118,13 @@ export OPENAI_API_KEY=aiw_…                                               # il
 ./target/release/aiw tokens rotate tok_…      # ne mette uno nuovo al suo posto
 ```
 
-Lo stesso si fa dall'app in Sicurezza → Accessi (modalità Sviluppatore: «Nuovo token per un'app»); lì i
+Lo stesso si fa dall'app in Sicurezza → Accessi e rete (modalità Sviluppatore: «Nuovo token per un'app»); lì i
 dispositivi accoppiati hanno «Scollega». Con `--scope mcp` e `--scope a2a` il token apre anche `/mcp` e `/a2a`.
 
 #### Cifrare la rete (TLS)
 
 Con `--lan` il traffico è HTTP in chiaro: chi è sulla stessa rete può leggere codice di pairing, token e
-conversazioni. Per cifrarlo imposta `server.tls` (Impostazioni, o Sicurezza → Rete) e riavvia `aiw serve`:
+conversazioni. Per cifrarlo imposta `server.tls` (Impostazioni, o Sicurezza → Accessi e rete) e riavvia `aiw serve`:
 
 - `self_signed`: AIW crea un'autorità locale e un certificato per il nome del computer, `localhost` e
   gli indirizzi di rete (si rinnova da solo se gli indirizzi cambiano). L'impronta SHA-256 dell'autorità è nel
@@ -132,7 +132,7 @@ conversazioni. Per cifrarlo imposta `server.tls` (Impostazioni, o Sicurezza → 
 - `files`: il tuo certificato (`server.tls.cert_file`, `server.tls.key_file`, file PEM).
 
 Un **browser** su un altro dispositivo non può fissare un certificato: mostrerà un avviso finché non
-installi l'autorità (`GET /api/tls/ca.pem`, o «Scarica il certificato» in Sicurezza → Rete) e confronti
+installi l'autorità (`GET /api/tls/ca.pem`, o «Scarica il certificato» in Sicurezza → Accessi e rete) e confronti
 l'impronta. Con TLS attivo il listener rifiuta l'HTTP in chiaro dalla rete (da questo computer resta
 accessibile `http://127.0.0.1:<porta>`).
 

@@ -1349,7 +1349,7 @@ export function ChatView() {
   const onSwitchVersion = useMemo(
     () =>
       openId && !isTemporary
-        ? (messageId: string, versionId: string) => void conv.switchVersion(messageId, versionId)
+        ? (messageId: string, versionId: string) => conv.switchVersion(messageId, versionId)
         : undefined,
     [openId, isTemporary, conv.switchVersion],
   );
