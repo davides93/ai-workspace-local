@@ -39,7 +39,7 @@ interface Props {
   onEdit?: (messageId: string, content: string) => Promise<boolean> | void;
   onRegenerate?: (messageId: string) => void;
   versions?: TurnVersionsResponse;
-  onSwitchVersion?: (messageId: string, versionId: string) => void;
+  onSwitchVersion?: (messageId: string, versionId: string) => Promise<boolean>;
   /** Far from the end when the conversation opened: its text is not laid out until it comes near the screen (chat.css). */
   cold?: boolean;
   /** Temporary highlight applied when deep-linking to this message from search. */
@@ -411,7 +411,7 @@ function AssistantTextRow({
   busy?: boolean;
   onRegenerate?: (messageId: string) => void;
   versions?: TurnVersionsResponse;
-  onSwitchVersion?: (messageId: string, versionId: string) => void;
+  onSwitchVersion?: (messageId: string, versionId: string) => Promise<boolean>;
   rateable?: boolean;
   rating?: Feedback;
   ratePending?: boolean;

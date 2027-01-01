@@ -29,7 +29,8 @@ interface Props {
   onBranch?: (messageId: string) => void;
   onRegenerate?: (messageId: string) => void;
   versions?: TurnVersionsResponse;
-  onSwitchVersion?: (messageId: string, versionId: string) => void;
+  /** Resolves to `false` when the version did not change. */
+  onSwitchVersion?: (messageId: string, versionId: string) => Promise<boolean>;
 }
 
 /**
@@ -71,6 +72,12 @@ export function MessageActions({
       setNoteOpen(false);
     }
   }, [value]);
+
+  // Another version of the reply is another message, with its own note.
+  useEffect(() => {
+    restoreNoteFocusRef.current = false;
+    setNoteOpen(false);
+  }, [messageId]);
 
   const closeNote = (restoreFocus: boolean) => {
     restoreNoteFocusRef.current = restoreFocus;
@@ -141,6 +148,12 @@ export function MessageActions({
     }
   }, [versions?.active_index, versions?.total, busy]);
 
+  const switchTo = async (dir: "prev" | "next", versionId: string) => {
+    pendingSwitchDirRef.current = dir;
+    // A failed switch changes nothing: without this the next run to end would take the focus.
+    if ((await onSwitchVersion?.(messageId, versionId)) === false) pendingSwitchDirRef.current = null;
+  };
+
   const statItems: { key: string; text: string; title: string; reason?: boolean }[] = [];
   if (stats) {
     if (stats.tokens_per_s !== undefined && stats.tokens_per_s > 0) {
@@ -207,8 +220,7 @@ export function MessageActions({
               title={t("chat.versione_precedente")}
               onClick={() => {
                 if (!prevVersion) return;
-                pendingSwitchDirRef.current = "prev";
-                onSwitchVersion(messageId, prevVersion.id);
+                void switchTo("prev", prevVersion.id);
               }}
             >
               &lt;
@@ -225,8 +237,7 @@ export function MessageActions({
               title={t("chat.versione_successiva")}
               onClick={() => {
                 if (!nextVersion) return;
-                pendingSwitchDirRef.current = "next";
-                onSwitchVersion(messageId, nextVersion.id);
+                void switchTo("next", nextVersion.id);
               }}
             >
               &gt;

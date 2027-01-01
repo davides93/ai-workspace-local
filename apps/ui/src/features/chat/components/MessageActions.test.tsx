@@ -54,10 +54,11 @@ function VersionSwitcherHarness({
         onRate={() => {}}
         onClear={() => {}}
         versions={versions}
-        onSwitchVersion={(id, versionId) => {
+        onSwitchVersion={async (id, versionId) => {
           onSwitchSpy?.(id, versionId);
           const next = versions.versions.find((v) => v.id === versionId);
           if (next) setActiveIndex(next.index);
+          return !!next;
         }}
       />
     </div>
@@ -250,5 +251,49 @@ describe("MessageActions", () => {
     expect(externalBtn).toHaveFocus();
     const group = screen.getByRole("group", { name: t("chat.versioni_risposta") });
     expect(within(group).getByRole("status")).toHaveTextContent(t("chat.versione_stato", { current: 1, total: 2 }));
+  });
+
+  it("does not take the focus at the end of a later run when the switch failed", async () => {
+    setLanguageSetting("en");
+    const actions = (busy: boolean) => (
+      <MessageActions
+        messageId="msg_1"
+        text="Assistant reply"
+        rateable={false}
+        busy={busy}
+        onRate={() => {}}
+        onClear={() => {}}
+        versions={makeVersions(2, 2)}
+        onSwitchVersion={async () => false}
+      />
+    );
+    const { user, rerender } = renderIn(actions(false), new MockTransport());
+    const prevBtn = screen.getByRole("button", { name: t("chat.versione_precedente") });
+    await user.click(prevBtn);
+    prevBtn.blur();
+
+    rerender(actions(true));
+    rerender(actions(false));
+    expect(prevBtn).toBeEnabled();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("closes the note when the row shows another version of the reply", async () => {
+    setLanguageSetting("en");
+    const actions = (id: string) => (
+      <MessageActions
+        messageId={id}
+        text="Assistant reply"
+        rateable
+        rating={makeFeedback(-1, undefined, id)}
+        onRate={() => {}}
+        onClear={() => {}}
+      />
+    );
+    const { user, rerender } = renderIn(actions("msg_1"), new MockTransport());
+    await user.click(screen.getByRole("button", { name: t("chat.aggiungi_una_nota") }));
+    expect(screen.getByRole("textbox")).toBeInTheDocument();
+    rerender(actions("msg_2"));
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });

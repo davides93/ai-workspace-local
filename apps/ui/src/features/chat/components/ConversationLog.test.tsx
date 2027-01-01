@@ -1,7 +1,8 @@
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { renderIn } from "../../../test-utils/render";
-import type { Item } from "../model/items";
+import type { TurnVersionsResponse } from "../../../shared/api/types";
+import { renderIn, screen, within } from "../../../test-utils/render";
+import { type Item, itemKeys } from "../model/items";
 import { ConversationLog, type ConversationLogHandle } from "./ConversationLog";
 
 // Which replies are marked cold (chat.css skips their layout) depends on the conversation as it was when it opened, not on how long
@@ -74,5 +75,45 @@ describe("ConversationLog: rows far from the end", () => {
     expect(ref.current).not.toBeNull();
     expect(typeof ref.current?.scrollToBottom).toBe("function");
     expect(() => ref.current?.scrollToBottom()).not.toThrow();
+  });
+});
+
+// Every version of a reply is a message with its own id, and a version can have more rows than another.
+describe("ConversationLog: switching the version of a reply", () => {
+  const turn = (...rows: Item[]): Item[] => [{ kind: "user", id: "msg_u", text: "domanda" }, ...rows];
+  const text = (id: string): Item => ({ kind: "text", id, text: `testo ${id}`, streaming: false });
+  const versionsOf = (active: number, ...ids: string[]): Record<string, TurnVersionsResponse> => {
+    const info: TurnVersionsResponse = {
+      anchor_message_id: "msg_u",
+      active_index: active,
+      total: 2,
+      versions: [1, 2].map((n) => ({ id: `ver_${n}`, index: n, created_at: "", active: n === active })),
+    };
+    return Object.fromEntries(["msg_u", ...ids].map((id) => [id, info]));
+  };
+
+  it("keeps the same buttons, moves the focus to the one that still works and announces the version", async () => {
+    const onSwitchVersion = vi.fn(async () => true);
+    const first = versionsOf(2, "msg_b");
+    const second = versionsOf(1, "msg_a0", "msg_a1");
+    const log = (items: Item[], versions: Record<string, TurnVersionsResponse>) => (
+      <ConversationLog {...props} {...{ items, versions, onSwitchVersion }} sessionKey="s1" />
+    );
+    const { user, rerender } = renderIn(log(turn(text("msg_b")), first));
+    const switcher = screen.getByRole("group", { name: "Versioni della risposta" });
+    await user.click(within(switcher).getByRole("button", { name: "Versione precedente" }));
+    expect(onSwitchVersion).toHaveBeenCalledWith("msg_b", "ver_1");
+
+    rerender(log(turn(text("msg_a0"), text("msg_a1")), second));
+    expect(screen.getAllByRole("group", { name: "Versioni della risposta" }).at(-1)).toBe(switcher);
+    expect(within(switcher).getByRole("button", { name: "Versione successiva" })).toHaveFocus();
+    expect(within(switcher).getByRole("status")).toHaveTextContent("Versione 1 di 2");
+  });
+
+  it("gives every row its own key, also when several rows belong to the same versioned turn", () => {
+    const rows = [...turn(text("msg_a0"), text("msg_a1")), { ...turn()[0], id: "msg_v" } as Item, text("msg_c")];
+    const keys = itemKeys(rows, versionsOf(1, "msg_a0", "msg_a1"));
+    expect(new Set(keys).size).toBe(rows.length);
+    expect(itemKeys(turn(text("msg_b")), versionsOf(2, "msg_b"))[1]).toBe(keys[2]);
   });
 });
