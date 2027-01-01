@@ -105,6 +105,12 @@ export function LiveTrafficPanel() {
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const loadSeq = useRef(0);
+  // One snapshot at a time: traffic that keeps asking for a new one must not keep throwing away the answers.
+  const readingRef = useRef(false);
+  // Asked for while one was on its way: read again after it.
+  const againRef = useRef(false);
+  // A text arrived since the snapshot on its way was asked for: capture was on.
+  const textsRef = useRef(false);
   // The live stream in use. Turning capture off and emptying the log open a new one: what the old one still has on its
   // way was written before, texts included.
   const streamRef = useRef(0);
@@ -112,17 +118,31 @@ export function LiveTrafficPanel() {
   // Entries that arrive while a snapshot is on its way: it may not have them.
   const arrivedRef = useRef<GatewayLogEntry[]>([]);
 
-  const mergeEntry = useCallback((incoming: GatewayLogEntry) => {
+  const mergeEntry = useCallback((incoming: GatewayLogEntry, hideTexts: boolean) => {
     arrivedRef.current = [incoming, ...arrivedRef.current].slice(0, MAX_BUFFER);
     setEntries((prev) => {
       if (prev.some((e) => e.id === incoming.id)) return prev;
-      return [incoming, ...prev].slice(0, MAX_BUFFER);
+      return [hideTexts ? withoutCapture(incoming) : incoming, ...prev].slice(0, MAX_BUFFER);
     });
+  }, []);
+
+  /** The answer of the snapshot on its way, if any, no longer counts. */
+  const dropSnapshot = useCallback(() => {
+    loadSeq.current++;
+    readingRef.current = false;
+    againRef.current = false;
+    arrivedRef.current = [];
   }, []);
 
   const loadSnapshot = useCallback(async () => {
     if (changingRef.current) return;
+    if (readingRef.current) {
+      againRef.current = true;
+      return;
+    }
     const seq = ++loadSeq.current;
+    readingRef.current = true;
+    textsRef.current = false;
     arrivedRef.current = [];
     try {
       const snap = await api.gatewayLogs();
@@ -137,8 +157,11 @@ export function LiveTrafficPanel() {
         const newer = snap.capture_payloads ? arrived : arrived.map(withoutCapture);
         return [...newer, ...[...snap.entries].reverse()].slice(0, MAX_BUFFER);
       });
-      confirmedRef.current = true;
-      setCapture(snap.capture_payloads);
+      // Off, but a text arrived meanwhile: one of the two is old.
+      const unsure = !snap.capture_payloads && textsRef.current;
+      if (unsure) againRef.current = true;
+      confirmedRef.current = !againRef.current;
+      setCapture(unsure ? null : snap.capture_payloads);
       setCapacity(snap.capacity || MAX_BUFFER);
     } catch (err) {
       if (seq !== loadSeq.current) return;
@@ -147,54 +170,62 @@ export function LiveTrafficPanel() {
       }
       if (!confirmedRef.current) setCapture(null);
     }
+    readingRef.current = false;
+    if (againRef.current) {
+      againRef.current = false;
+      void loadSnapshot();
+    }
   }, [api]);
 
   /** Drops what is still on its way and reads the log again on a new stream. */
   const restart = useCallback(() => {
-    loadSeq.current++;
-    arrivedRef.current = [];
+    dropSnapshot();
     setStream(++streamRef.current);
-  }, []);
+  }, [dropSnapshot]);
 
   useEffect(() => {
     let active = true;
     const current = () => active && stream === streamRef.current;
-    /** Something may have been missed, a change of the switch too. */
-    const catchUp = () => {
-      confirmedRef.current = false;
-      void loadSnapshot();
-    };
     void loadSnapshot();
 
     const unsub = api.subscribeGatewayLogs?.(
       (entry) => {
         if (!current()) return;
-        // No texts while the switch says off: either it was turned on from elsewhere, and the log read again has them, or
-        // they were on their way when it was turned off.
-        const unexpected = captureRef.current === false && Boolean(entry.request_body || entry.response_body);
-        if (!pausedRef.current) mergeEntry(unexpected ? withoutCapture(entry) : entry);
-        if (unexpected) catchUp();
+        const texts = Boolean(entry.request_body || entry.response_body);
+        if (texts) textsRef.current = true;
+        // No texts until the switch says on: the log read again has them.
+        if (!pausedRef.current) mergeEntry(entry, texts && captureRef.current !== true);
+        if (texts && captureRef.current === false) {
+          // Turned on from elsewhere, or on its way when it was turned off. Not off any more, until the server says so.
+          confirmedRef.current = false;
+          captureRef.current = null;
+          setCapture(null);
+          if (!readingRef.current) void loadSnapshot();
+        }
       },
       (isConnected) => {
         if (current()) setConnected(isConnected);
       },
       () => {
-        if (current()) catchUp();
+        if (!current()) return;
+        // Something may have been missed, a change of the switch too.
+        confirmedRef.current = false;
+        void loadSnapshot();
       },
     );
 
     return () => {
       active = false;
-      loadSeq.current++;
+      dropSnapshot();
       unsub?.();
     };
-  }, [api, stream, mergeEntry, loadSnapshot]);
+  }, [api, stream, mergeEntry, dropSnapshot, loadSnapshot]);
 
   const handleToggleCapture = async (next: boolean) => {
     setCaptureBusy(true);
     changingRef.current = true;
     // A snapshot asked for before this change has the old switch and the old texts.
-    loadSeq.current++;
+    dropSnapshot();
     // The server applies it before its answer arrives: on until it says off.
     setCapture(true);
     let confirmed: boolean | null = null;

@@ -32,6 +32,7 @@ function entry(id: string, over: Partial<GatewayLogEntry> = {}): GatewayLogEntry
   };
 }
 
+const toggleOff = () => screen.queryByRole("switch", { name: t("integrations.live_capture_payloads"), checked: false });
 const paths = () => [...document.querySelectorAll(".live-path")].map((el) => el.textContent);
 
 describe("LiveTrafficPanel", () => {
@@ -250,14 +251,20 @@ describe("LiveTrafficPanel", () => {
   it("drops the texts of a live request when the snapshot says capture is off", async () => {
     const mock = new MockTransport();
     let answer = () => {};
-    vi.spyOn(mock, "gatewayLogs").mockReturnValue(
-      new Promise((resolve) => {
-        answer = () => resolve({ entries: [], capture_payloads: false, capacity: 500 });
-      }),
-    );
+    const read = vi
+      .spyOn(mock, "gatewayLogs")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = () => resolve({ entries: [], capture_payloads: false, capacity: 500 });
+        }),
+      )
+      .mockResolvedValue({ entries: [entry("live")], capture_payloads: false, capacity: 500 });
     renderPanel(mock);
     act(() => mock.emitGatewayLog(entry("live", { request_body: '"my prompt"' })));
     await act(async () => answer());
+    // The text says on, the snapshot says off: asked once more, and no text in the meantime.
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(toggleOff()).toBeInTheDocument();
     fireEvent.click(screen.getByText("/v1/live"));
     expect(document.body).not.toHaveTextContent("my prompt");
   });
@@ -423,6 +430,85 @@ describe("LiveTrafficPanel", () => {
       expect(unknown()).toBeInTheDocument();
       fireEvent.click(screen.getByText("/v1/late"));
       for (const text of ["my prompt", "my detail"]) expect(document.body).not.toHaveTextContent(text);
+    });
+
+    it.each([false, true])("lets one read answer while texts keep arriving (paused: %s)", async (paused) => {
+      const mock = new MockTransport();
+      await mock.clearGatewayLogs();
+      await act(async () => renderPanel(mock));
+      expect(toggleOff()).toBeInTheDocument();
+      if (paused) fireEvent.click(screen.getByRole("button", { name: t("integrations.live_pause") }));
+      await mock.setGatewayLogCapture(true);
+      const get = mock.gatewayLogs.bind(mock);
+      let answer = () => {};
+      const read = vi.spyOn(mock, "gatewayLogs").mockImplementation(async () => {
+        const snap = await get();
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return snap;
+      });
+      const text = (id: string) => mock.emitGatewayLog(entry(id, { request_body: `"prompt ${id}"` }));
+      await act(async () => text("a"));
+      expect(unknown()).toBeInTheDocument();
+      await act(async () => ["b", "c"].map(text));
+      expect(read).toHaveBeenCalledTimes(1);
+      if (!paused) {
+        fireEvent.click(screen.getByText("/v1/c"));
+        expect(document.body).not.toHaveTextContent("prompt c");
+      }
+      await act(async () => answer());
+      expect(toggle()).toHaveAttribute("aria-checked", "true");
+      expect(read).toHaveBeenCalledTimes(1);
+      // The texts that the snapshot does not have yet are there too.
+      if (!paused) expect(document.body).toHaveTextContent("prompt c");
+      await act(async () => text("d"));
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays not confirmed while what it reads and what arrives disagree", async () => {
+      const mock = new MockTransport();
+      await act(async () => renderPanel(mock));
+      const answers: Array<() => void> = [];
+      const get = mock.gatewayLogs.bind(mock);
+      vi.spyOn(mock, "gatewayLogs").mockImplementation(async () => {
+        const snap = await get();
+        await new Promise<void>((resolve) => answers.push(resolve));
+        return snap;
+      });
+      await act(async () => mock.emitGatewayLog(late));
+      await act(async () => mock.emitGatewayLog(entry("later", { request_body: '"my prompt"' })));
+      await act(async () => answers[0]());
+      expect(unknown()).toBeInTheDocument();
+      expect(answers).toHaveLength(2);
+      await act(async () => answers[1]());
+      expect(toggleOff()).toBeInTheDocument();
+      expect(answers).toHaveLength(2);
+    });
+
+    it("applies each read while entries keep being missed, and reads once more at the end", async () => {
+      const mock = new MockTransport();
+      await mock.clearGatewayLogs();
+      const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+      await act(async () => renderPanel(mock));
+      const answers: Array<() => void> = [];
+      const get = mock.gatewayLogs.bind(mock);
+      vi.spyOn(mock, "gatewayLogs").mockImplementation(async () => {
+        const snap = await get();
+        await new Promise<void>((resolve) => answers.push(resolve));
+        return snap;
+      });
+      const lagged = () => act(async () => subscribe.mock.calls[0][2]?.());
+      await mock.setGatewayLogCapture(true);
+      await lagged();
+      await lagged();
+      await lagged();
+      expect(answers).toHaveLength(1);
+      await act(async () => answers[0]());
+      expect(toggle()).toHaveAttribute("aria-checked", "true");
+      expect(answers).toHaveLength(2);
+      await act(async () => answers[1]());
+      expect(answers).toHaveLength(2);
     });
 
     it("notices that capture was turned on from elsewhere", async () => {
