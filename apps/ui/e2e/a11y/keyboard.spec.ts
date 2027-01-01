@@ -127,7 +127,7 @@ test.describe("keyboard", () => {
   }
 
   test("a dialog traps the focus and closes with Esc", async ({ page }) => {
-    await openApp(page, "/devices", { mode: "developer" });
+    await openApp(page, "/security/access", { mode: "developer" });
     await expectModal(
       page,
       page.getByRole("button", { name: "Nuovo token per un'app" }),

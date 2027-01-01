@@ -116,5 +116,7 @@ describe("legacyRedirect", () => {
     );
     expect(legacyRedirect("#/agents?tab=profiles")).toBe("#/models/profiles");
     expect(legacyRedirect("#agents?tab=profiles")).toBe("#/models/profiles");
+    expect(legacyRedirect("#/security/network")).toBe("#/security/access");
+    expect(legacyRedirect("#/security/network?foo=bar")).toBe("#/security/access?foo=bar");
   });
 });
