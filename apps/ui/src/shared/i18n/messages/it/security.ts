@@ -6,21 +6,17 @@ export const securityIt = {
   "security.policy": "Policy",
   "security.hook": "Hook",
   "security.sandbox": "Sandbox",
-  "security.accessi": "Accessi",
   "security.accessi_e_rete": "Accessi e rete",
   "security.rete": "Rete",
   "security.rete_e_cifratura": "Rete e cifratura",
   "security.accesso_dalla_lan": "Accesso dalla LAN",
   "security.cambia_porta_o_pem_in_impostazioni": "Cambia porta o PEM personalizzato in Impostazioni",
   "security.lan_riavvio_necessario":
-    "Modifica salvata: riavvia il servizio per applicarla (ora in ascolto su {current}).",
+    "L'impostazione salvata è diversa da ciò che è in funzione (ora in ascolto: {current}). Riavvia il servizio per applicarla; se lo avvii con «aiw serve --lan», vale quell'opzione.",
   "security.regole_sui_tool": "Regole sui tool",
   "security.valgono_per_tutti_gli_agenti": "Valgono per tutti gli agenti, sopra la loro modalità di approvazione.",
   "security.hook_del_ciclo_di_vita": "Hook del ciclo di vita",
   "security.comandi_di_shell_che_ricevono": "Comandi di shell che ricevono l'evento in JSON e possono bloccarlo.",
-  "security.chi_puo_usare_questo_computer":
-    "Chi può usare questo computer dalla rete: ogni dispositivo ha il suo token e si può scollegare da solo.",
-  "security.come_questo_computer_e_raggiungibile": "Come questo computer è raggiungibile e se il traffico è cifrato.",
   "security.revocato": "revocato",
   "security.scaduto": "scaduto",
   "security.ruota": "Ruota",
@@ -78,10 +74,11 @@ export const securityIt = {
   "security.questo_computer_e_raggiungibile_dalla":
     "{b} Questo computer è raggiungibile dalla rete locale in HTTP senza cifratura: chi è sulla stessa rete può leggere il codice di pairing, i token e le conversazioni. Scegli «Certificato di AIW» qui sotto e riavvia il servizio.",
   "security.tls_non_disponibile": "TLS non disponibile: {error}",
+  "security.certificato_salvato_non_valido":
+    "Resta in uso il certificato di prima, ma quello salvato non si carica: correggilo prima di riavviare, altrimenti il servizio non parte. {error}",
   "security.cifratura_della_rete": "Cifratura della rete",
   "security.indica_il_certificato_e_la":
     "Indica il certificato e la chiave (file PEM) in {link}: «server.tls.cert_file» e «server.tls.key_file».",
-  "security.impronta_del_certificato": "Impronta del certificato",
   "security.impronta_sha_256_dell_autorita": "Impronta (SHA-256) dell'autorità di AIW",
   "security.impronta_sha_256_del_certificato": "Impronta (SHA-256) del certificato",
   "security.scarica_il_certificato": "Scarica il certificato",
@@ -258,6 +255,11 @@ export const securityIt = {
   "security.attiva_https": "attiva (HTTPS)",
   "security.spenta_http": "spenta (HTTP)",
   "security.scelta_ma_non_ancora_attiva": "scelta, ma non ancora attiva: riavvia il servizio",
+  "security.tolta_ma_ancora_attiva": "tolta, ma ancora attiva: riavvia il servizio",
+  "security.in_uso_adesso": "in uso adesso",
+  "security.dopo_il_riavvio": "dopo il riavvio",
+  "security.certificato_cambiato_riavvia":
+    "Hai scelto un altro certificato, ma è ancora in uso quello di prima: riavvia il servizio. Dopo il riavvio i dispositivi già accoppiati vanno accoppiati di nuovo.",
   "security.modalita_di_approvazione": "Modalità di approvazione",
   "security.domini_consentiti_a_web_e": "Domini consentiti a web e browser",
   "security.questo_dispositivo_2": "Questo dispositivo",

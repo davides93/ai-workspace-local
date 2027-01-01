@@ -9,7 +9,6 @@ export const integrationsEn: Record<keyof typeof integrationsIt, string> = {
   "integrations.da_dove_si_collega_il": "Where the client connects from",
   "integrations.da_questo_computer": "From this computer",
   "integrations.da_un_altro_dispositivo": "From another device",
-  "integrations.impostazioni": "Settings",
   "integrations.sicurezza_accessi_e_rete": "Security → Access & network",
   "integrations.aiw_serve_lan": "aiw serve --lan",
   "integrations.il_server_ascolta_solo_su":

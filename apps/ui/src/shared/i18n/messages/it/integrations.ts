@@ -7,7 +7,6 @@ export const integrationsIt = {
   "integrations.da_dove_si_collega_il": "Da dove si collega il client",
   "integrations.da_questo_computer": "Da questo computer",
   "integrations.da_un_altro_dispositivo": "Da un altro dispositivo",
-  "integrations.impostazioni": "Impostazioni",
   "integrations.sicurezza_accessi_e_rete": "Sicurezza → Accessi e rete",
   "integrations.aiw_serve_lan": "aiw serve --lan",
   "integrations.il_server_ascolta_solo_su":

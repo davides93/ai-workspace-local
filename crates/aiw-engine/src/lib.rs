@@ -5778,6 +5778,9 @@ impl Engine {
         if key == "proactive.level" {
             self.proactive_level_set();
         }
+        if key == "server.tls" {
+            self.tls_prepare();
+        }
         if key.starts_with("connectors.") {
             self.sync_connectors();
         }

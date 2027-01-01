@@ -8,22 +8,17 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.policy": "Policy",
   "security.hook": "Hooks",
   "security.sandbox": "Sandbox",
-  "security.accessi": "Access",
   "security.accessi_e_rete": "Access & network",
   "security.rete": "Network",
   "security.rete_e_cifratura": "Network & encryption",
   "security.accesso_dalla_lan": "LAN access",
   "security.cambia_porta_o_pem_in_impostazioni": "Change port or custom PEM in Settings",
   "security.lan_riavvio_necessario":
-    "Change saved: restart the service for it to take effect (currently listening on {current}).",
+    "The saved setting differs from what is running (now listening on: {current}). Restart the service to apply it; if you start it with “aiw serve --lan”, that option wins.",
   "security.regole_sui_tool": "Tool rules",
   "security.valgono_per_tutti_gli_agenti": "They apply to all agents, on top of their approval mode.",
   "security.hook_del_ciclo_di_vita": "Lifecycle hooks",
   "security.comandi_di_shell_che_ricevono": "Shell commands that receive the event as JSON and can block it.",
-  "security.chi_puo_usare_questo_computer":
-    "Who can use this computer over the network: each device has its own token and can be disconnected individually.",
-  "security.come_questo_computer_e_raggiungibile":
-    "How this computer can be reached and whether the traffic is encrypted.",
   "security.revocato": "revoked",
   "security.scaduto": "expired",
   "security.ruota": "Rotate",
@@ -81,10 +76,11 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.questo_computer_e_raggiungibile_dalla":
     "{b} This computer can be reached from the local network over HTTP without encryption: anyone on the same network can read the pairing code, the tokens and the conversations. Choose “AIW certificate” below and restart the service.",
   "security.tls_non_disponibile": "TLS not available: {error}",
+  "security.certificato_salvato_non_valido":
+    "The previous certificate is still in use, but the saved one does not load: fix it before you restart, or the service will not start. {error}",
   "security.cifratura_della_rete": "Network encryption",
   "security.indica_il_certificato_e_la":
     "Specify the certificate and key (PEM files) in {link}: “server.tls.cert_file” and “server.tls.key_file”.",
-  "security.impronta_del_certificato": "Certificate fingerprint",
   "security.impronta_sha_256_dell_autorita": "Fingerprint (SHA-256) of the AIW certificate authority",
   "security.impronta_sha_256_del_certificato": "Fingerprint (SHA-256) of the certificate",
   "security.scarica_il_certificato": "Download the certificate",
@@ -276,6 +272,11 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.attiva_https": "on (HTTPS)",
   "security.spenta_http": "off (HTTP)",
   "security.scelta_ma_non_ancora_attiva": "chosen, but not active yet: restart the service",
+  "security.tolta_ma_ancora_attiva": "turned off, but still active: restart the service",
+  "security.in_uso_adesso": "in use now",
+  "security.dopo_il_riavvio": "after the restart",
+  "security.certificato_cambiato_riavvia":
+    "You chose another certificate, but the previous one is still in use: restart the service. After the restart, devices that are already paired need to be paired again.",
   "security.modalita_di_approvazione": "Approval mode",
   "security.domini_consentiti_a_web_e": "Domains allowed for web and browser",
   "security.questo_dispositivo_2": "This device",
