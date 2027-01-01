@@ -145,8 +145,7 @@ export function validateProfile(
     cache_type: p.params.cache_type,
     threads: p.params.threads,
   });
-  if (loadErrors.ctx_size)
-    issues.push({ field: "context", level: "error", message: tr("agents.il_contesto_minimo_e_512") });
+  if (loadErrors.ctx_size) issues.push({ field: "context", level: "error", message: tr("models.load_err_ctx") });
   const m = p.params.max_tokens;
   if (m !== undefined && (!Number.isFinite(m) || m < 1))
     issues.push({ field: "max_tokens", level: "error", message: tr("agents.indica_almeno_1_token_di") });

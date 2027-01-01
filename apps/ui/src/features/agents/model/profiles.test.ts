@@ -174,6 +174,13 @@ describe("validateProfile", () => {
     expect(hasProfileErrors(issues)).toBe(true);
   });
 
+  it("names the whole range when the context is too large", () => {
+    const issues = validateProfile(ok({ params: { context: 1_048_577 } }), ctx);
+    expect(issues.find((i) => i.field === "context")?.message).toBe(
+      "La lunghezza del contesto deve essere tra 512 e 1.048.576.",
+    );
+  });
+
   it("checks the ranges of the parameters", () => {
     for (const params of [
       { temperature: 2.5 },
