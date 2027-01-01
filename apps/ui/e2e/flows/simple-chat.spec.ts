@@ -341,6 +341,29 @@ test.describe("the assistant from the chat", () => {
   });
 });
 
+test.describe("structured reply", () => {
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    test(`the pill of the header opens the options on the control, at ${size.width} px`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await openApp(page, "/chat/ses_pdf");
+      const options = page.getByRole("dialog", { name: "Opzioni della conversazione" });
+      const control = options.getByRole("group", { name: "Output strutturato" });
+      await page.getByRole("button", { name: /^Opzioni della conversazione/ }).click();
+      await options.getByText("Parametri avanzati").click();
+      await options.getByText(/^Parametri tecnici/).click();
+      await control.getByRole("button", { name: "Oggetto JSON" }).click();
+      await page.keyboard.press("Escape");
+      await expect(options).toBeHidden();
+
+      await page.getByTestId("chat-schema-pill").click();
+      await expect(control.getByRole("button", { name: "Oggetto JSON" })).toBeInViewport({ ratio: 1 });
+    });
+  }
+});
+
 test.describe("email drafts of the assistant", () => {
   test("a strip above the message box opens the drafts to review, which are the same cards as in Canali, and sends nothing by itself", async ({
     page,

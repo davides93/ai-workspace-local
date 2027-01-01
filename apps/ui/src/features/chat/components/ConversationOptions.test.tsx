@@ -658,6 +658,55 @@ describe("ConversationOptions", () => {
     expect(screen.getByTestId("conv-technical-params")).not.toHaveAttribute("open");
   });
 
+  it("auto-expands Advanced parameters and Technical parameters when opened with initialSection='technical'", () => {
+    setLanguageSetting("en");
+    renderIn(
+      <ConversationOptions
+        session={{ ...SESSION, inference_overrides: { response_format: { type: "json_object" } } }}
+        profile={PROFILE}
+        agent={AGENT}
+        initialSection="technical"
+        onPatchSession={vi.fn()}
+        onClose={vi.fn()}
+      />,
+      new MockTransport(),
+    );
+
+    expect(screen.getByTestId("conv-advanced-params")).toHaveAttribute("open");
+    expect(screen.getByTestId("conv-technical-params")).toHaveAttribute("open");
+    expect(screen.getByTestId("ws-opt-structured-output")).toBeInTheDocument();
+    expect(screen.getByTestId("conv-technical-active-badge")).toHaveTextContent(
+      t("chat.output_strutturato_attivo_badge"),
+    );
+  });
+
+  it("scrolls to the structured reply when the sections around it are already open", () => {
+    const original = Element.prototype.scrollIntoView;
+    const calls: { target: string | null; closed: number }[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      let closed = 0;
+      for (let el = this.parentElement; el; el = el.parentElement)
+        if (el instanceof HTMLDetailsElement && !el.open) closed++;
+      calls.push({ target: this.getAttribute("data-testid"), closed });
+    };
+    try {
+      renderIn(
+        <ConversationOptions
+          session={{ ...SESSION, inference_overrides: { response_format: { type: "json_object" } } }}
+          profile={PROFILE}
+          agent={AGENT}
+          initialSection="technical"
+          onPatchSession={vi.fn()}
+          onClose={vi.fn()}
+        />,
+        new MockTransport(),
+      );
+      expect(calls).toEqual([{ target: "ws-opt-structured-output", closed: 0 }]);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("tracks saving, saved, and inline error states for model, approval mode, and reset", async () => {
     setLanguageSetting("en");
     const models: InferenceProfile[] = [

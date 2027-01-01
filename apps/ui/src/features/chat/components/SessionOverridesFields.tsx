@@ -1,4 +1,13 @@
-import { type Dispatch, type Ref, type SetStateAction, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type Ref,
+  type SetStateAction,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useOptionalApi } from "../../../shared/api/context";
 import type { Transport } from "../../../shared/api/transport";
 import type {
@@ -410,6 +419,7 @@ export function SessionOverridesFields({
   running,
   idPrefix,
   mode = "developer",
+  defaultTechnicalOpen = false,
   ref,
   onPatch,
   onSaveStateChange,
@@ -421,6 +431,8 @@ export function SessionOverridesFields({
   running: boolean;
   idPrefix: string;
   mode?: "developer" | "simple";
+  /** Simple mode: expand the nested technical parameters disclosure on mount. */
+  defaultTechnicalOpen?: boolean;
   ref?: Ref<SessionOverridesHandle>;
   onPatch: OnPatch;
   onSaveStateChange?: (state: SaveFeedbackState) => void;
@@ -659,6 +671,14 @@ export function SessionOverridesFields({
   };
 
   const isSimple = mode === "simple";
+  const techDetailsRef = useRef<HTMLDetailsElement>(null);
+  const structuredRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (defaultTechnicalOpen && techDetailsRef.current) {
+      techDetailsRef.current.open = true;
+      structuredRef.current?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [defaultTechnicalOpen]);
   const defaultTemp = agent?.inference_overrides?.temperature ?? profile?.params.temperature;
   const defaultTopP = agent?.inference_overrides?.top_p ?? profile?.params.top_p;
   const defaultMaxTokens = agent?.inference_overrides?.max_tokens ?? profile?.params.max_tokens;
@@ -685,8 +705,9 @@ export function SessionOverridesFields({
     draft.output_mode === "json_schema" && !errors.response_format && validateResponseFormatSchema(draft.schema).ok;
 
   const structuredOutputField = (
-    <div className="ws-ctrl-field ws-ctrl-structured" data-testid={`${idPrefix}-structured-output`}>
+    <div ref={structuredRef} className="ws-ctrl-field ws-ctrl-structured" data-testid={`${idPrefix}-structured-output`}>
       <span className="eyebrow">{t("chat.output_strutturato")}</span>
+      {isSimple && <p className="ws-ctrl-helper">{t("chat.output_strutturato_simple_hint")}</p>}
       <Segmented
         label={t("chat.output_strutturato")}
         className="ws-ctrl-seg"
@@ -700,9 +721,11 @@ export function SessionOverridesFields({
       />
       {draft.output_mode !== "off" && (
         <p className="faint text-xs ws-ctrl-hint" data-testid={`${idPrefix}-grammar-note`}>
-          {supportsGrammar && runtimeLabel
-            ? t("chat.output_strutturato_grammar_note", { runtime: runtimeLabel })
-            : t("chat.output_strutturato_fallback_note")}
+          {isSimple
+            ? t("chat.output_strutturato_simple_note")
+            : supportsGrammar && runtimeLabel
+              ? t("chat.output_strutturato_grammar_note", { runtime: runtimeLabel })
+              : t("chat.output_strutturato_fallback_note")}
         </p>
       )}
       {draft.output_mode === "json_schema" && (
@@ -892,20 +915,32 @@ export function SessionOverridesFields({
       {isSimple ? (
         <>
           {systemPromptField}
-          <details className="ws-tech-params" data-testid="conv-technical-params">
-            <summary className="ws-tech-summary">{t("chat.parametri_tecnici_campionamento")}</summary>
-            <div className="ws-tech-body">{technicalFields}</div>
+          <details ref={techDetailsRef} className="ws-tech-params" data-testid="conv-technical-params">
+            <summary className="ws-tech-summary">
+              <span className="ws-tech-summary-main">
+                <span className="ws-tech-summary-label">{t("chat.parametri_tecnici_campionamento")}</span>
+                {draft.output_mode !== "off" && (
+                  <span className="ws-tech-active-pill" data-testid="conv-technical-active-badge">
+                    {t("chat.output_strutturato_attivo_badge")}
+                  </span>
+                )}
+              </span>
+            </summary>
+            <div className="ws-tech-body">
+              {technicalFields}
+              <hr className="ws-ctrl-divider" />
+              {structuredOutputField}
+            </div>
           </details>
         </>
       ) : (
         <>
           {technicalFields}
           {systemPromptField}
+          <hr className="ws-ctrl-divider" />
+          {structuredOutputField}
         </>
       )}
-
-      <hr className="ws-ctrl-divider" />
-      {structuredOutputField}
 
       {running && <span className="faint text-xs">{t("chat.controlli_bloccati_in_esecuzione")}</span>}
       {[...new Set(Object.values(serverErrors).filter(Boolean))].map((message) => (

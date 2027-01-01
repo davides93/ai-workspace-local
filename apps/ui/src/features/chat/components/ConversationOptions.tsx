@@ -67,6 +67,7 @@ export function ConversationOptions({
   routing,
   running = false,
   preparingChat = false,
+  initialSection,
   onPatchSession,
   onDeleted,
   onClose,
@@ -114,6 +115,8 @@ export function ConversationOptions({
   running?: boolean;
   /** A message is opening a new chat: what that chat takes from these choices stays as it is meanwhile. */
   preparingChat?: boolean;
+  /** Optional section to auto-expand when the sheet opens (e.g. clicking the structured reply pill). */
+  initialSection?: "technical";
   onPatchSession?: (patch: SessionPatchInput) => Promise<unknown> | void;
   onDeleted?: (id: string) => void;
   onClose: () => void;
@@ -521,7 +524,12 @@ export function ConversationOptions({
             </div>
           )}
           {session && onPatchSession && (
-            <details className="ws-advanced-params" data-testid="conv-advanced-params">
+            // Open from the first render: the fields inside scroll to the structured reply as soon as they mount.
+            <details
+              className="ws-advanced-params"
+              data-testid="conv-advanced-params"
+              open={initialSection === "technical" || undefined}
+            >
               <summary className="ws-advanced-summary">
                 <span>{t("chat.parametri_avanzati")}</span>
                 {hasAdvancedOverrides(session) && (
@@ -547,6 +555,7 @@ export function ConversationOptions({
                   running={running}
                   idPrefix="ws-opt"
                   mode="simple"
+                  defaultTechnicalOpen={initialSection === "technical"}
                   ref={fieldsRef}
                   onPatch={onPatchSession}
                   onSaveStateChange={feedback.notifyExternalState}
