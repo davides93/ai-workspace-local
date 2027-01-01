@@ -65,8 +65,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-      - name: Run TestFlight readiness helper tests
-        run: node --test scripts/ci/testflight-ready.test.mjs
+      - name: Run CI script unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          test_files=(scripts/ci/*.test.mjs)
+          if [[ ${#test_files[@]} -eq 0 ]]; then
+            echo "Error: no test files matched scripts/ci/*.test.mjs" >&2
+            exit 1
+          fi
+          node --test 'scripts/ci/*.test.mjs'
 
   core:
     name: Core Rust (fmt, clippy, test)
