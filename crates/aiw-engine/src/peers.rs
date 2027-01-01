@@ -164,6 +164,7 @@ impl Engine {
             tracing::warn!("MCP del dispositivo {}: {e}", peer.name);
         }
         self.audit_system("pair_peer", &format!("accoppiato con {} ({base})", peer.name));
+        self.notify(crate::WorkspaceTopic::Mesh);
         Ok(peer)
     }
 
@@ -201,6 +202,7 @@ impl Engine {
             self.update_runtime_settings("aiw-peer", cleared)?;
         }
         self.audit_system("remove_peer", &format!("rimosso {}", peer.name));
+        self.notify(crate::WorkspaceTopic::Mesh);
         Ok(())
     }
 }

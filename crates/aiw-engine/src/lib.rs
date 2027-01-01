@@ -374,12 +374,33 @@ pub enum WorkspaceTopic {
     Proposals,
     Tasks,
     Update,
+    Audit,
+    Contexts,
+    Mesh,
+    Memories,
+    Kb,
+    Train,
 }
 
 impl WorkspaceTopic {
     /// Topics that require owner (`FULL`) access and must be filtered out for `DEVICE`-scoped streams.
     pub fn is_owner_only(self) -> bool {
-        matches!(self, Self::Browser | Self::BrowserView | Self::Channels)
+        matches!(self, Self::Browser | Self::BrowserView | Self::Channels | Self::Contexts | Self::Mesh)
+    }
+}
+
+/// Minimum interval between emitted [`WorkspaceTopic::Audit`] notifications during tool bursts.
+const AUDIT_NOTIFY_MIN_INTERVAL: Duration = Duration::from_secs(5);
+
+pub(crate) struct AuditNotifyState {
+    min_interval: Duration,
+    last_sent: Option<Instant>,
+    trailing_scheduled: bool,
+}
+
+impl Default for AuditNotifyState {
+    fn default() -> Self {
+        Self { min_interval: AUDIT_NOTIFY_MIN_INTERVAL, last_sent: None, trailing_scheduled: false }
     }
 }
 
@@ -468,6 +489,7 @@ pub(crate) struct Inner {
     pub kb_jobs: Mutex<kb::Jobs>,
     pub bus: broadcast::Sender<RunEventMsg>,
     pub workspace_bus: broadcast::Sender<WorkspaceEvent>,
+    pub(crate) audit_notify: Mutex<AuditNotifyState>,
     pub workflow_runs: Mutex<Vec<WorkflowRun>>,
     pub workflow_cancels: Mutex<HashMap<String, CancellationToken>>,
     pub scheduler: Mutex<aiw_workflow::Scheduler>,
@@ -807,6 +829,7 @@ impl Engine {
             kb_jobs: Default::default(),
             bus,
             workspace_bus,
+            audit_notify: Default::default(),
             workflow_runs: Default::default(),
             workflow_cancels: Default::default(),
             scheduler: Default::default(),
@@ -1067,8 +1090,75 @@ impl Engine {
         self.0.workspace_bus.subscribe()
     }
     pub fn notify(&self, topic: WorkspaceTopic) {
+        if topic == WorkspaceTopic::Audit {
+            self.notify_audit();
+            return;
+        }
+        Self::emit_workspace_event(&self.0, topic);
+    }
+
+    fn emit_workspace_event(inner: &Inner, topic: WorkspaceTopic) {
         let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        let _ = self.0.workspace_bus.send(WorkspaceEvent { topic, ts });
+        let _ = inner.workspace_bus.send(WorkspaceEvent { topic, ts });
+    }
+
+    /// Leading-edge + trailing-edge rate-limiter for [`WorkspaceTopic::Audit`]: emits immediately
+    /// when idle, and coalesces high-frequency bursts into at most one notification per interval.
+    fn notify_audit(&self) {
+        if self.0.workspace_bus.receiver_count() == 0 {
+            return;
+        }
+        let delay = {
+            let mut state = self.0.audit_notify.lock().unwrap();
+            let now = Instant::now();
+            match state.last_sent {
+                Some(prev) if now.saturating_duration_since(prev) < state.min_interval => {
+                    if state.trailing_scheduled {
+                        return;
+                    }
+                    state.trailing_scheduled = true;
+                    state.min_interval.saturating_sub(now.saturating_duration_since(prev))
+                }
+                _ => {
+                    state.last_sent = Some(now);
+                    state.trailing_scheduled = false;
+                    Duration::ZERO
+                }
+            }
+        };
+        if delay.is_zero() {
+            Self::emit_workspace_event(&self.0, WorkspaceTopic::Audit);
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            self.0.audit_notify.lock().unwrap().trailing_scheduled = false;
+            return;
+        };
+        let weak = Arc::downgrade(&self.0);
+        handle.spawn(async move {
+            tokio::time::sleep(delay).await;
+            let Some(inner) = weak.upgrade() else { return };
+            {
+                let mut state = inner.audit_notify.lock().unwrap();
+                state.last_sent = Some(Instant::now());
+                state.trailing_scheduled = false;
+            }
+            Self::emit_workspace_event(&inner, WorkspaceTopic::Audit);
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_audit_notify_interval(&self, interval: Duration) {
+        let mut state = self.0.audit_notify.lock().unwrap();
+        state.min_interval = interval;
+        state.last_sent = None;
+        state.trailing_scheduled = false;
+    }
+
+    pub(crate) fn record_audit(&self, entry: &AuditEntry) {
+        if self.0.store.add_audit(entry).is_ok() {
+            self.notify(WorkspaceTopic::Audit);
+        }
     }
     /// Docker/Podman on this computer: installed, running, with compose. Read-only (nothing is installed, started or
     /// pulled); the probe launches the engines' command line with timeouts, so it runs off the async threads.
@@ -1291,7 +1381,7 @@ impl Engine {
     }
 
     pub(crate) fn audit_system(&self, action: &str, detail: &str) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,
@@ -1303,7 +1393,7 @@ impl Engine {
         });
     }
     fn audit_user(&self, action: &str, detail: &str) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,
@@ -3022,7 +3112,7 @@ impl Engine {
         Ok(())
     }
     fn audit_worktree(&self, session_id: &str, action: &str, detail: String) {
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: None,
@@ -5152,7 +5242,7 @@ impl Engine {
                         Some(&run_id),
                         format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
                     );
-                    let _ = self.0.store.add_audit(&AuditEntry {
+                    self.record_audit(&AuditEntry {
                         id: new_id("aud"),
                         ts: now_rfc3339(),
                         run_id: Some(run_id),
@@ -5213,7 +5303,7 @@ impl Engine {
                 self.session_allow(s).lock().unwrap().insert(p.req.tool.clone());
             }
         }
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(p.req.run_id.clone()),
@@ -5304,7 +5394,7 @@ impl Engine {
         }
         let now = jiff::Zoned::now();
         if let Some(block) = self.automation_gate().evaluate(&now, false) {
-            let _ = self.0.store.add_audit(&AuditEntry {
+            self.record_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: None,
@@ -5346,7 +5436,7 @@ impl Engine {
             if let Some(block) = self.automation_gate().evaluate(&now, false) {
                 tracing::info!(workflow = %id, reason = block.reason, "scheduled trigger skipped by safety gate");
                 self.record_workflow_skip(Some(format!("{name}: {}", block.text)));
-                let _ = self.0.store.add_audit(&AuditEntry {
+                self.record_audit(&AuditEntry {
                     id: new_id("aud"),
                     ts: now_rfc3339(),
                     run_id: None,
@@ -5394,7 +5484,7 @@ impl Engine {
         let run_id = state.run.id.clone();
         let charge_budget = matches!(actor, "workflow" | "webhook")
             || matches!(wf.trigger, WorkflowTrigger::Cron { .. } | WorkflowTrigger::Interval { .. } | WorkflowTrigger::Webhook { .. });
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.clone()),
@@ -5497,7 +5587,7 @@ impl Engine {
                 return Err(Error::NotFound(format!("workflow {} non trovato", st.run.workflow_id)));
             }
         };
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.to_string()),
@@ -5544,7 +5634,7 @@ impl Engine {
             }
         }
         let _ = self.0.store.clear_workflow_state(run_id);
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.to_string()),
@@ -5626,7 +5716,7 @@ impl Engine {
             st.run.pause_text = Some("Interrotto dal riavvio dell'app: riprendi quando vuoi.".into());
             let _ = self.0.store.save_workflow_run(&st.run);
             let _ = self.0.store.save_workflow_state(&st);
-            let _ = self.0.store.add_audit(&AuditEntry {
+            self.record_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: Some(run_id.clone()),
@@ -5868,7 +5958,7 @@ impl Engine {
             return Err(Error::Conflict("il run è ancora in corso: fermalo prima di ripristinare i file".into()));
         }
         let res = aiw_tools::checkpoint::rewind(&self.0.dirs.checkpoints(), run_id)?;
-        let _ = self.0.store.add_audit(&AuditEntry {
+        self.record_audit(&AuditEntry {
             id: new_id("aud"),
             ts: now_rfc3339(),
             run_id: Some(run_id.into()),
@@ -6089,7 +6179,7 @@ impl Engine {
         let policy = Policy::new(mode, self.run_rules(), aiw_tools::shell::sandbox_backend().is_some());
         let subject = t.subject(&args);
         let audit = |decision: &str| {
-            let _ = self.0.store.add_audit(&AuditEntry {
+            self.record_audit(&AuditEntry {
                 id: new_id("aud"),
                 ts: now_rfc3339(),
                 run_id: Some(run_id.into()),

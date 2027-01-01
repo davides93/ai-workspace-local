@@ -2436,7 +2436,14 @@ export class MockTransport implements Transport {
 
   /** Pushes a synthetic workspace invalidation event to all active subscribers (used in tests and demo flows). */
   emitWorkspaceEvent(topic: WorkspaceTopic) {
-    if (this.secretScope === "device" && (topic === "browser" || topic === "browser_view" || topic === "channels"))
+    if (
+      this.secretScope === "device" &&
+      (topic === "browser" ||
+        topic === "browser_view" ||
+        topic === "channels" ||
+        topic === "contexts" ||
+        topic === "mesh")
+    )
       return;
     const ev: WorkspaceEvent = { topic, ts: Date.now() };
     for (const fn of this.workspaceListeners) {

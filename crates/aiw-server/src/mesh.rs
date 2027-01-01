@@ -72,6 +72,7 @@ fn create(engine: &Engine, port: u16, tls: bool) -> Result<Mesh, String> {
     let seen: Arc<Mutex<BTreeMap<String, Discovered>>> = Arc::default();
     let sink = seen.clone();
     let me = d.id.clone();
+    let notify_engine = engine.clone();
     std::thread::Builder::new()
         .name("aiw-mdns".into())
         .spawn(move || {
@@ -80,10 +81,11 @@ fn create(engine: &Engine, port: u16, tls: bool) -> Result<Mesh, String> {
                     ServiceEvent::ServiceResolved(info) => {
                         if let Some(dev) = from_resolved(&info).filter(|d| d.id != me) {
                             sink.lock().unwrap().insert(info.get_fullname().to_string(), dev);
+                            notify_engine.notify(aiw_engine::WorkspaceTopic::Mesh);
                         }
                     }
-                    ServiceEvent::ServiceRemoved(_, fullname) => {
-                        sink.lock().unwrap().remove(&fullname);
+                    ServiceEvent::ServiceRemoved(_, fullname) if sink.lock().unwrap().remove(&fullname).is_some() => {
+                        notify_engine.notify(aiw_engine::WorkspaceTopic::Mesh);
                     }
                     _ => {}
                 }

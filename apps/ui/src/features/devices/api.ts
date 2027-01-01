@@ -4,12 +4,18 @@ import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useSystem } from "../../shared/query/system";
+import { LIVE_POLL_MS, useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 
 const MESH_POLL_MS = 8_000;
 
 export function useMesh() {
   const api = useApi();
-  return useQuery({ queryKey: qk.mesh(), queryFn: () => api.mesh(), refetchInterval: MESH_POLL_MS });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({
+    queryKey: qk.mesh(),
+    queryFn: () => api.mesh(),
+    refetchInterval: live ? LIVE_POLL_MS : MESH_POLL_MS,
+  });
 }
 
 /** QR that pairs a phone in one step; only available once the device is reachable on the LAN. */

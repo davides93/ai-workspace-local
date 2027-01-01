@@ -87,7 +87,12 @@ export function useTestMailAccount() {
 
 export function useContexts() {
   const api = useApi();
-  return useQuery({ queryKey: qk.contexts.list(), queryFn: () => api.contexts(), refetchInterval: 8000 });
+  const live = useWorkspaceEventsConnected();
+  return useQuery({
+    queryKey: qk.contexts.list(),
+    queryFn: () => api.contexts(),
+    refetchInterval: live ? false : 8000,
+  });
 }
 
 export function useCreateContext() {
