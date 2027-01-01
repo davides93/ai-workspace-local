@@ -207,9 +207,9 @@ describe("accessible-name primitives", () => {
         withProposals,
       );
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Altro 2 proposte in attesa" })).toBeInTheDocument(),
+        expect(screen.getByRole("button", { name: "Strumenti rapidi 2 proposte in attesa" })).toBeInTheDocument(),
       );
-      const railMenuBtn = screen.getByRole("button", { name: "Altro 2 proposte in attesa" });
+      const railMenuBtn = screen.getByRole("button", { name: "Strumenti rapidi 2 proposte in attesa" });
       expect(railMenuBtn).not.toHaveAttribute("aria-label");
       expect(c3.querySelector(".rail-menu-wrap .nav-badge")).toHaveAttribute("aria-hidden", "true");
       u3();

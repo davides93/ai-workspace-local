@@ -15,6 +15,7 @@ export {
   type FieldIds,
   Input,
   mergeDescribedBy,
+  RangeInput,
   Select,
   Textarea,
   useFieldIds,

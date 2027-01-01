@@ -359,6 +359,7 @@ export const modelsIt = {
   "models.load_gpu_label": "Layer su GPU",
   "models.load_gpu_placeholder": "Predefinito del runtime",
   "models.load_gpu_hint": "0 = solo CPU, -1 = tutti i layer su GPU, oppure un numero specifico di layer.",
+  "models.load_gpu_auto": "Automatico (tutti i layer su GPU)",
   "models.load_flash_attn_label": "Flash Attention",
   "models.load_flash_attn_hint": "Riduce l'uso di VRAM e velocizza i prompt lunghi sulle GPU supportate.",
   "models.load_flash_attn_default": "Predefinito (runtime)",

@@ -84,7 +84,7 @@ for (const size of SIZES) {
           .getByRole("button", { name: /^Altro\b/ })
           .first()
           .click();
-        await expect(page.getByRole("dialog", { name: "Altro" })).toBeVisible();
+        await expect(page.getByRole("dialog", { name: "Strumenti rapidi" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
       });
 
@@ -111,7 +111,7 @@ for (const size of SIZES) {
       });
 
       test("new token dialog and the token shown once", async ({ page }, info) => {
-        await openApp(page, "/devices", { theme, mode: "developer" });
+        await openApp(page, "/security/access", { theme, mode: "developer" });
         await page.getByRole("button", { name: "Nuovo token per un'app" }).click();
         const form = page.getByRole("dialog", { name: "Nuovo token per un'app" });
         await expectNoBlockingViolations(page, info);
@@ -225,7 +225,7 @@ for (const size of SIZES) {
           .getByRole("button", { name: /^More\b/ })
           .first()
           .click();
-        await expect(page.getByRole("dialog", { name: "More" })).toBeVisible();
+        await expect(page.getByRole("dialog", { name: "Quick tools" })).toBeVisible();
         await expectNoBlockingViolations(page, info);
         await expectNoPlaceholderLeaks(page);
       });

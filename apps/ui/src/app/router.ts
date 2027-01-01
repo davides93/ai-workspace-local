@@ -141,6 +141,10 @@ export function legacyRedirect(hash: string): string | null {
     const qs = next.toString();
     return `#/models/profiles${qs ? `?${qs}` : ""}`;
   }
+  if (path === "/security/network") {
+    const qs = new URLSearchParams(query).toString();
+    return `#/security/access${qs ? `?${qs}` : ""}`;
+  }
   return normalized !== hash ? normalized : null;
 }
 

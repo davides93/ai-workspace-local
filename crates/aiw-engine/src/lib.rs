@@ -599,6 +599,12 @@ impl SessionPatch {
     }
 }
 
+struct ValidatedSessionFields {
+    routing_mode: Option<Option<String>>,
+    inference_overrides: Option<Option<aiw_core::api::InferenceOverrides>>,
+    system_prompt: Option<Option<String>>,
+}
+
 const SESSION_META_DOC_KINDS: [&str; 7] = [
     "worktree",
     "session_profile",
@@ -2121,6 +2127,28 @@ impl Engine {
         self.0.temporary.lock().unwrap().contains(id)
     }
 
+    /// Whether `run_id` (or its root run, for sub-agents) belongs to a temporary session, open or already closed.
+    pub(crate) fn is_temporary_run(&self, run_id: &str) -> bool {
+        let root = self.root_run(run_id);
+        let session_id = self.session_of_run(run_id).or_else(|| self.session_of_run(&root));
+        let temporary = self.0.temporary.lock().unwrap();
+        session_id.as_deref().is_some_and(|s| temporary.was_temporary(s))
+            || temporary.was_temporary_run(run_id)
+            || temporary.was_temporary_run(&root)
+    }
+
+    /// What the audit may say of something that happened in a chat or in a run: `detail`, or only that the chat was a
+    /// temporary one. A temporary chat promises that nothing of it reaches the disk, and that holds after it is closed too.
+    pub(crate) fn audit_detail(&self, session_id: Option<&str>, run_id: Option<&str>, detail: String) -> String {
+        let temporary = session_id.is_some_and(|s| self.0.temporary.lock().unwrap().was_temporary(s))
+            || run_id.is_some_and(|r| self.is_temporary_run(r));
+        if temporary {
+            TEMPORARY_AUDIT_DETAIL.into()
+        } else {
+            detail
+        }
+    }
+
     /// Sets the idle TTL used for evicting inactive temporary sessions from memory.
     pub fn set_temporary_session_ttl(&self, ttl: Duration) {
         self.0.temporary.lock().unwrap().set_ttl(ttl);
@@ -2341,9 +2369,24 @@ impl Engine {
         }
         Ok(cleaned)
     }
+    fn validate_session_patch_fields(&self, agent_id: &str, patch: &mut SessionPatch, owner: bool) -> Result<ValidatedSessionFields> {
+        if let Some(profile) = &patch.profile {
+            self.validate_session_profile(agent_id, profile.as_deref())?;
+        }
+        if let Some(mode) = &patch.mode {
+            self.validate_session_mode(agent_id, mode.as_deref(), owner)?;
+        }
+        let routing_mode = match &patch.routing_mode {
+            Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
+            None => None,
+        };
+        let inference_overrides = patch.inference_overrides.take().map(Self::validate_session_overrides).transpose()?;
+        let system_prompt = patch.system_prompt.take().map(Self::validate_session_prompt).transpose()?;
+        Ok(ValidatedSessionFields { routing_mode, inference_overrides, system_prompt })
+    }
     /// Applies multiple session updates in one call, validating all fields and hydrating the
     /// returned [`Session`] once at the end instead of once per field.
-    pub fn patch_session(&self, id: &str, patch: SessionPatch, owner: bool) -> Result<Session> {
+    pub fn patch_session(&self, id: &str, mut patch: SessionPatch, owner: bool) -> Result<Session> {
         if patch.is_empty() {
             return Err(Error::Invalid("niente da cambiare: indica almeno un campo da aggiornare".into()));
         }
@@ -2361,18 +2404,7 @@ impl Engine {
         self.evict_expired_temporary_sessions();
         let temp_agent_id = { self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone()) };
         if let Some(agent_id) = temp_agent_id {
-            if let Some(profile) = &patch.profile {
-                self.validate_session_profile(&agent_id, profile.as_deref())?;
-            }
-            if let Some(mode) = &patch.mode {
-                self.validate_session_mode(&agent_id, mode.as_deref(), owner)?;
-            }
-            let next_routing = match &patch.routing_mode {
-                Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
-                None => None,
-            };
-            let next_overrides = patch.inference_overrides.map(Self::validate_session_overrides).transpose()?;
-            let next_system_prompt = patch.system_prompt.map(Self::validate_session_prompt).transpose()?;
+            let validated = self.validate_session_patch_fields(&agent_id, &mut patch, owner)?;
             if patch.pinned.is_some() {
                 return Err(Error::Invalid("salva prima la chat temporanea nella cronologia per fissarla".into()));
             }
@@ -2390,13 +2422,13 @@ impl Engine {
             if let Some(mode) = patch.mode {
                 entry.session.mode = mode;
             }
-            if let Some(rm) = next_routing {
+            if let Some(rm) = validated.routing_mode {
                 entry.session.routing_mode = rm;
             }
-            if let Some(ov) = next_overrides {
+            if let Some(ov) = validated.inference_overrides {
                 entry.session.inference_overrides = ov;
             }
-            if let Some(sp) = next_system_prompt {
+            if let Some(sp) = validated.system_prompt {
                 entry.session.system_prompt = sp;
             }
             if let Some(topic) = cleaned_topic {
@@ -2410,18 +2442,7 @@ impl Engine {
         }
 
         let base = self.0.store.session(id)?;
-        if let Some(profile) = &patch.profile {
-            self.validate_session_profile(&base.agent_id, profile.as_deref())?;
-        }
-        if let Some(mode) = &patch.mode {
-            self.validate_session_mode(&base.agent_id, mode.as_deref(), owner)?;
-        }
-        let next_routing = match &patch.routing_mode {
-            Some(rm) => Some(self.validate_session_routing_mode(rm.as_deref())?),
-            None => None,
-        };
-        let next_overrides = patch.inference_overrides.map(Self::validate_session_overrides).transpose()?;
-        let next_system_prompt = patch.system_prompt.map(Self::validate_session_prompt).transpose()?;
+        let validated = self.validate_session_patch_fields(&base.agent_id, &mut patch, owner)?;
 
         if let Some(title) = cleaned_title {
             self.0.store.rename_session(id, &title)?;
@@ -2442,7 +2463,7 @@ impl Engine {
                 }
             }
         }
-        if let Some(rm) = next_routing {
+        if let Some(rm) = validated.routing_mode {
             match rm {
                 Some(val) => self.0.store.put_doc("session_routing_mode", id, &val)?,
                 None => {
@@ -2450,7 +2471,7 @@ impl Engine {
                 }
             }
         }
-        if let Some(ov) = next_overrides {
+        if let Some(ov) = validated.inference_overrides {
             match ov {
                 Some(val) => self.0.store.put_doc("session_inference_overrides", id, &val)?,
                 None => {
@@ -2458,7 +2479,7 @@ impl Engine {
                 }
             }
         }
-        if let Some(sp) = next_system_prompt {
+        if let Some(sp) = validated.system_prompt {
             match sp {
                 Some(val) => self.0.store.put_doc("session_system_prompt", id, &val)?,
                 None => {
@@ -2485,51 +2506,14 @@ impl Engine {
     /// Sets or clears the per-conversation hybrid routing override (`local_only` | `hybrid_ask` | `hybrid_auto`).
     /// `None` inherits the effective mode. A chat can only tighten that mode, never loosen `local_only`.
     pub fn set_session_routing_mode(&self, id: &str, mode: Option<&str>) -> Result<Session> {
-        self.evict_expired_temporary_sessions();
-        let is_temp = self.0.temporary.lock().unwrap().contains(id);
-        if !is_temp && !self.0.store.session_exists(id)? {
-            return Err(Error::NotFound(format!("sessione {id} non trovata")));
-        }
-        let next = self.validate_session_routing_mode(mode)?;
-        if is_temp {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.routing_mode = next;
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match next {
-            Some(val) => self.0.store.put_doc("session_routing_mode", id, &val)?,
-            None => {
-                self.0.store.delete_doc("session_routing_mode", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { routing_mode: Some(mode.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     /// Switches the model of a conversation: the next runs use `profile_id` (an `auto:*` id is allowed) instead of the agent's own
     /// profile. `None` goes back to the agent's. A team session keeps the profile of its own agent, so it refuses.
     pub fn set_session_profile(&self, id: &str, profile_id: Option<&str>) -> Result<Session> {
-        self.evict_expired_temporary_sessions();
-        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
-        let (agent_id, ephemeral) = match temp_agent_id {
-            Some(aid) => (aid, true),
-            None => (self.0.store.session(id)?.agent_id, false),
-        };
-        self.validate_session_profile(&agent_id, profile_id)?;
-        if ephemeral {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.profile = profile_id.map(String::from);
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match profile_id {
-            Some(p) => self.0.store.put_doc("session_profile", id, &p.to_string())?,
-            None => {
-                self.0.store.delete_doc("session_profile", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { profile: Some(profile_id.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     /// Overrides the approval mode of a single conversation (`plan` | `ask` | `auto-edit` | `auto` | `yolo`);
     /// `None` clears the override and returns to the agent's own mode.
@@ -2538,67 +2522,23 @@ impl Engine {
     /// (paired devices) may only tighten or keep the effective ceiling (never loosen above the
     /// stricter of the effective `policy.mode` and the session's agent mode).
     pub fn set_session_mode(&self, id: &str, mode: Option<&str>, owner: bool) -> Result<Session> {
-        self.evict_expired_temporary_sessions();
-        let temp_agent_id = self.0.temporary.lock().unwrap().get(id).map(|entry| entry.session.agent_id.clone());
-        let (agent_id, ephemeral) = match temp_agent_id {
-            Some(aid) => (aid, true),
-            None => (self.0.store.session(id)?.agent_id, false),
-        };
-        self.validate_session_mode(&agent_id, mode, owner)?;
-        if ephemeral {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.mode = mode.map(String::from);
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match mode {
-            Some(m) => self.0.store.put_doc("session_mode", id, &m.to_string())?,
-            None => {
-                self.0.store.delete_doc("session_mode", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { mode: Some(mode.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, owner)
     }
     /// Sets or clears sampling and context overrides for a single conversation.
     /// `None` or an empty `InferenceOverrides` clears all overrides and returns to the profile defaults.
     pub fn set_session_inference_overrides(&self, id: &str, overrides: Option<aiw_core::api::InferenceOverrides>) -> Result<Session> {
-        let is_temporary = self.known_session_is_temporary(id)?;
-        let next = Self::validate_session_overrides(overrides)?;
-        if is_temporary {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.inference_overrides = next;
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match next {
-            Some(ov) => self.0.store.put_doc("session_inference_overrides", id, &ov)?,
-            None => {
-                self.0.store.delete_doc("session_inference_overrides", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { inference_overrides: Some(overrides), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     /// Sets or clears the system prompt override for a single conversation.
     /// `None` or an empty/whitespace-only string clears the override and returns to the agent's own system prompt.
+    ///
+    /// Delegates to [`Engine::patch_session`] with owner privileges (`owner = true`); non-owner HTTP
+    /// requests (`PATCH /api/sessions/{id}`) enforce owner checks directly through [`Engine::patch_session`].
     pub fn set_session_system_prompt(&self, id: &str, prompt: Option<&str>) -> Result<Session> {
-        let is_temporary = self.known_session_is_temporary(id)?;
-        let next = Self::validate_session_prompt(prompt.map(str::to_owned))?;
-        if is_temporary {
-            let mut temp = self.0.temporary.lock().unwrap();
-            let entry = temp.get_mut(id).ok_or_else(|| Error::NotFound(format!("sessione {id} non trovata")))?;
-            entry.session.system_prompt = next;
-            entry.touch();
-            return Ok(entry.session.clone());
-        }
-        match next {
-            Some(p) => self.0.store.put_doc("session_system_prompt", id, &p)?,
-            None => {
-                self.0.store.delete_doc("session_system_prompt", id)?;
-            }
-        }
-        self.session(id)
+        let patch = SessionPatch { system_prompt: Some(prompt.map(str::to_owned)), ..Default::default() };
+        self.patch_session(id, patch, true)
     }
     pub fn create_session(&self, agent_id: &str, title: Option<String>) -> Result<Session> {
         self.create_session_with(agent_id, title, None)
@@ -2994,7 +2934,7 @@ impl Engine {
     pub fn delete_session(&self, id: &str) -> Result<()> {
         if self.is_temporary_session(id) {
             self.cancel_session_runs(id);
-            self.0.temporary.lock().unwrap().remove(id);
+            self.0.temporary.lock().unwrap().discard(id);
             self.0.runs.lock().unwrap().retain(|_, h| h.session_id.as_deref() != Some(id));
             self.0.session_allow.lock().unwrap().remove(id);
             self.0.session_image_consent.lock().unwrap().remove(id);
@@ -5027,21 +4967,27 @@ impl Engine {
         if from_apart || self.kept_apart(&target) {
             return note(format!("Passaggio a «{}» rifiutato: la conversazione non passa da o verso un agente isolato.", target.name));
         }
-        if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
+        let temporary = if let Some(entry) = self.0.temporary.lock().unwrap().get_mut(session_id) {
             entry.session.agent_id = to.to_string();
             entry.session.updated_at = now_rfc3339();
             entry.touch();
+            true
         } else {
             match self.0.store.session(session_id) {
                 Ok(mut s) => {
                     s.agent_id = to.to_string();
                     s.updated_at = now_rfc3339();
                     let _ = self.0.store.upsert_session(&s);
+                    false
                 }
                 Err(_) => return, // the session was deleted meanwhile
             }
+        };
+        if temporary {
+            self.audit_user("agent.handoff", TEMPORARY_AUDIT_DETAIL);
+        } else {
+            self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         }
-        self.audit_user("agent.handoff", &format!("{from_name} → {} (sessione {session_id})", target.name));
         let input = format!("[Passaggio da {from_name}] {summary}");
         // The next agent starts without an origin: a handoff does not carry the person's rights over.
         if let Err(e) = self
@@ -5170,12 +5116,18 @@ impl Engine {
         let (tx, rx) = oneshot::channel();
         let _withdraw = Withdraw(self, req.id.clone());
         let (run_id, tool, reason) = (req.run_id.clone(), req.tool.clone(), req.reason.clone());
+        let audit_session_id = session_id.clone();
         self.0.approvals.lock().unwrap().insert(req.id.clone(), PendingApproval { req, tx, session_id });
         self.notify(WorkspaceTopic::Approvals);
         let answer = match timeout {
             Some(limit) => match tokio::time::timeout(limit, rx).await {
                 Ok(a) => a,
                 Err(_) => {
+                    let detail = self.audit_detail(
+                        audit_session_id.as_deref(),
+                        Some(&run_id),
+                        format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
+                    );
                     let _ = self.0.store.add_audit(&AuditEntry {
                         id: new_id("aud"),
                         ts: now_rfc3339(),
@@ -5184,7 +5136,7 @@ impl Engine {
                         action: "approval".into(),
                         tool: Some(tool),
                         decision: Some("timeout".into()),
-                        detail: format!("nessuna risposta entro {} s: {reason}", limit.as_secs()),
+                        detail,
                     });
                     return ApprovalOutcome::TimedOut;
                 }
@@ -5245,13 +5197,11 @@ impl Engine {
             action: "approval".into(),
             tool: Some(p.req.tool.clone()),
             decision: Some(if allow { "approved" } else { "rejected" }.into()),
-            detail: if p.session_id.as_deref().is_some_and(|s| self.is_temporary_session(s)) {
-                TEMPORARY_AUDIT_DETAIL.into()
-            } else if remember && allow {
-                "consentito per tutta la sessione".into()
-            } else {
-                p.req.reason.clone()
-            },
+            detail: self.audit_detail(
+                p.session_id.as_deref(),
+                Some(&p.req.run_id),
+                if remember && allow { "consentito per tutta la sessione".into() } else { p.req.reason.clone() },
+            ),
         });
         let _ = p.tx.send(allow);
         self.notify(WorkspaceTopic::Approvals);
@@ -5827,6 +5777,9 @@ impl Engine {
         self.0.config.set(Layer::parse(layer)?, key, value)?;
         if key == "proactive.level" {
             self.proactive_level_set();
+        }
+        if key == "server.tls" {
+            self.tls_prepare();
         }
         if key.starts_with("connectors.") {
             self.sync_connectors();

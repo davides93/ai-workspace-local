@@ -27,7 +27,7 @@ import { UI_MODE_LABEL, UI_MODES } from "../../shared/lib/uiMode";
 import { useSystem } from "../../shared/query/system";
 import { Icon, LiveStatus, Segmented, Sheet, Toggle } from "../../shared/ui";
 import { LanguageSelect } from "../LanguageSelect";
-import { hasNavigation, navGroups, routeLabel } from "../navigation";
+import { hasNavigation, navGroups, routeLabel, visibleRoutes, visibleTabRoutes } from "../navigation";
 import { Link } from "../router";
 import { GROUPS, ROUTES, type RouteId, routeHref } from "../routes";
 import { useUiMode } from "../useUiMode";
@@ -52,19 +52,22 @@ export const MORE_SHEET_NAMESPACES: readonly I18nNamespace[] = [
   "settings",
 ];
 /**
- * "Altro" sheet of the phone tab bar: every section, the current device, theme and the kill switch.
- * In the simple interface it is the menu of the chat (title «Menu», no grid of sections: there is one place to be):
- * device, search, mode, language, theme and the kill switch.
+ * Slide-over drawer for shell utilities:
+ * - In Developer mode (mobile "More"): full section grid, device chip, search, ContainerSetup, privacy, interface mode, language, theme, and kill switch.
+ * - In Simple mode (desktop "Quick tools"): non-route utilities, proactive controls, Privacy and cloud card with a single All settings link, and kill switch.
+ * - In Simple mode from mobile TabBar (`showOverflowRoutes`): also lists overflow links for Simple routes not in the tab bar (`Assistants` and `Settings`).
  */
 export function MoreSheet({
   current,
   focusSection,
+  showOverflowRoutes = false,
   onClose,
   onOpenPalette,
   onKill,
 }: {
   current?: RouteId;
   focusSection?: MenuSection;
+  showOverflowRoutes?: boolean;
   onClose: () => void;
   onOpenPalette: () => void;
   onKill: () => void;
@@ -81,6 +84,11 @@ export function MoreSheet({
   // Talking to another computer (the phone paired with the desktop): it may ask to look at the agent's browser.
   const remote = useSystem().data?.mode === "daemon";
   const simple = mode === "simple";
+  const tabRouteIds = simple && showOverflowRoutes ? new Set(visibleTabRoutes(ROUTES, mode).map((r) => r.id)) : null;
+  const overflowRoutes =
+    simple && showOverflowRoutes && tabRouteIds
+      ? visibleRoutes(ROUTES, mode).filter((r) => !tabRouteIds.has(r.id))
+      : [];
   const cfg = useConfig();
   const setConfig = useSetConfig();
   const setConfigBatch = useSetConfigBatch();
@@ -168,12 +176,20 @@ export function MoreSheet({
   return (
     <>
       <Sheet
-        title={!simple && sections ? t("shell.altre_sezioni") : t("shell.menu")}
+        title={
+          simple
+            ? showOverflowRoutes
+              ? t("shell.menu")
+              : t("shell.quick_tools")
+            : sections
+              ? t("shell.altre_sezioni")
+              : t("shell.menu")
+        }
         onClose={onClose}
         footer={<KillSwitch variant="sheet" onTrigger={onKill} />}
       >
         <div className="stack stack-lg more-sheet">
-          <DeviceChip onNavigate={onClose} />
+          {(!simple || showOverflowRoutes) && <DeviceChip onNavigate={onClose} />}
           {simple && (
             <button
               type="button"
@@ -203,13 +219,7 @@ export function MoreSheet({
               <span>{t("documents.documenti")}</span>
             </button>
           )}
-          {mode === "simple" && remote && (
-            <button type="button" className="rail-search" onClick={() => setWatch(true)}>
-              <Icon name="globe" size={16} />
-              <span>{t("browser.view_title")}</span>
-            </button>
-          )}
-          {mode === "simple" && (
+          {simple && (
             <button
               type="button"
               className="rail-search"
@@ -220,24 +230,49 @@ export function MoreSheet({
               <span>{t("collab.open")}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="rail-search"
-            onClick={() => {
-              onClose();
-              onOpenPalette();
-            }}
-          >
-            <Icon name="search" size={16} />
-            <span>{t("shell.cerca_e_comandi_2")}</span>
-          </button>
-          {simple && (
+          {simple && remote && (
+            <button type="button" className="rail-search" onClick={() => setWatch(true)}>
+              <Icon name="globe" size={16} />
+              <span>{t("browser.view_title")}</span>
+            </button>
+          )}
+          {(!simple || showOverflowRoutes) && (
+            <button
+              type="button"
+              className="rail-search"
+              onClick={() => {
+                onClose();
+                onOpenPalette();
+              }}
+            >
+              <Icon name="search" size={16} />
+              <span>{t("shell.cerca_e_comandi_2")}</span>
+            </button>
+          )}
+          {!simple && (
             <button type="button" className="rail-search" aria-haspopup="dialog" onClick={() => setContainers(true)}>
               <Icon name="chip" size={16} />
               <span>{t("containers.voce_menu")}</span>
             </button>
           )}
-          {sections &&
+          {simple && overflowRoutes.length > 0 && (
+            <div className="more-grid" data-testid="more-overflow-routes">
+              {overflowRoutes.map((r) => (
+                <Link
+                  key={r.id}
+                  to={routeHref(r)}
+                  className="more-item"
+                  aria-current={current === r.id ? "page" : undefined}
+                  onClick={onClose}
+                >
+                  <Icon name={r.icon} />
+                  <span>{routeLabel(r, mode)}</span>
+                </Link>
+              ))}
+            </div>
+          )}
+          {!simple &&
+            sections &&
             navGroups(GROUPS, ROUTES, mode).map(({ group, label, routes }) => (
               <div key={group.id} className="stack stack-sm">
                 {label && <span className="eyebrow">{label}</span>}
@@ -363,6 +398,14 @@ export function MoreSheet({
                   </div>
                 )}
               </div>
+              {simple && !showOverflowRoutes && (
+                <div className="more-settings-footer">
+                  <Link to="/settings" className="more-settings-link" onClick={onClose}>
+                    <span>{t("shell.all_settings")}</span>
+                    <Icon name="forward" size={14} />
+                  </Link>
+                </div>
+              )}
             </section>
             {!cloudBlocked && runtimes.data && !remoteConfigured && (
               <div className="ws-note" data-testid="more-routing-remote-notice">
@@ -372,52 +415,34 @@ export function MoreSheet({
             )}
           </div>
           {!simple && (
-            <div className="stack stack-sm">
-              <span className="eyebrow">{t("shell.modalita_dell_interfaccia")}</span>
-              <Segmented
-                label={t("shell.modalita_dell_interfaccia")}
-                value={mode}
-                onChange={setMode}
-                options={UI_MODES.map((m) => ({ id: m, label: UI_MODE_LABEL[m] }))}
-              />
-            </div>
-          )}
-          <div className="stack stack-sm">
-            <span className="eyebrow">{t("common.language")}</span>
-            <LanguageSelect />
-          </div>
-          <div className="stack stack-sm">
-            <span className="eyebrow">{t("shell.tema")}</span>
-            <Segmented
-              label={t("shell.tema")}
-              value={theme}
-              onChange={setTheme}
-              options={[
-                { id: "system", label: t("shell.sistema") },
-                { id: "light", label: t("shell.chiaro") },
-                { id: "dark", label: t("shell.scuro") },
-              ]}
-            />
-          </div>
-          {simple && (
-            <details className="more-advanced">
-              <summary>{t("shell.avanzate")}</summary>
-              <div className="more-advanced-body">
+            <>
+              <div className="stack stack-sm">
                 <span className="eyebrow">{t("shell.modalita_dell_interfaccia")}</span>
-                <p className="muted text-sm">{t("shell.avanzate_sviluppatore_hint")}</p>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setMode("developer");
-                    onClose();
-                  }}
-                >
-                  <Icon name="settings" size={15} />
-                  <span>{t("shell.passa_a_sviluppatore")}</span>
-                </button>
+                <Segmented
+                  label={t("shell.modalita_dell_interfaccia")}
+                  value={mode}
+                  onChange={setMode}
+                  options={UI_MODES.map((m) => ({ id: m, label: UI_MODE_LABEL[m] }))}
+                />
               </div>
-            </details>
+              <div className="stack stack-sm">
+                <span className="eyebrow">{t("common.language")}</span>
+                <LanguageSelect />
+              </div>
+              <div className="stack stack-sm">
+                <span className="eyebrow">{t("shell.tema")}</span>
+                <Segmented
+                  label={t("shell.tema")}
+                  value={theme}
+                  onChange={setTheme}
+                  options={[
+                    { id: "system", label: t("shell.sistema") },
+                    { id: "light", label: t("shell.chiaro") },
+                    { id: "dark", label: t("shell.scuro") },
+                  ]}
+                />
+              </div>
+            </>
           )}
         </div>
       </Sheet>
