@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Field, FieldError, FieldGroup, Input, Select, Textarea } from "./Field";
+import { Field, FieldError, FieldGroup, Input, RangeInput, Select, Textarea } from "./Field";
 import { Segmented } from "./Segmented";
 import { TagInput } from "./TagInput";
 import { Toggle } from "./Toggle";
@@ -268,6 +268,81 @@ describe("Field ARIA auto-wiring", () => {
       "extra-seg-hint",
       fieldHint.id,
     ]);
+  });
+
+  it("wires RangeInput with aria-describedby (error, caller, hint), aria-invalid, and valueText", () => {
+    render(
+      <>
+        <span id="range-extra">Scale note</span>
+        <Field label="Temperature" htmlFor="temp-range" hint="0.0 to 2.0" error="Out of range">
+          <RangeInput
+            id="temp-range"
+            min={0}
+            max={2}
+            step={0.1}
+            defaultValue={0.7}
+            aria-describedby="range-extra"
+            valueText="0.7"
+          />
+        </Field>
+        <Field label="Default range" htmlFor="plain-range">
+          <RangeInput id="plain-range" min={0} max={10} defaultValue={5} valueText="" />
+        </Field>
+      </>,
+    );
+
+    const slider = screen.getByRole("slider", { name: "Temperature" });
+    const hint = screen.getByText("0.0 to 2.0");
+    const error = screen.getByRole("alert");
+    expect(slider).toHaveAttribute("aria-invalid", "true");
+    expect(slider).toHaveAttribute("aria-valuetext", "0.7");
+    expect((slider.getAttribute("aria-describedby") ?? "").split(" ")).toEqual([error.id, "range-extra", hint.id]);
+
+    const plainSlider = screen.getByRole("slider", { name: "Default range" });
+    expect(plainSlider).not.toHaveAttribute("aria-valuetext");
+    expect(plainSlider).not.toHaveAttribute("aria-invalid");
+    expect(plainSlider).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("propagates required and aria-required to Toggle from FieldContext and explicit props", () => {
+    render(
+      <>
+        <Field label="Accept terms" htmlFor="terms-toggle" required>
+          <Toggle id="terms-toggle" checked={false} onChange={vi.fn()} />
+        </Field>
+        <Toggle checked={false} onChange={vi.fn()} label="Standalone required" required />
+        <Field label="Override required" htmlFor="override-toggle" required>
+          <Toggle id="override-toggle" checked={false} onChange={vi.fn()} aria-required={false} />
+        </Field>
+      </>,
+    );
+
+    expect(screen.getByRole("switch", { name: "Accept terms" })).toHaveAttribute("aria-required", "true");
+    expect(screen.getByRole("switch", { name: "Standalone required" })).toHaveAttribute("aria-required", "true");
+    expect(screen.getByRole("switch", { name: "Override required" })).toHaveAttribute("aria-required", "false");
+  });
+
+  it("renders inline Field layout with label and control in a row while preserving hint, error, and ARIA links", () => {
+    const { container } = render(
+      <Field
+        layout="inline"
+        label="Allow telemetry"
+        htmlFor="telemetry-switch"
+        required
+        hint="Opt-in anonymous metrics"
+        error="Selection required"
+      >
+        <Toggle id="telemetry-switch" checked={false} onChange={vi.fn()} />
+      </Field>,
+    );
+
+    expect(container.querySelector(".field.field-inline .field-inline-row")).not.toBeNull();
+    const toggle = screen.getByRole("switch", { name: "Allow telemetry" });
+    const hint = screen.getByText("Opt-in anonymous metrics");
+    const error = screen.getByRole("alert");
+    expect(toggle).toHaveAttribute("aria-required", "true");
+    expect(toggle).toHaveAttribute("aria-invalid", "true");
+    expect(toggle).toHaveAttribute("aria-describedby", `${error.id} ${hint.id}`);
   });
 });
 
