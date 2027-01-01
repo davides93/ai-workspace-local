@@ -1499,6 +1499,13 @@ export const CLOUD_NOTICE_MESSAGE = "aiw.cloud_notice";
  */
 export const PRIVACY_NOTICE_MESSAGE = "aiw.privacy";
 
+/**
+ * `name` of a stored `system` audit message recording a cloud token budget fallback notice (`content` is JSON
+ * with used, limit, role, fallback, optional message). Part of the history, never of the model's context
+ * (api.rs `CLOUD_BUDGET_NOTICE_MESSAGE`).
+ */
+export const CLOUD_BUDGET_NOTICE_MESSAGE = "aiw.cloud_budget";
+
 export interface ChatMessage {
   id: string;
   /** A `system` message named `RUN_ERROR_MESSAGE` is the error that ended a run. */

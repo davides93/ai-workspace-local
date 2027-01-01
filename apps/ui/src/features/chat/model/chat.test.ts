@@ -485,6 +485,47 @@ describe("historyToItems", () => {
       },
     });
   });
+  it("reconstructs persisted cloud_budget notices in turn order, deduplicates repeats, and skips malformed payloads", () => {
+    const valid = JSON.stringify({
+      used: 1200,
+      limit: 1000,
+      role: "vision",
+      fallback: "local",
+      message: "fallback message",
+    });
+    const msgs: ChatMessage[] = [
+      { id: "u1", role: "user", content: "Analizza questa immagine", created_at: at },
+      { id: "cb1", role: "system", name: "aiw.cloud_budget", content: valid, created_at: at },
+      { id: "cb2", role: "system", name: "aiw.cloud_budget", content: valid, created_at: at },
+      {
+        id: "cb3",
+        role: "system",
+        name: "aiw.cloud_budget",
+        content: JSON.stringify({ role: "plan", message: "Fallback to local model." }),
+        created_at: at,
+      },
+      { id: "bad1", role: "system", name: "aiw.cloud_budget", content: "{not-json", created_at: at },
+      {
+        id: "bad2",
+        role: "system",
+        name: "aiw.cloud_budget",
+        content: JSON.stringify({ role: "vision" }),
+        created_at: at,
+      },
+      { id: "a1", role: "assistant", content: "Risposta locale.", created_at: at },
+    ];
+    const items = historyToItems(msgs);
+    expect(items).toEqual([
+      { kind: "user", id: "u1", text: "Analizza questa immagine" },
+      {
+        kind: "note",
+        id: "cb1",
+        text: "Budget cloud esaurito (1200/1000 token): il turno vision resta sul modello locale.",
+      },
+      { kind: "note", id: "cb3", text: "Fallback to local model." },
+      { kind: "text", id: "a1", text: "Risposta locale.", streaming: false },
+    ]);
+  });
   it("shows a denied or failed call as such, and a call without answer as interrupted", () => {
     const msgs: ChatMessage[] = [
       {

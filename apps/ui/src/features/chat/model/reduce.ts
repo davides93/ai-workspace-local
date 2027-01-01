@@ -22,6 +22,7 @@ import {
   ATTACHMENTS_EVENT,
   CHECK,
   CITATIONS_EVENT,
+  CLOUD_BUDGET_EVENT,
   checkText,
   ESCALATION_EVENT,
   FORMAT_CHECK,
@@ -105,6 +106,29 @@ export function parseCloudNotice(value: unknown): { provider: string; model?: st
     ...(model ? { model } : {}),
     ...(reason ? { reason } : {}),
   };
+}
+
+/**
+ * Formats a cloud token budget fallback notice (`aiw.cloud_budget` live event or persisted system message).
+ * Uses localized copy when `used` and `limit` are present, falling back to `message` otherwise.
+ */
+export function parseCloudBudgetNotice(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  const nonNegInt = (k: string): number | undefined =>
+    typeof v[k] === "number" && Number.isFinite(v[k]) && (v[k] as number) >= 0 ? Math.floor(v[k] as number) : undefined;
+  const str = (k: string): string | undefined =>
+    typeof v[k] === "string" && v[k].trim().length > 0 ? v[k].trim() : undefined;
+  const used = nonNegInt("used");
+  const limit = nonNegInt("limit");
+  const role = str("role");
+  const message = str("message");
+  if (used !== undefined && limit !== undefined) {
+    return role
+      ? tr("chat.cloud_budget_fallback_role", { used, limit, role })
+      : tr("chat.cloud_budget_fallback", { used, limit });
+  }
+  return message ?? null;
 }
 
 /** A well-formed `aiw.privacy` custom event (count-only telemetry, never raw secrets/PII/image bytes). */
@@ -449,6 +473,14 @@ function applyCustom(state: ReduceState, name: string, value: unknown): void {
       const notice = parseCloudNotice(value);
       if (!notice) return;
       append(state, { kind: "cloud_notice", id: `cn-${items.length}`, ...notice });
+      return;
+    }
+    case CLOUD_BUDGET_EVENT: {
+      const text = parseCloudBudgetNotice(value);
+      if (!text) return;
+      const last = items[items.length - 1];
+      if (last?.kind === "note" && last.text === text) return;
+      append(state, { kind: "note", id: `cb-${items.length}`, text });
       return;
     }
     case "aiw.roles": {

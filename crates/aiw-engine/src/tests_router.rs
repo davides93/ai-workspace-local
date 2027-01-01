@@ -1694,6 +1694,77 @@ async fn privacy_and_escalation_audit_messages_are_count_only_and_excluded_from_
 }
 
 #[tokio::test]
+async fn cloud_budget_audit_message_is_extracted_and_spliced_without_reaching_llm() {
+    let (e, _d, _w) = engine_on(cpu_only()).await;
+    let s = e.create_session("operator", None).unwrap();
+    let rid = e.insert_test_active_run(&s.id);
+
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: aiw_agent::CLOUD_BUDGET_EVENT.into(),
+            value: json!({
+                "used": 1200,
+                "limit": 1000,
+                "role": "vision",
+                "fallback": "local",
+                "message": "Budget cloud esaurito (1200/1000 token): il turno vision resta sul modello locale.",
+                "secret": "sk-must-not-persist",
+            }),
+        },
+    );
+    // Malformed event with neither used/limit nor message must be ignored.
+    e.emit(
+        &rid,
+        AgEvent::Custom {
+            name: aiw_agent::CLOUD_BUDGET_EVENT.into(),
+            value: json!({
+                "role": "vision",
+                "fallback": "local",
+            }),
+        },
+    );
+    e.emit(&rid, AgEvent::TextMessageStart { message_id: "msg_a2".into(), role: "assistant".into() });
+    e.emit(&rid, AgEvent::RunFinished { thread_id: s.id.clone(), run_id: rid.clone(), result: None });
+
+    let audits = e.run_audit_messages(&rid);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0].0.as_deref(), Some("msg_a2"));
+    assert_eq!(audits[0].1.role, "system");
+    assert_eq!(audits[0].1.name.as_deref(), Some(aiw_core::api::CLOUD_BUDGET_NOTICE_MESSAGE));
+    assert!(!audits[0].1.content.contains("sk-must-not-persist"), "must never persist unknown fields");
+    let cb: serde_json::Value = serde_json::from_str(&audits[0].1.content).unwrap();
+    assert_eq!(cb["used"], 1200);
+    assert_eq!(cb["limit"], 1000);
+    assert_eq!(cb["role"], "vision");
+    assert_eq!(cb["fallback"], "local");
+    assert_eq!(cb["message"], "Budget cloud esaurito (1200/1000 token): il turno vision resta sul modello locale.");
+
+    let assistant_msg = aiw_core::api::ChatMessage {
+        id: "msg_a2".into(),
+        role: "assistant".into(),
+        content: "Handled locally.".into(),
+        reasoning: None,
+        tool_calls: None,
+        tool_call_id: None,
+        name: None,
+        attachments: None,
+        error_code: None,
+        error_params: None,
+        created_at: aiw_core::now_rfc3339(),
+    };
+    let spliced = crate::splice_audit_messages(vec![assistant_msg], audits);
+    assert_eq!(spliced.len(), 2);
+    assert_eq!(spliced[0].name.as_deref(), Some(aiw_core::api::CLOUD_BUDGET_NOTICE_MESSAGE));
+    assert_eq!(spliced[1].id, "msg_a2");
+
+    // Outbound LLM history must exclude the system cloud budget notice.
+    let llm_msgs = aiw_agent::to_msgs(&spliced);
+    assert_eq!(llm_msgs.len(), 1);
+    assert_eq!(llm_msgs[0].role, "assistant");
+}
+
+#[tokio::test]
 async fn capability_error_skips_other_local_runtimes_directly_to_remote() {
     let cap_plan = RoutePlan::from_decision(
         aiw_core::api::RouteDecision {

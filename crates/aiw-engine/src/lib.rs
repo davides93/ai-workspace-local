@@ -3908,6 +3908,30 @@ impl Engine {
                 m.insert("model".into(), json!(model));
             }
             (PRIVACY_NOTICE_MESSAGE, Value::Object(m))
+        } else if name == aiw_agent::CLOUD_BUDGET_EVENT {
+            let used = obj.get("used").and_then(Value::as_u64);
+            let limit = obj.get("limit").and_then(Value::as_u64);
+            let role = str_field("role");
+            let fallback = str_field("fallback");
+            let message = str_field("message");
+            if (used.is_none() || limit.is_none()) && message.is_none() {
+                return None;
+            }
+            let mut m = Map::new();
+            if let Some(used) = used {
+                m.insert("used".into(), json!(used));
+            }
+            if let Some(limit) = limit {
+                m.insert("limit".into(), json!(limit));
+            }
+            if let Some(role) = role {
+                m.insert("role".into(), json!(role));
+            }
+            m.insert("fallback".into(), json!(fallback.unwrap_or("local")));
+            if let Some(message) = message {
+                m.insert("message".into(), json!(message));
+            }
+            (CLOUD_BUDGET_NOTICE_MESSAGE, Value::Object(m))
         } else {
             return None;
         };

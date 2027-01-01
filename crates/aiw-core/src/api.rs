@@ -1634,6 +1634,10 @@ pub const CLOUD_NOTICE_MESSAGE: &str = "aiw.cloud_notice";
 /// (`content` is JSON matching `aiw.privacy`: mode, image_policy, counts, optional runtime/model).
 /// Never carries raw secrets, PII values, or image bytes; never sent to the model.
 pub const PRIVACY_NOTICE_MESSAGE: &str = "aiw.privacy";
+/// `name` of a stored `system` audit message recording a cloud token budget fallback notice
+/// (`content` is metadata-only JSON: used, limit, role, fallback, optional message). Part of chat
+/// history, never sent to the model.
+pub const CLOUD_BUDGET_NOTICE_MESSAGE: &str = "aiw.cloud_budget";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatMessage {
