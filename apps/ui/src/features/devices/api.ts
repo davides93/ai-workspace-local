@@ -4,7 +4,7 @@ import { t } from "../../shared/i18n";
 import { toast } from "../../shared/lib/toast";
 import { qk } from "../../shared/query/keys";
 import { useSystem } from "../../shared/query/system";
-import { useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
+import { LIVE_POLL_MS, useWorkspaceEventsConnected } from "../../shared/query/workspaceEvents";
 
 const MESH_POLL_MS = 8_000;
 
@@ -14,7 +14,7 @@ export function useMesh() {
   return useQuery({
     queryKey: qk.mesh(),
     queryFn: () => api.mesh(),
-    refetchInterval: live ? false : MESH_POLL_MS,
+    refetchInterval: live ? LIVE_POLL_MS : MESH_POLL_MS,
   });
 }
 

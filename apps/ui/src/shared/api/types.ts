@@ -2673,6 +2673,12 @@ export type WorkspaceTopic =
   | "proposals"
   | "tasks"
   | "update"
+  | "audit"
+  | "contexts"
+  | "mesh"
+  | "memories"
+  | "kb"
+  | "train"
   | "*";
 
 export interface WorkspaceEvent {

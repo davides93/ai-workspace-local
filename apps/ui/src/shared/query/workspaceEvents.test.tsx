@@ -19,7 +19,7 @@ import type { Transport } from "../api/transport";
 import type { KbStatus, TrainJob, WorkspaceEvent, WorkspaceTopic } from "../api/types";
 import { createQueryClient } from "./client";
 import { qk } from "./keys";
-import { useWorkspaceEvents, WORKSPACE_TOPIC_KEYS } from "./workspaceEvents";
+import { LIVE_POLL_MS, useWorkspaceEvents, WORKSPACE_TOPIC_KEYS } from "./workspaceEvents";
 
 class FakeEventSource {
   static instances: FakeEventSource[] = [];
@@ -151,9 +151,6 @@ describe("useWorkspaceEvents", () => {
       </QueryClientProvider>,
     );
 
-    // Initial connect does not trigger redundant invalidations
-    expect(invalidateSpy).not.toHaveBeenCalled();
-
     // Every topic maps to its expected query key(s)
     for (const [topic, expectedKeys] of Object.entries(WORKSPACE_TOPIC_KEYS)) {
       invalidateSpy.mockClear();
@@ -184,6 +181,56 @@ describe("useWorkspaceEvents", () => {
     });
     expect(invalidateSpy.mock.calls.map((c) => c[0]?.queryKey)).toEqual(allExpected);
 
+    unmount();
+  });
+});
+
+describe("first connection of useWorkspaceEvents", () => {
+  function setup() {
+    const qc = createQueryClient();
+    let setStatus: ((connected: boolean) => void) | undefined;
+    const api = new MockTransport();
+    api.subscribeWorkspaceEvents = (_onEvent, onStatus) => {
+      setStatus = onStatus;
+      return () => {};
+    };
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <ApiProvider api={api}>
+          <WorkspaceEventsHarness />
+        </ApiProvider>
+      </QueryClientProvider>,
+    );
+    const stale = (key: readonly unknown[]) => qc.getQueryState(key)?.isInvalidated;
+    return { qc, stale, status: (c: boolean) => act(() => setStatus?.(c)), unmount: view.unmount };
+  }
+
+  it("asks again for what was read before the stream opened, and only once", () => {
+    const { qc, stale, status, unmount } = setup();
+    qc.setQueryData(qk.approvals(), []);
+    status(true);
+    expect(stale(qk.approvals())).toBe(true);
+
+    qc.setQueryData(qk.approvals(), []);
+    status(true);
+    expect(stale(qk.approvals())).toBe(false);
+    unmount();
+  });
+
+  it("does not ask twice for what is still being read", () => {
+    const { qc, stale, status, unmount } = setup();
+    void qc.fetchQuery({ queryKey: qk.approvals(), queryFn: () => new Promise<never>(() => {}) });
+    status(true);
+    expect(stale(qk.approvals())).toBe(false);
+    unmount();
+  });
+
+  it("asks for everything again when it opens after a failed attempt", () => {
+    const { qc, stale, status, unmount } = setup();
+    status(false);
+    qc.setQueryData(qk.approvals(), []);
+    status(true);
+    expect(stale(qk.approvals())).toBe(true);
     unmount();
   });
 });
@@ -357,7 +404,7 @@ describe("Six SSE-gated hooks (idle zero-polling, fallback, and active jobs)", (
     expect(WORKSPACE_TOPIC_KEYS.train).toEqual([qk.training.jobs()]);
   });
 
-  it("disables idle polling for all six hooks when SSE is live, refreshes on SSE events, and restores fallback polling when disconnected", async () => {
+  it("stops idle polling when SSE is live (mesh and documents keep a slow one), refreshes on SSE events, and restores fallback polling when disconnected", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const qc = createQueryClient();
     const api = new MockTransport();
@@ -404,15 +451,15 @@ describe("Six SSE-gated hooks (idle zero-polling, fallback, and active jobs)", (
       expect(trainJobsSpy).toHaveBeenCalledTimes(1);
     });
 
-    // While SSE is live, advance 65 seconds — zero polling requests should occur.
+    // While SSE is live, 65 seconds bring no request, save one for what no event announces.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(65_000);
     });
     expect(auditSpy).toHaveBeenCalledTimes(1);
     expect(contextsSpy).toHaveBeenCalledTimes(1);
-    expect(meshSpy).toHaveBeenCalledTimes(1);
+    expect(meshSpy).toHaveBeenCalledTimes(2);
     expect(memoriesSpy).toHaveBeenCalledTimes(1);
-    expect(kbStatusSpy).toHaveBeenCalledTimes(1);
+    expect(kbStatusSpy).toHaveBeenCalledTimes(2);
     expect(trainJobsSpy).toHaveBeenCalledTimes(1);
 
     // Each SSE topic event invalidates and refetches its corresponding hook immediately.
@@ -460,7 +507,7 @@ describe("Six SSE-gated hooks (idle zero-polling, fallback, and active jobs)", (
     unmount();
   });
 
-  it("keeps 1,000 ms polling in useKbStatus while jobs are running even when SSE is live, then stops when idle", async () => {
+  it("keeps 1,000 ms polling in useKbStatus while jobs are running even when SSE is live, then slows down when idle", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const qc = createQueryClient();
     const api = new MockTransport();
@@ -508,7 +555,7 @@ describe("Six SSE-gated hooks (idle zero-polling, fallback, and active jobs)", (
     });
     expect(kbStatusSpy.mock.calls.length).toBeGreaterThanOrEqual(4);
 
-    // Finish job -> next poll sees "done", after which idle polling stops completely.
+    // Finish job -> next poll sees "done", after which polling slows down.
     running = false;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_100);
@@ -516,9 +563,9 @@ describe("Six SSE-gated hooks (idle zero-polling, fallback, and active jobs)", (
     const settledCount = kbStatusSpy.mock.calls.length;
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(65_000);
+      await vi.advanceTimersByTimeAsync(LIVE_POLL_MS + 5_000);
     });
-    expect(kbStatusSpy.mock.calls.length).toBe(settledCount);
+    expect(kbStatusSpy.mock.calls.length).toBe(settledCount + 1);
 
     unmount();
   });
