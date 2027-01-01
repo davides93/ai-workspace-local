@@ -233,7 +233,6 @@ export const agentsEn: Record<keyof typeof agentsIt, string> = {
   "agents.scegli_il_modello": "Choose the model.",
   "agents.la_temperatura_va_da_0": "Temperature must be between 0 and 2.",
   "agents.top_p_va_da_0": "Top-p must be between 0 (exclusive) and 1.",
-  "agents.il_contesto_minimo_e_512": "The minimum context is 512 tokens.",
   "agents.indica_almeno_1_token_di": "Enter at least 1 token for the answer.",
   "agents.la_risposta_massima_e_pari":
     "The maximum answer length is equal to or greater than the context: there's no room left for the conversation.",

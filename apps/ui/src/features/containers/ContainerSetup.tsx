@@ -5,7 +5,7 @@ import { useContainers } from "./api";
 import { setupView } from "./model";
 
 /**
- * «Un computer per i tuoi agenti»: the guided check of Docker, in the simple interface's menu. It only looks and explains
+ * «Un computer per i tuoi agenti»: the guided check of Docker, in Security → Sandbox and in the phone's menu. It only looks and explains
  * (installed? running? with compose?) and gives the one next step; it installs and starts nothing. When everything is ready it
  * says so and stops asking. The next step (preparing the agents' computer) comes with its own button when it exists.
  */
