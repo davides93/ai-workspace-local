@@ -19,6 +19,7 @@ import {
   Section,
   Segmented,
 } from "../../shared/ui";
+import { useMailAccounts } from "../channels/api";
 import { MailAccountsEditor } from "../channels/components/MailAccountsEditor";
 import { useBackgroundActions, useConfig, useSetConfig } from "./api";
 import { BackgroundBlock } from "./components/BackgroundBlock";
@@ -72,6 +73,9 @@ export function SettingsView() {
   const phone = isPhoneOs(os);
 
   const simple = uiMode === "simple";
+  const mailAccounts = useMailAccounts();
+  // Simple mode hides the IMAP editor only when there is nothing to see or to lose: no saved account and no unsaved edit.
+  const showMail = !simple || mailDirty || (mailAccounts.data?.length ?? 0) > 0;
   const trimmedQuery = query.trim();
   const ownedKeys = useMemo(() => panelOwnedKeys({ sandboxed }), [sandboxed]);
   const includeSchemaEntry = useMemo(
@@ -108,8 +112,8 @@ export function SettingsView() {
   );
   const visiblePanels = useMemo(() => new Set(matchedTopPanels), [matchedTopPanels]);
   const matchedInlineEditors = useMemo(
-    () => matchInlineEditors(query, { simple, isPhone: phone }),
-    [query, simple, phone],
+    () => matchInlineEditors(query, { simple, isPhone: phone, showMail }),
+    [query, simple, phone, showMail],
   );
   const inlineMatchesBySection = useMemo(() => {
     const bySection = new Map<string, Set<string>>();
@@ -224,7 +228,7 @@ export function SettingsView() {
 
       <LiveStatus message={live.message} />
 
-      {!simple && !connectorsVisible && mailDirty && (
+      {!connectorsVisible && mailDirty && (
         <p className="set-note text-sm" role="status">
           <Icon name="info" size={15} />
           <span>{tr("settings.modifiche_non_salvate_nascoste_posta")}</span>
@@ -336,7 +340,7 @@ export function SettingsView() {
                 const matched = byId.get(section.id);
                 const inlineMatched = inlineMatchesBySection.get(section.id);
                 const sectionVisible = Boolean(matched || inlineMatched);
-                if (!sectionVisible && (simple || section.id !== "connectors")) return null;
+                if (!sectionVisible && (!showMail || section.id !== "connectors")) return null;
                 const showHarness =
                   !simple && section.id === "proactive" && (!trimmedQuery || matched || inlineMatched?.has("harness"));
                 const showVoice = section.id === "voice" && (!trimmedQuery || matched || inlineMatched?.has("voice"));
@@ -363,7 +367,7 @@ export function SettingsView() {
                         </ul>
                       </div>
                     )}
-                    {!simple && section.id === "connectors" && <MailAccountsEditor onDirtyChange={setMailDirty} />}
+                    {showMail && section.id === "connectors" && <MailAccountsEditor onDirtyChange={setMailDirty} />}
                     {showVoice && (
                       <VoiceBlock
                         picks={view.effective["voice.tts.voice"]}
@@ -373,7 +377,7 @@ export function SettingsView() {
                     {showBackground && <BackgroundBlock os={os} level={view.effective["proactive.level"] as never} />}
                   </Section>
                 );
-                return !simple && section.id === "connectors" ? (
+                return showMail && section.id === "connectors" ? (
                   <div key={section.id} hidden={!sectionVisible}>
                     {content}
                   </div>

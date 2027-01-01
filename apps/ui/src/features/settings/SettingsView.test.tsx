@@ -40,10 +40,32 @@ describe("Settings view", () => {
     // Developer-only controls are hidden in Simple mode.
     expect(screen.queryByRole("region", { name: "Account di posta (IMAP)" })).toBeNull();
     expect(screen.queryByText("Scarica automaticamente i modelli locali dopo (minuti)")).toBeNull();
-    expect(screen.queryByText("Indirizzo di SearXNG")).toBeNull();
-    expect(screen.queryByText("Chiave di Brave Search")).toBeNull();
-    // Everyday Simple-mode settings remain visible.
+    // Everyday Simple-mode settings remain visible, with what the chosen search engine needs to work.
     expect(screen.getByText("Motore della ricerca web")).toBeInTheDocument();
+    expect(screen.getByText("Indirizzo di SearXNG")).toBeInTheDocument();
+    expect(screen.getByText("Chiave di Brave Search")).toBeInTheDocument();
+  });
+
+  it("keeps the IMAP accounts in Simple mode when there are some", async () => {
+    const api = new MockTransport();
+    vi.spyOn(api, "mailAccounts").mockResolvedValue([
+      { id: "a1", host: "imap.example.org", port: 993, username: "me", password: "", folders: ["INBOX"] },
+    ]);
+    const { user } = await renderApp({ route: "/settings", mode: "simple", api });
+    expect(await screen.findByRole("region", { name: "Account di posta (IMAP)" })).toBeVisible();
+    await user.type(screen.getByRole("searchbox"), "imap");
+    expect(screen.getByRole("region", { name: "Account di posta (IMAP)" })).toBeVisible();
+  });
+
+  it("does not lose an unsaved IMAP account when the interface becomes Simple", async () => {
+    const { user } = await renderApp({ route: "/settings", mode: "developer" });
+    await user.click(await screen.findByRole("button", { name: "Aggiungi un account" }));
+    await user.type(screen.getByLabelText("Server IMAP"), "imap.example.org");
+    await user.click(within(group("Modalità dell'interfaccia")).getByRole("button", { name: "Semplice" }));
+    await waitFor(() =>
+      expect(within(screen.getByRole("navigation", { name: "Sezioni" })).getAllByRole("link")).toHaveLength(5),
+    );
+    expect(screen.getByLabelText("Server IMAP")).toHaveValue("imap.example.org");
   });
 
   it("the interface mode is a choice that saves at once; «Semplice» stays on Settings and reduces the rail to five sections", async () => {

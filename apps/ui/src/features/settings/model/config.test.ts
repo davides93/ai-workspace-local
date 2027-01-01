@@ -156,14 +156,12 @@ describe("sections", () => {
     ])
       expect(isSimpleSetting(k)).toBe(true);
   });
-  it("puts the web search settings in their own section and keeps developer search keys out of simple mode", () => {
+  it("puts the web search settings in their own section, all of them in simple mode too", () => {
     const keys = ["search.provider", "search.searxng_url", "search.brave_api_key"];
     for (const k of keys) {
       expect(sectionOf(k)).toMatchObject({ id: "search", title: "Ricerca web" });
+      expect(isSimpleSetting(k)).toBe(true);
     }
-    expect(isSimpleSetting("search.provider")).toBe(true);
-    expect(isSimpleSetting("search.searxng_url")).toBe(false);
-    expect(isSimpleSetting("search.brave_api_key")).toBe(false);
     expect(sectionOf("search.provider").description).toMatch(
       /inviato al motore scelto.*SearXNG può girare su questo computer/,
     );
@@ -327,6 +325,9 @@ describe("searchable descriptors", () => {
     expect(matchInlineEditors("imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
     expect(matchInlineEditors("connectors.mail.imap", devDesktop).map((e) => e.id)).toEqual(["mail"]);
     expect(matchInlineEditors("imap", { simple: true, isPhone: false })).toEqual([]);
+    expect(matchInlineEditors("imap", { simple: true, isPhone: false, showMail: true }).map((e) => e.id)).toEqual([
+      "mail",
+    ]);
     expect(matchInlineEditors("voice.tts.voice", devDesktop).map((e) => e.id)).toEqual(["voice"]);
     expect(matchInlineEditors("tts", devDesktop).map((e) => e.id)).toEqual(["voice"]);
     expect(matchInlineEditors("harness", devDesktop).map((e) => e.id)).toEqual(["harness"]);

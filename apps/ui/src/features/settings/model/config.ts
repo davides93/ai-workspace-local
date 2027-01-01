@@ -256,6 +256,8 @@ export const SIMPLE_SETTINGS_ALLOWLIST: ReadonlySet<string> = new Set([
   "connectors.mail.enabled",
   "connectors.mail.sources",
   "search.provider",
+  "search.searxng_url",
+  "search.brave_api_key",
   "voice.language",
   "voice.tts_voice",
   "voice.tts.speed",
@@ -567,10 +569,13 @@ export function matchTopLevelPanels(query: string, opts: { simple: boolean; hasF
 
 export function matchInlineEditors(
   query: string,
-  opts: { simple: boolean; isPhone: boolean },
+  opts: { simple: boolean; isPhone: boolean; showMail?: boolean },
 ): Array<{ id: InlineEditorId; sectionId: string }> {
   return INLINE_EDITORS.filter(
-    (d) => (!opts.simple || d.simple) && (d.id !== "background" || opts.isPhone) && matchesDescriptor(d, query),
+    (d) =>
+      (!opts.simple || d.simple || (d.id === "mail" && opts.showMail)) &&
+      (d.id !== "background" || opts.isPhone) &&
+      matchesDescriptor(d, query),
   ).map((d) => ({ id: d.id, sectionId: d.sectionId }));
 }
 
