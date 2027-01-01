@@ -2,7 +2,19 @@ import { useMemo, useState } from "react";
 import type { LocalModel, ModelLoadConfig } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
-import { MAX_MODEL_LOAD_CONTEXT } from "../../../shared/lib/modelLimits";
+import {
+  hasCustomLoadConfig,
+  MAX_CPU_THREADS,
+  MAX_GPU_LAYERS,
+  MAX_MODEL_LOAD_CONTEXT,
+  MIN_CPU_THREADS,
+  MIN_GPU_LAYERS,
+  MIN_MODEL_LOAD_CONTEXT,
+  MODEL_LOAD_CACHE_TYPES,
+  type ModelLoadCacheType,
+  normalizeModelLoadInt,
+  validateModelLoadConfig,
+} from "../../../shared/lib/modelLimits";
 import {
   Button,
   Drawer,
@@ -23,25 +35,20 @@ const CTX_PRESETS = [
   { label: "32K", value: 32768 },
 ] as const;
 
-const CACHE_TYPES = ["f16", "q8_0", "q4_0"] as const;
-
-export function hasCustomLoadConfig(config: ModelLoadConfig | undefined): boolean {
-  if (!config) return false;
-  return (
-    config.ctx_size !== undefined ||
-    config.gpu_layers !== undefined ||
-    config.flash_attn !== undefined ||
-    (config.cache_type !== undefined && config.cache_type !== "") ||
-    config.threads !== undefined
-  );
-}
+const CACHE_TYPE_LABEL_KEYS: Record<
+  ModelLoadCacheType,
+  "models.load_cache_f16" | "models.load_cache_q8_0" | "models.load_cache_q4_0"
+> = {
+  f16: "models.load_cache_f16",
+  q8_0: "models.load_cache_q8_0",
+  q4_0: "models.load_cache_q4_0",
+};
 
 const numStr = (v: number | undefined): string => (v === undefined || Number.isNaN(v) ? "" : String(v));
 const parseIntField = (s: string): number | undefined => {
   const trimmed = s.trim();
   if (trimmed === "") return undefined;
-  const n = Number(trimmed);
-  return Number.isFinite(n) ? Math.trunc(n) : Number.NaN;
+  return normalizeModelLoadInt(Number(trimmed)) ?? Number.NaN;
 };
 
 /** Slide-over drawer for editing per-model hardware load defaults (`ctx_size`, `gpu_layers`, `flash_attn`, `cache_type`, `threads`). */
@@ -62,18 +69,18 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
   const threadsVal = parseIntField(threadsText);
 
   const errors = useMemo(() => {
+    const raw = validateModelLoadConfig({
+      ctx_size: ctxVal,
+      gpu_layers: gpuVal,
+      cache_type: cacheType || undefined,
+      threads: threadsVal,
+    });
     const out: { ctx?: string; gpu?: string; threads?: string } = {};
-    if (ctxVal !== undefined && (Number.isNaN(ctxVal) || ctxVal < 512 || ctxVal > MAX_MODEL_LOAD_CONTEXT)) {
-      out.ctx = t("models.load_err_ctx");
-    }
-    if (gpuVal !== undefined && (Number.isNaN(gpuVal) || gpuVal < -1 || gpuVal > 999)) {
-      out.gpu = t("models.load_err_gpu");
-    }
-    if (threadsVal !== undefined && (Number.isNaN(threadsVal) || threadsVal < 1 || threadsVal > 256)) {
-      out.threads = t("models.load_err_threads");
-    }
+    if (raw.ctx_size) out.ctx = t("models.load_err_ctx");
+    if (raw.gpu_layers) out.gpu = t("models.load_err_gpu");
+    if (raw.threads) out.threads = t("models.load_err_threads");
     return out;
-  }, [ctxVal, gpuVal, threadsVal]);
+  }, [ctxVal, gpuVal, cacheType, threadsVal]);
 
   const hasErrors = Boolean(errors.ctx || errors.gpu || errors.threads);
   const hasSaved = hasCustomLoadConfig(model.load_config);
@@ -84,7 +91,8 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
     cacheType !== "" ||
     threadsText.trim() !== "";
 
-  const sliderValue = gpuVal === undefined || Number.isNaN(gpuVal) ? -1 : Math.min(100, Math.max(-1, gpuVal));
+  const sliderValue =
+    gpuVal === undefined || Number.isNaN(gpuVal) ? MIN_GPU_LAYERS : Math.min(100, Math.max(MIN_GPU_LAYERS, gpuVal));
 
   const handleSave = async () => {
     if (hasErrors || busy) return;
@@ -159,7 +167,7 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
             id="ml-ctx"
             className="num"
             type="number"
-            min={512}
+            min={MIN_MODEL_LOAD_CONTEXT}
             max={MAX_MODEL_LOAD_CONTEXT}
             step={1024}
             value={ctxText}
@@ -192,7 +200,7 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
               id="ml-gpu-range"
               className="mh-load-range"
               aria-label={t("models.load_gpu_label")}
-              min={-1}
+              min={MIN_GPU_LAYERS}
               max={100}
               step={1}
               value={sliderValue}
@@ -203,8 +211,8 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
               id="ml-gpu"
               className="num mh-load-num"
               type="number"
-              min={-1}
-              max={999}
+              min={MIN_GPU_LAYERS}
+              max={MAX_GPU_LAYERS}
               step={1}
               value={gpuText}
               placeholder={t("models.load_gpu_placeholder")}
@@ -230,13 +238,9 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
         >
           <Select id="ml-cache-type" value={cacheType} onChange={(e) => setCacheType(e.target.value)}>
             <option value="">{t("models.load_cache_default")}</option>
-            {CACHE_TYPES.map((ct) => (
+            {MODEL_LOAD_CACHE_TYPES.map((ct) => (
               <option key={ct} value={ct}>
-                {ct === "f16"
-                  ? t("models.load_cache_f16")
-                  : ct === "q8_0"
-                    ? t("models.load_cache_q8_0")
-                    : t("models.load_cache_q4_0")}
+                {t(CACHE_TYPE_LABEL_KEYS[ct])}
               </option>
             ))}
           </Select>
@@ -252,8 +256,8 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
             id="ml-threads"
             className="num"
             type="number"
-            min={1}
-            max={256}
+            min={MIN_CPU_THREADS}
+            max={MAX_CPU_THREADS}
             step={1}
             value={threadsText}
             placeholder={t("models.load_threads_placeholder")}
