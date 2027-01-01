@@ -616,9 +616,7 @@ describe("chat, Developer interface", () => {
 
     const techDisclosure = within(disclosure).getByTestId("conv-technical-params");
     expect(techDisclosure).not.toHaveAttribute("open");
-    await user.click(
-      within(techDisclosure).getByText("Parametri tecnici di campionamento (Top P, Max token, Lunghezza contesto)"),
-    );
+    await user.click(within(techDisclosure).getByText("Parametri tecnici (campionamento e formato risposta)"));
     expect(techDisclosure).toHaveAttribute("open");
 
     const topP = within(techDisclosure).getByRole("spinbutton", { name: "Top P" });
@@ -627,6 +625,32 @@ describe("chat, Developer interface", () => {
     await waitFor(async () => {
       const s = await api.getSession(ses.id);
       expect(s.inference_overrides?.top_p).toBe(0.85);
+    });
+  });
+
+  it("opens ConversationOptions with Technical parameters expanded when clicking chat-schema-pill in Simple mode", async () => {
+    const api = new MockTransport();
+    const ses = await api.createSession({ agent_id: "operator", title: "Simple schema pill test" });
+    await api.patchSession(ses.id, { inference_overrides: { response_format: { type: "json_object" } } });
+    const { user } = await renderApp({ route: `/chat/${ses.id}`, mode: "simple", api });
+
+    const schemaPill = await screen.findByTestId("chat-schema-pill");
+    expect(schemaPill.tagName).toBe("BUTTON");
+    expect(schemaPill).toHaveAttribute("aria-haspopup", "dialog");
+    expect(schemaPill).toHaveTextContent("Risposta strutturata");
+
+    await user.click(schemaPill);
+    const dialog = await screen.findByRole("dialog", { name: "Opzioni della conversazione" });
+    const advanced = within(dialog).getByTestId("conv-advanced-params");
+    const technical = within(dialog).getByTestId("conv-technical-params");
+    expect(advanced).toHaveAttribute("open");
+    expect(technical).toHaveAttribute("open");
+
+    // Disable structured output in one additional click.
+    await user.click(within(technical).getByRole("button", { name: "Disattivo" }));
+    await waitFor(async () => {
+      const s = await api.getSession(ses.id);
+      expect(s.inference_overrides?.response_format).toBeUndefined();
     });
   });
 

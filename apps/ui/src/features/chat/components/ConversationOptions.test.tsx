@@ -680,6 +680,33 @@ describe("ConversationOptions", () => {
     );
   });
 
+  it("scrolls to the structured reply when the sections around it are already open", () => {
+    const original = Element.prototype.scrollIntoView;
+    const calls: { target: string | null; closed: number }[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      let closed = 0;
+      for (let el = this.parentElement; el; el = el.parentElement)
+        if (el instanceof HTMLDetailsElement && !el.open) closed++;
+      calls.push({ target: this.getAttribute("data-testid"), closed });
+    };
+    try {
+      renderIn(
+        <ConversationOptions
+          session={{ ...SESSION, inference_overrides: { response_format: { type: "json_object" } } }}
+          profile={PROFILE}
+          agent={AGENT}
+          initialSection="technical"
+          onPatchSession={vi.fn()}
+          onClose={vi.fn()}
+        />,
+        new MockTransport(),
+      );
+      expect(calls).toEqual([{ target: "ws-opt-structured-output", closed: 0 }]);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("tracks saving, saved, and inline error states for model, approval mode, and reset", async () => {
     setLanguageSetting("en");
     const models: InferenceProfile[] = [
