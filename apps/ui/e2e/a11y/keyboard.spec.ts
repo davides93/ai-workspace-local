@@ -127,7 +127,7 @@ test.describe("keyboard", () => {
   }
 
   test("a dialog traps the focus and closes with Esc", async ({ page }) => {
-    await openApp(page, "/devices", { mode: "developer" });
+    await openApp(page, "/security/access", { mode: "developer" });
     await expectModal(
       page,
       page.getByRole("button", { name: "Nuovo token per un'app" }),
@@ -352,7 +352,7 @@ test.describe("keyboard", () => {
       await expectModal(
         page,
         sidebar.getByRole("button", { name: "Altro" }),
-        page.getByRole("dialog", { name: "Strumenti rapidi" }),
+        page.getByRole("dialog", { name: "Altro" }),
       );
 
       // The message box is one Tab stop of the page.
@@ -361,28 +361,28 @@ test.describe("keyboard", () => {
       expect(box.at(-1)?.name).toBe("Messaggio");
     });
 
-    // The things a person must be able to do without a mouse, on every width: reach quick tools, kill switch,
-    // and open Settings to switch to the developer view, language, and theme.
+    // The things a person must be able to do without a mouse, on every width: switch to the developer view, change language and
+    // theme, stop everything.
     for (const size of [
       { name: "390", width: 390, height: 844 },
       { name: "1440", width: 1440, height: 900 },
     ]) {
-      test(`${size.name}: kill switch, quick tools, and switching to the developer view via Settings are reachable with Tab`, async ({
+      test(`${size.name}: kill switch, language, theme and the developer view are reachable with Tab`, async ({
         page,
       }) => {
         await page.setViewportSize({ width: size.width, height: size.height });
         await openApp(page, "/chat");
-        const wanted = ["Kill switch", "Documenti", "Tutte le impostazioni"];
+        const wanted = ["Kill switch", "Italiano", "English", "Sistema", "Chiaro", "Scuro", "Avanzate"];
         const seen = new Set<string>();
 
-        // Open Quick tools with the keyboard.
+        // Open the menu with the keyboard.
         const menu =
           size.width < 701
             ? page.locator(".ws-menu-btn")
             : page.getByRole("complementary", { name: "Sessioni" }).getByRole("button", { name: /^Altro\b/ });
         await menu.focus();
         await page.keyboard.press("Enter");
-        const dialog = page.getByRole("dialog", { name: "Strumenti rapidi" });
+        const dialog = page.getByRole("dialog", { name: "Altro" });
         await expect(dialog).toBeVisible();
         const stops = await tabUntil(
           page,
@@ -398,14 +398,13 @@ test.describe("keyboard", () => {
           "stops without a visible focus indicator",
         ).toEqual([]);
 
-        // Follow All settings and switch to Developer view with the keyboard: the developer rail/tabbar appears.
-        await dialog.getByRole("link", { name: "Tutte le impostazioni" }).focus();
+        // Expand Advanced and switch to Developer view with the keyboard: the developer rail/tabbar appears.
+        await dialog.locator("summary").focus();
         await page.keyboard.press("Enter");
+        await dialog.getByRole("button", { name: "Passa alla modalità Sviluppatore" }).focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
-        await expect(page.getByRole("heading", { name: "Impostazioni", level: 1 })).toBeVisible();
-        const modeGroup = page.getByRole("group", { name: "Modalità dell'interfaccia" });
-        await modeGroup.getByRole("button", { name: "Sviluppatore" }).focus();
-        await page.keyboard.press("Enter");
         if (size.width < 701) {
           await expect(
             page.getByRole("navigation", { name: "Sezioni principali" }).getByRole("link", { name: "Runtime" }),
@@ -495,7 +494,7 @@ test.describe("keyboard", () => {
         .getByRole("complementary", { name: "Sessioni" })
         .getByRole("button", { name: /^Altro\b/ })
         .click();
-      const more = page.getByRole("dialog", { name: "Strumenti rapidi" });
+      const more = page.getByRole("dialog", { name: "Altro" });
       await expect(more).toBeVisible();
       const collabTrigger = more.getByRole("button", { name: "Lavori in background" });
       await collabTrigger.focus();

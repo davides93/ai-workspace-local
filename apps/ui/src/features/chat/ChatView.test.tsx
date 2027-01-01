@@ -208,7 +208,7 @@ describe("chat, simple interface", () => {
     const { user } = await renderApp({ route: "/chat/ses_pdf", mode: "simple" });
     const sidebar = screen.getByRole("complementary", { name: "Sessioni" });
     await user.click(within(sidebar).getByRole("button", { name: /^Altro/ }));
-    const menu = await screen.findByRole("dialog", { name: "Strumenti rapidi" });
+    const menu = await screen.findByRole("dialog", { name: "Altro" });
     const proactiveGroup = within(menu).getByRole("group", { name: "Assistente proattivo" });
     expect(within(proactiveGroup).getByRole("button", { name: "Propone" })).toHaveAttribute("aria-pressed", "true");
 
@@ -659,6 +659,9 @@ describe("chat, Developer interface", () => {
     await user.click(within(log()).getByRole("button", { name: "Versione precedente" }));
     await waitFor(() => expect(within(log()).getByText("1 / 2")).toBeInTheDocument(), { timeout: SLOW });
     expect(within(log()).getByText(/Prenotami una sala per la riunione/)).toBeInTheDocument();
+    // The switcher in use survives the change of message ids: focus and announcement stay there.
+    expect(within(log()).getByRole("button", { name: "Versione successiva" })).toHaveFocus();
+    expect(within(log()).getByText(/^Versione 1 di 2/)).toBeInTheDocument();
 
     // Regenerate the assistant reply to create a 3rd version.
     const regenButtons = within(log()).getAllByRole("button", { name: "Rigenera" });

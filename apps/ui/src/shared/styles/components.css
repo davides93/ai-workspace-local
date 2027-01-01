@@ -797,22 +797,6 @@ button.rail-update {
   border: 0;
   border-top: 1px solid var(--line);
 }
-.more-settings-footer {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--line);
-}
-.more-settings-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--accent);
-  text-decoration: none;
-}
-.more-settings-link:hover {
-  text-decoration: underline;
-}
 .more-advanced {
   border: 1px solid var(--line);
   border-radius: var(--r-md);
@@ -1336,6 +1320,13 @@ table.data td.table-empty {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+}
+.field-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
   min-width: 0;
 }
 .field-group {
