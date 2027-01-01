@@ -164,6 +164,13 @@ export interface ApiTokenCreate {
   expires_in_days?: number;
   scopes?: string[];
 }
+/** A certificate that is chosen but not served until the restart. */
+export interface TlsPending {
+  fingerprint: string;
+  fingerprint_of: "ca" | "certificate";
+  names: string[];
+  expires_at?: string;
+}
 export interface TlsStatus {
   mode: "off" | "self_signed" | "files";
   active: boolean;
@@ -174,7 +181,10 @@ export interface TlsStatus {
   fingerprint_of?: "ca" | "certificate";
   names: string[];
   expires_at?: string;
+  /** The certificate of the saved setting, while the listener still serves another one (the fields above). */
+  pending?: TlsPending;
   error?: string;
+  /** The CA of the saved setting can be downloaded: with `pending`, its fingerprint is the one in there. */
   ca_available: boolean;
   /** Plain HTTP beyond this computer. */
   warning: boolean;
@@ -1489,6 +1499,13 @@ export const CLOUD_NOTICE_MESSAGE = "aiw.cloud_notice";
  */
 export const PRIVACY_NOTICE_MESSAGE = "aiw.privacy";
 
+/**
+ * `name` of a stored `system` audit message recording a cloud token budget fallback notice (`content` is JSON
+ * with used, limit, role, fallback, optional message). Part of the history, never of the model's context
+ * (api.rs `CLOUD_BUDGET_NOTICE_MESSAGE`).
+ */
+export const CLOUD_BUDGET_NOTICE_MESSAGE = "aiw.cloud_budget";
+
 export interface ChatMessage {
   id: string;
   /** A `system` message named `RUN_ERROR_MESSAGE` is the error that ended a run. */
@@ -2656,12 +2673,6 @@ export type WorkspaceTopic =
   | "proposals"
   | "tasks"
   | "update"
-  | "audit"
-  | "contexts"
-  | "mesh"
-  | "memories"
-  | "kb"
-  | "train"
   | "*";
 
 export interface WorkspaceEvent {
