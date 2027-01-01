@@ -593,6 +593,8 @@ export const chatIt = {
   "chat.riprova_run": "Riprova",
   "chat.versione_precedente": "Versione precedente",
   "chat.versione_successiva": "Versione successiva",
+  "chat.versioni_risposta": "Versioni della risposta",
+  "chat.versione_stato": "Versione {current} di {total}",
   "chat.impossibile_modificare_messaggio": "Impossibile modificare il messaggio: {error}",
   "chat.impossibile_rigenerare_risposta": "Impossibile rigenerare la risposta: {error}",
   "chat.impossibile_riprovare_run": "Impossibile riprovare il run: {error}",

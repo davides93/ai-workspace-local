@@ -587,6 +587,8 @@ export const chatEn: Record<keyof typeof chatIt, string> = {
   "chat.riprova_run": "Retry",
   "chat.versione_precedente": "Previous version",
   "chat.versione_successiva": "Next version",
+  "chat.versioni_risposta": "Reply versions",
+  "chat.versione_stato": "Version {current} of {total}",
   "chat.impossibile_modificare_messaggio": "Unable to edit message: {error}",
   "chat.impossibile_rigenerare_risposta": "Unable to regenerate reply: {error}",
   "chat.impossibile_riprovare_run": "Unable to retry run: {error}",
