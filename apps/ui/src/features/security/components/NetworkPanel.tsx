@@ -32,6 +32,8 @@ const MODES = [
 
 /** What to say when the saved encryption is not the one being served. */
 function restartNotice(s: TlsStatus): string | undefined {
+  // What is saved does not load: a restart would only stop the service, and the error says what to fix.
+  if (s.error) return undefined;
   if (!s.active) return s.mode === "off" ? undefined : t("security.scelta_ma_non_ancora_attiva");
   if (s.mode === "off") return t("security.tolta_ma_ancora_attiva");
   const served = s.fingerprint_of === "ca" ? "self_signed" : "files";
@@ -123,7 +125,7 @@ export function NetworkPanel() {
       )}
       {s.error && (
         <div className="notice danger" role="alert">
-          {t("security.tls_non_disponibile", { error: s.error })}
+          {t(s.active ? "security.certificato_salvato_non_valido" : "security.tls_non_disponibile", { error: s.error })}
         </div>
       )}
       <Panel icon="shield" title={t("security.rete_e_cifratura")}>

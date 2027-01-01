@@ -217,6 +217,51 @@ describe("LiveTrafficPanel", () => {
     expect(paths()).toEqual(["/v1/failed"]);
   });
 
+  it("ignores what the old stream still delivers after capture is turned off, also once it is on again", async () => {
+    const mock = new MockTransport();
+    await mock.clearGatewayLogs();
+    await mock.setGatewayLogCapture(true);
+    const subscribe = vi.spyOn(mock, "subscribeGatewayLogs");
+    renderPanel(mock);
+    const toggle = screen.getByRole("switch", { name: t("integrations.live_capture_payloads") });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    vi.spyOn(mock, "gatewayLogs").mockRejectedValue(new Error("offline"));
+    const late = entry("late", {
+      status: 502,
+      request_body: '"my prompt"',
+      response_body: '"my answer"',
+      error: "my detail",
+    });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    act(() => subscribe.mock.calls[0][0](late));
+    expect(paths()).toEqual([]);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    act(() => subscribe.mock.calls[0][0](late));
+    expect(paths()).toEqual([]);
+    // The new stream goes on.
+    expect(subscribe).toHaveBeenCalledTimes(2);
+    act(() => mock.emitGatewayLog(entry("next", { request_body: '"new prompt"' })));
+    fireEvent.click(screen.getByText("/v1/next"));
+    expect(document.body).toHaveTextContent("new prompt");
+  });
+
+  it("drops the texts of a live request when the snapshot says capture is off", async () => {
+    const mock = new MockTransport();
+    let answer = () => {};
+    vi.spyOn(mock, "gatewayLogs").mockReturnValue(
+      new Promise((resolve) => {
+        answer = () => resolve({ entries: [], capture_payloads: false, capacity: 500 });
+      }),
+    );
+    renderPanel(mock);
+    act(() => mock.emitGatewayLog(entry("live", { request_body: '"my prompt"' })));
+    await act(async () => answer());
+    fireEvent.click(screen.getByText("/v1/live"));
+    expect(document.body).not.toHaveTextContent("my prompt");
+  });
+
   it("says so when capture or clear fails, and changes nothing", async () => {
     const mock = new MockTransport();
     vi.spyOn(mock, "setGatewayLogCapture").mockRejectedValue(new Error("capture failed"));

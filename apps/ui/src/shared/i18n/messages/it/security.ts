@@ -74,6 +74,8 @@ export const securityIt = {
   "security.questo_computer_e_raggiungibile_dalla":
     "{b} Questo computer è raggiungibile dalla rete locale in HTTP senza cifratura: chi è sulla stessa rete può leggere il codice di pairing, i token e le conversazioni. Scegli «Certificato di AIW» qui sotto e riavvia il servizio.",
   "security.tls_non_disponibile": "TLS non disponibile: {error}",
+  "security.certificato_salvato_non_valido":
+    "Resta in uso il certificato di prima, ma quello salvato non si carica: correggilo prima di riavviare, altrimenti il servizio non parte. {error}",
   "security.cifratura_della_rete": "Cifratura della rete",
   "security.indica_il_certificato_e_la":
     "Indica il certificato e la chiave (file PEM) in {link}: «server.tls.cert_file» e «server.tls.key_file».",

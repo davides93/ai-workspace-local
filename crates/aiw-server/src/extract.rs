@@ -15,6 +15,20 @@ use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::json;
+use std::time::Instant;
+
+/// When the request came in: the auth middleware notes it before the body is read. A handler that took the time itself
+/// would start only once the whole body is there.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RequestStarted(pub(crate) Instant);
+
+impl<S: Send + Sync> FromRequestParts<S> for RequestStarted {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts.extensions.get().copied().unwrap_or_else(|| Self(Instant::now())))
+    }
+}
 
 /// A refused request: `{"error": message, "error_code"?: ..., "error_params"?: ...}` with `status` (400 unless the body was too large).
 pub struct ApiRejection {

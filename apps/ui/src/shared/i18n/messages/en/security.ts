@@ -76,6 +76,8 @@ export const securityEn: Record<keyof typeof securityIt, string> = {
   "security.questo_computer_e_raggiungibile_dalla":
     "{b} This computer can be reached from the local network over HTTP without encryption: anyone on the same network can read the pairing code, the tokens and the conversations. Choose “AIW certificate” below and restart the service.",
   "security.tls_non_disponibile": "TLS not available: {error}",
+  "security.certificato_salvato_non_valido":
+    "The previous certificate is still in use, but the saved one does not load: fix it before you restart, or the service will not start. {error}",
   "security.cifratura_della_rete": "Network encryption",
   "security.indica_il_certificato_e_la":
     "Specify the certificate and key (PEM files) in {link}: “server.tls.cert_file” and “server.tls.key_file”.",

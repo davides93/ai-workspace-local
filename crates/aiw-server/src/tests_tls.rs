@@ -154,14 +154,15 @@ async fn the_fingerprint_can_be_read_before_the_restart_that_activates_tls() {
 
     // `files`: the fingerprint of the person's certificate, and nothing while the files are not valid.
     e.set_config("global", "server.tls", json!("files")).unwrap();
-    assert!(e.tls_status().fingerprint.is_none());
+    let s = e.tls_status();
+    assert!(s.fingerprint.is_none() && s.error.unwrap().contains("server.tls.cert_file"));
     let (cert, key) = (dir.path().join("mine.pem"), dir.path().join("mine.key"));
     std::fs::write(&cert, &m.chain_pem).unwrap();
     std::fs::write(&key, &m.key_pem).unwrap();
     e.set_config("global", "server.tls.cert_file", json!(cert.to_string_lossy())).unwrap();
     e.set_config("global", "server.tls.key_file", json!(key.to_string_lossy())).unwrap();
     let s = e.tls_status();
-    assert_eq!((s.active, s.fingerprint_of.as_deref()), (false, Some("certificate")));
+    assert_eq!((s.active, s.fingerprint_of.as_deref(), s.error.as_deref()), (false, Some("certificate"), None));
     assert_eq!(s.fingerprint, e.tls_material().unwrap().map(|m| tlspin::display_fingerprint(&m.fingerprint)));
 }
 
@@ -212,4 +213,12 @@ async fn changing_certificate_shows_each_fingerprint_with_its_own_certificate_un
     let s = e.tls_status();
     assert_eq!((s.fingerprint_of.as_deref(), s.ca_available), (Some("ca"), false));
     assert_eq!(s.pending.unwrap().fingerprint, tlspin::display_fingerprint(&mine.fingerprint));
+
+    // A file that does not load would stop the next start: it is said now, next to the certificate in use.
+    e.tls_listener_started(true, 7777, Some(&mine));
+    assert_eq!(e.tls_status().error, None);
+    e.set_config("global", "server.tls.cert_file", json!(other.path().join("missing.pem").to_string_lossy())).unwrap();
+    let s = e.tls_status();
+    assert!(s.active && s.pending.is_none() && s.error.as_deref().is_some_and(|e| e.contains("missing.pem")), "{:?}", s.error);
+    assert_eq!(s.fingerprint.as_deref(), Some(&*tlspin::display_fingerprint(&mine.fingerprint)));
 }

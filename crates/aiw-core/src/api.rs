@@ -303,6 +303,10 @@ pub struct RuntimeInfo {
     /// loopback endpoint, or a `sidecar` targeting a non-loopback endpoint).
     #[serde(default)]
     pub is_external: bool,
+    /// Masking really applied to what leaves the device for this runtime (`mask` | `strict` | `off`),
+    /// with the explicit setting and the inherited default resolved; only for an external runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_masking: Option<String>,
     /// AIW holds the model itself (a process it started or an in-process engine): `unload` frees it.
     #[serde(default)]
     pub managed: bool,

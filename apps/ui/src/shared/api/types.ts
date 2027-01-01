@@ -359,6 +359,10 @@ export interface RuntimeInfo {
   homepage?: string;
   /** Format of the LoRA adapters a profile can name (`gguf` file, `mlx`/`peft` folder); missing: the runtime cannot load them. */
   adapter_format?: "gguf" | "mlx" | "peft";
+  /** What is sent to this runtime leaves the device. Missing: a server that does not say it. */
+  is_external?: boolean;
+  /** Masking really applied to what leaves the device; only for an external runtime. */
+  cloud_masking?: "mask" | "strict" | "off";
 }
 
 /** What installing a runtime takes here (GET /api/runtimes/:id/install-plan). */

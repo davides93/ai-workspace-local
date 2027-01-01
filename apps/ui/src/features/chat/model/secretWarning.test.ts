@@ -157,7 +157,7 @@ describe("resolveSecretWarningState", () => {
       expect(resolve(alone).maskingActive).toBe(false);
       expect(resolve({ ...alone, primaryProfile: PROFILES[1] }).maskingActive).toBe(true);
       const profiles = [PROFILES[0], cloud, PROFILES[2]];
-      const runtimes = [LOCAL_RT, OPENAI_RT, { ...PEER_UNMASKED_RT, settings: { privacy_mode: "mask" } }];
+      const runtimes = [LOCAL_RT, OPENAI_RT, { ...PEER_UNMASKED_RT, cloud_masking: "mask" as const }];
       const compare = { primaryProfile: PROFILES[0], compareProfileIds: ["p-openai"], profiles };
       expect(resolve(compare).maskingActive).toBe(false);
       expect(resolve({ ...compare, runtimes }).maskingActive).toBe(true);
@@ -185,6 +185,33 @@ describe("resolveSecretWarningState", () => {
       ]) {
         expect(resolve({ primaryProfile, runtimes, compareProfileIds }).maskingActive).toBe(false);
       }
+    });
+
+    it("does not promise masking while the runtimes or the settings are not known", () => {
+      const auto: InferenceProfile = { ...PROFILES[0], id: "auto:chat", runtime_id: "auto" };
+      const loaded = { primaryProfile: auto, activeRuntime: undefined, runtimes: [LOCAL_RT, OPENAI_RT] };
+      expect(resolve(loaded).maskingActive).toBe(true);
+      expect(resolve({ ...loaded, runtimes: undefined }).maskingActive).toBe(false);
+      expect(resolve({ ...loaded, effectiveConfig: undefined }).maskingActive).toBe(false);
+    });
+
+    it("treats an automatic choice shown with its current runtime as automatic", () => {
+      const runtimes = [LOCAL_RT, OPENAI_RT];
+      const shown: InferenceProfile = { ...PROFILES[0], id: "auto:chat" };
+      expect(resolve({ primaryProfile: shown, runtimes }).maskingActive).toBe(true);
+      const effectiveConfig = { ...MASK, "routing.cloud_fallback_profile": "gone" };
+      expect(resolve({ primaryProfile: shown, runtimes, effectiveConfig }).maskingActive).toBe(false);
+      // Also when the runtime shown is a masked cloud one: the engine can pick the paired device instead.
+      const cloud = { primaryProfile: { ...PROFILES[1], id: "auto:chat" }, activeRuntime: OPENAI_RT };
+      expect(resolve(cloud)).toEqual({ remote: true, hybrid: false, maskingActive: false });
+    });
+
+    it("counts a paired device reached through a local tunnel", () => {
+      const tunnel: RuntimeInfo = { ...PEER_UNMASKED_RT, endpoint: "http://127.0.0.1:7777/v1" };
+      const primaryProfile = withFallback("p-peer");
+      expect(resolve({ primaryProfile, runtimes: [LOCAL_RT, OPENAI_RT, tunnel] }).maskingActive).toBe(false);
+      const masked: RuntimeInfo = { ...tunnel, cloud_masking: "mask" };
+      expect(resolve({ primaryProfile, runtimes: [LOCAL_RT, OPENAI_RT, masked] }).maskingActive).toBe(true);
     });
   });
 });

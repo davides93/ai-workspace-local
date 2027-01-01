@@ -94,22 +94,31 @@ export function isLoopbackEndpoint(endpoint?: string | null): boolean {
   }
 }
 
-/** True when a runtime sends prompts off this device (any `remote` runtime, or a `sidecar` with a non-loopback endpoint). */
+const endpointOf = (r: RuntimeInfo): string =>
+  (r.endpoint || (typeof r.settings?.base_url === "string" ? r.settings.base_url : "")).trim();
+
+/**
+ * True when a runtime sends prompts off this device, as the engine says it (`is_external`). A paired device
+ * always does: a loopback address there is a tunnel. Without the field: any `remote` runtime, or a `sidecar`,
+ * with a non-loopback endpoint.
+ */
 export function isExternalRuntime(r: RuntimeInfo): boolean {
-  const ep = (r.endpoint || (typeof r.settings?.base_url === "string" ? r.settings.base_url : "")).trim();
+  if (r.id === "aiw-peer") return true;
+  if (typeof r.is_external === "boolean") return r.is_external;
+  const ep = endpointOf(r);
   if (r.kind === "remote") return !ep || !isLoopbackEndpoint(ep);
   if (r.kind === "sidecar") return Boolean(ep) && !isLoopbackEndpoint(ep);
   return false;
 }
 
-/** True when privacy masking is active for `runtime` under `eff`. */
+/**
+ * True when privacy masking is active for `runtime`, as the engine resolves it (`cloud_masking`). `settings`
+ * also holds defaults nobody chose, so without the field masking is promised only when nothing turns it off.
+ */
 export function isMaskingActiveForRuntime(runtime: RuntimeInfo | undefined, eff: Effective): boolean {
   if (!runtime || !isExternalRuntime(runtime)) return false;
-  const override = runtime.settings?.privacy_mode;
-  if (override === "off") return false;
-  if (override === "mask" || override === "strict") return true;
-  if (runtime.id === "aiw-peer") return false;
-  return cloudMaskingMode(eff) !== "off";
+  if (runtime.cloud_masking) return runtime.cloud_masking !== "off";
+  return runtime.id !== "aiw-peer" && runtime.settings?.privacy_mode !== "off" && cloudMaskingMode(eff) !== "off";
 }
 
 /** Short footer label for the active workspace cloud privacy defaults. */
@@ -127,17 +136,8 @@ const readsTheWeb = (eff: Effective) => eff?.["proactive.level"] === "act_readon
 export function configuredRemoteRuntimes(runtimes?: readonly RuntimeInfo[]): RuntimeInfo[] {
   if (!runtimes) return [];
   return runtimes.filter((r) => {
-    const ep = (r.endpoint || (typeof r.settings?.base_url === "string" ? r.settings.base_url : "")).trim();
-    if (r.kind === "remote") {
-      return (
-        (r.status === "running" || r.status === "available" || r.status === "starting" || Boolean(ep)) &&
-        (!ep || !isLoopbackEndpoint(ep))
-      );
-    }
-    if (r.kind === "sidecar") {
-      return Boolean(ep) && !isLoopbackEndpoint(ep);
-    }
-    return false;
+    if (!isExternalRuntime(r)) return false;
+    return r.kind !== "remote" || ["running", "available", "starting"].includes(r.status) || endpointOf(r) !== "";
   });
 }
 

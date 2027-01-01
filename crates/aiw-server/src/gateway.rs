@@ -1,7 +1,7 @@
 //! OpenAI-compatible gateway: lets any app (editors, Claude Code via a proxy, Codex `--oss`,
 //! OpenCode, CopilotKit…) use the local runtimes through `http://<device>:7777/v1`.
 
-use crate::extract::{ApiRejection, Json, JsonBody};
+use crate::extract::{ApiRejection, Json, JsonBody, RequestStarted};
 use crate::gateway_logs::{capture_if_enabled, compute_tokens_per_sec, sanitize_headers, GatewayLogEntry, GatewayProtocol, StreamTracker};
 use crate::{ApiError, AppState};
 use aiw_runtimes::{ChatDelta, ChatRequest, Msg, ResponseFormat, ToolSpec};
@@ -13,11 +13,9 @@ use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-pub async fn models(State(s): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    let started = Instant::now();
+pub async fn models(State(s): State<AppState>, RequestStarted(started): RequestStarted, headers: HeaderMap) -> Json<Value> {
     let data: Vec<Value> =
         s.engine.gateway_models().into_iter().map(|id| json!({"id": id, "object": "model", "owned_by": "ai-workspace-local"})).collect();
     let body = json!({"object": "list", "data": data});
@@ -75,8 +73,12 @@ fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-pub async fn chat_completions(State(s): State<AppState>, headers: HeaderMap, raw: Result<JsonBody, ApiRejection>) -> Response {
-    let started = Instant::now();
+pub async fn chat_completions(
+    State(s): State<AppState>,
+    RequestStarted(started): RequestStarted,
+    headers: HeaderMap,
+    raw: Result<JsonBody, ApiRejection>,
+) -> Response {
     let clean_headers = sanitize_headers(&headers);
     let raw = match raw {
         Ok(v) => v,
@@ -491,8 +493,12 @@ fn f32_base64(v: &[f32]) -> String {
 /// knowledge base (the adviser's choice on a runtime that is already running); a profile or an
 /// installed embedding model can be named in `model`. It is answered by this device only: like the
 /// chat completions it is never forwarded to a paired device.
-pub async fn embeddings(State(s): State<AppState>, headers: HeaderMap, raw: Result<JsonBody, ApiRejection>) -> Response {
-    let started = Instant::now();
+pub async fn embeddings(
+    State(s): State<AppState>,
+    RequestStarted(started): RequestStarted,
+    headers: HeaderMap,
+    raw: Result<JsonBody, ApiRejection>,
+) -> Response {
     let clean_headers = sanitize_headers(&headers);
     let raw = match raw {
         Ok(v) => v,

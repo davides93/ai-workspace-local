@@ -98,6 +98,10 @@ export function LiveTrafficPanel() {
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const loadSeq = useRef(0);
+  // The live stream in use. Turning capture off opens a new one: what the old one still has on its way was written
+  // before, texts included.
+  const streamRef = useRef(0);
+  const [stream, setStream] = useState(0);
   // Entries that arrive while a snapshot is on its way: it may not have them.
   const arrivedRef = useRef<GatewayLogEntry[]>([]);
 
@@ -121,7 +125,8 @@ export function LiveTrafficPanel() {
         // Paused: the same rows, without what the server has deleted.
         if (pausedRef.current && prev.length > 0) return prev.flatMap((e) => byId.get(e.id) ?? []);
         // The snapshot is oldest first, the table newest first.
-        const newer = arrivedRef.current.filter((e) => !byId.has(e.id));
+        const arrived = arrivedRef.current.filter((e) => !byId.has(e.id));
+        const newer = snap.capture_payloads ? arrived : arrived.map(withoutCapture);
         return [...newer, ...[...snap.entries].reverse()].slice(0, MAX_BUFFER);
       });
       setCapturePayloads(snap.capture_payloads);
@@ -136,18 +141,19 @@ export function LiveTrafficPanel() {
 
   useEffect(() => {
     let active = true;
+    const current = () => active && stream === streamRef.current;
     void loadSnapshot();
 
     const unsub = api.subscribeGatewayLogs?.(
       (entry) => {
-        if (!active || pausedRef.current) return;
+        if (!current() || pausedRef.current) return;
         mergeEntry(entry);
       },
       (isConnected) => {
-        if (active) setConnected(isConnected);
+        if (current()) setConnected(isConnected);
       },
       () => {
-        if (active && !pausedRef.current) void loadSnapshot();
+        if (current() && !pausedRef.current) void loadSnapshot();
       },
     );
 
@@ -156,7 +162,7 @@ export function LiveTrafficPanel() {
       loadSeq.current++;
       unsub?.();
     };
-  }, [api, mergeEntry, loadSnapshot]);
+  }, [api, stream, mergeEntry, loadSnapshot]);
 
   const handleToggleCapture = async (next: boolean) => {
     setCaptureBusy(true);
@@ -165,10 +171,11 @@ export function LiveTrafficPanel() {
       setCapturePayloads(res.capture_payloads);
       toast(res.capture_payloads ? t("integrations.live_capture_on") : t("integrations.live_capture_off"));
       if (!res.capture_payloads) {
-        // The server has just deleted what it captured. Drop it here at once, even if the reload fails; the reload
-        // brings back the errors it can still show.
+        // The server has just deleted what it captured. Drop it here at once, even if the reload fails; the new stream
+        // reloads the log, which brings back the errors it can still show.
+        arrivedRef.current = [];
         setEntries((prev) => prev.map(withoutCapture));
-        await loadSnapshot();
+        setStream(++streamRef.current);
       }
     } catch (err) {
       toast(errorMessage(err), "crit");

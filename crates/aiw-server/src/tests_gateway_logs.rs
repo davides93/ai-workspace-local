@@ -8,6 +8,7 @@ use aiw_runtimes::{ChatBackend, ChatDelta, ChatRequest, DeltaStream, TokenUsage}
 use http_body_util::BodyExt;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt as _;
 
 fn parse_sse_json_frames(buf: &str) -> Vec<Value> {
     let complete = buf.rfind('\n').map_or("", |i| &buf[..i]);
@@ -477,6 +478,65 @@ async fn a_stream_running_while_capture_is_turned_off_and_on_again_is_not_captur
                 assert_eq!(secret(&entry), !interrupted, "{entry}");
             }
         }
+    }
+}
+
+/// Sends the first half of `body`, runs `then` once the server is reading it, sends the rest and waits for the answer.
+async fn post_slowly(app: &Router, path: &str, body: &Value, then: impl std::future::Future<Output = ()>) -> StatusCode {
+    let text = body.to_string();
+    let (head, tail) = text.split_at(text.len() - 1);
+    let (head, tail) = (head.to_string(), tail.to_string());
+    let (reading, polled) = tokio::sync::oneshot::channel::<()>();
+    let (go_on, rest) = tokio::sync::oneshot::channel::<()>();
+    let chunks = futures::stream::once(async move {
+        let _ = reading.send(());
+        Ok::<String, std::io::Error>(head)
+    })
+    .chain(futures::stream::once(async move {
+        let _ = rest.await;
+        Ok(tail)
+    }));
+    let mut request = req("POST", path, Some(LOOPBACK), &[("host", "127.0.0.1:7777"), ("content-type", "application/json")], None);
+    *request.body_mut() = Body::from_stream(chunks);
+    let running = tokio::spawn(app.clone().oneshot(request));
+    polled.await.unwrap();
+    then.await;
+    go_on.send(()).unwrap();
+    let response = running.await.unwrap().unwrap();
+    let status = response.status();
+    response.into_body().collect().await.unwrap();
+    status
+}
+
+#[tokio::test]
+async fn a_body_still_arriving_when_capture_is_turned_on_is_not_captured() {
+    const ANSWER: &str = "SAMPLE_ANSWER";
+    let message = json!([{"role": "user", "content": PROMPT}]);
+    let calls = [
+        ("/v1/chat/completions", json!({"model": "default", "messages": message})),
+        ("/v1/messages", json!({"model": "default", "max_tokens": 16, "messages": message})),
+        ("/v1/messages/count_tokens", json!({"model": "default", "messages": message})),
+        ("/v1/embeddings", json!({"model": "nessuno", "input": PROMPT})),
+        ("/v1/audio/speech", json!({"model": "tts-1", "voice": "nessuna", "input": PROMPT})),
+        ("/v1/responses", json!({"model": "default", "input": PROMPT})),
+    ];
+    let (app, _e, _d, _w) = fixture(vec![vec![ChatDelta::Text(ANSWER.into())]; calls.len()]).await;
+    let mut live = app.clone().oneshot(req("GET", "/api/gateway/logs/stream", None, &[], None)).await.unwrap().into_body();
+    for (path, body) in calls {
+        set_capture(&app, false).await;
+        post_slowly(&app, path, &body, set_capture(&app, true)).await;
+        let logged = entries(&app).await.pop().unwrap();
+        let sent = read_entries_until(&mut live, |seen| !seen.is_empty()).await.pop().unwrap();
+        for entry in [logged, sent] {
+            assert_eq!(entry["path"], path);
+            let text = entry.to_string();
+            assert!(!text.contains(PROMPT) && !text.contains(ANSWER), "{path}: {text}");
+        }
+        // The next one comes in with capture on.
+        post_slowly(&app, path, &body, async {}).await;
+        let logged = entries(&app).await.pop().unwrap();
+        assert!(logged["request_body"].as_str().unwrap().contains(PROMPT), "{path}: {logged}");
+        read_entries_until(&mut live, |seen| !seen.is_empty()).await;
     }
 }
 

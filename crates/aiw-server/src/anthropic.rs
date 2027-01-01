@@ -3,7 +3,7 @@
 //! the workspace's local runtimes. Requests are translated to the OpenAI-style [`ChatRequest`]
 //! used by every adapter; streamed deltas are re-encoded as Anthropic SSE events.
 
-use crate::extract::Json;
+use crate::extract::{Json, RequestStarted};
 use crate::gateway_logs::{capture_if_enabled, compute_tokens_per_sec, sanitize_headers, GatewayLogEntry, GatewayProtocol, StreamTracker};
 use crate::{ApiError, AppState};
 use aiw_core::Error;
@@ -14,7 +14,6 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use serde_json::{json, Value};
-use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 fn text_of(v: &Value) -> String {
@@ -239,8 +238,12 @@ pub fn estimate_tokens(body: &Value) -> u64 {
     (body.to_string().len() as u64 / 4).max(1)
 }
 
-pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result<Json<Value>, crate::extract::ApiRejection>) -> Response {
-    let started = Instant::now();
+pub async fn messages(
+    State(s): State<AppState>,
+    RequestStarted(started): RequestStarted,
+    headers: HeaderMap,
+    raw: Result<Json<Value>, crate::extract::ApiRejection>,
+) -> Response {
     let clean_headers = sanitize_headers(&headers);
     let body = match raw {
         Ok(Json(v)) => v,
@@ -548,10 +551,10 @@ fn async_stream_events(
 
 pub async fn count_tokens(
     State(s): State<AppState>,
+    RequestStarted(started): RequestStarted,
     headers: HeaderMap,
     raw: Result<Json<Value>, crate::extract::ApiRejection>,
 ) -> Response {
-    let started = Instant::now();
     let clean_headers = sanitize_headers(&headers);
     let body = match raw {
         Ok(Json(v)) => v,

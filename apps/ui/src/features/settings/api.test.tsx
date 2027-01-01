@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MockTransport } from "../../shared/api/mock";
 import { dismissToast, useToasts } from "../../shared/lib/toast";
 import { renderIn, screen, waitFor } from "../../test-utils/render";
+import { useRuntimes } from "../runtimes/api";
 import { useSetConfig, useSetConfigBatch } from "./api";
 import type { WritableLayer } from "./model/config";
 
@@ -52,6 +53,11 @@ function BatchHarness({ entries }: { entries: Array<{ layer: WritableLayer; key:
   );
 }
 
+function RuntimesReader() {
+  useRuntimes();
+  return null;
+}
+
 describe("settings api mutations", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -73,6 +79,26 @@ describe("settings api mutations", () => {
       expect(cfg.effective["routing.mode"]).toBe("hybrid_auto");
     });
     expect(screen.getByTestId("toasts").children).toHaveLength(0);
+  });
+
+  it("reads the runtimes again after a privacy setting: each one says the masking it applies", async () => {
+    const api = new MockTransport();
+    vi.spyOn(api, "setConfig").mockImplementation(() => api.config());
+    const runtimes = vi.spyOn(api, "runtimes");
+    const key = "privacy.cloud_masking_mode";
+    const { user } = renderIn(
+      <>
+        <RuntimesReader />
+        <SingleHarness keyName={key} value="off" silent />
+        <BatchHarness entries={[{ layer: "global", key, value: "mask" }]} />
+      </>,
+      api,
+    );
+    await waitFor(() => expect(runtimes).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(runtimes).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole("button", { name: "Save batch" }));
+    await waitFor(() => expect(runtimes).toHaveBeenCalledTimes(3));
   });
 
   it("warns when a higher layer still shadows the written value", async () => {

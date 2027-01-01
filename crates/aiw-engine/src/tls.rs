@@ -381,15 +381,16 @@ impl Engine {
         let cfg = self.config().effective;
         let lan = if n.port != 0 || n.active { n.lan } else { cfg.get("server.lan").and_then(|v| v.as_bool()).unwrap_or(false) };
         let port = if n.port != 0 { n.port } else { cfg.get("server.port").and_then(|v| v.as_u64()).unwrap_or(7777) as u16 };
-        // What the saved setting would serve, from the files on disk.
-        let from_disk = || match mode {
+        // What the saved setting would serve, from the files on disk; `unusable`: why it cannot be served.
+        let mut unusable = None;
+        let mut from_disk = || match mode {
             TlsMode::Off => None,
             TlsMode::SelfSigned => {
                 let meta: Meta = serde_json::from_slice(&std::fs::read(self.tls_dir().join("meta.json")).ok()?).ok()?;
                 Some((meta.ca_fingerprint, "ca", meta.leaf_sans, meta.leaf_not_after))
             }
             TlsMode::Files => {
-                let m = self.tls_material().ok()??;
+                let m = self.tls_material().map_err(|e| unusable = Some(e.to_string())).ok()??;
                 Some((m.fingerprint, m.fingerprint_of, m.names, m.expires_at))
             }
         };
@@ -421,7 +422,7 @@ impl Engine {
             names,
             expires_at: expires,
             pending,
-            error: n.error,
+            error: n.error.or(unusable),
             ca_available: mode == TlsMode::SelfSigned && self.tls_dir().join("ca.pem").exists(),
             warning: lan && !n.active,
         }

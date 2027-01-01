@@ -182,6 +182,7 @@ async fn auth(State(st): State<AppState>, mut req: Request, next: Next) -> Respo
         return next.run(req).await;
     }
     let started = std::time::Instant::now();
+    req.extensions_mut().insert(extract::RequestStarted(started));
     let method = req.method().as_str().to_string();
     let peer = security::peer(&req);
     let ip = client_ip(&req);
@@ -2324,10 +2325,10 @@ async fn voice_speak(State(s): State<AppState>, Json(body): Json<SpeakBody>) -> 
 /// (`response_format` absent or `wav`). Nothing is forwarded to another device.
 async fn audio_speech(
     State(s): State<AppState>,
+    extract::RequestStarted(started): extract::RequestStarted,
     headers: axum::http::HeaderMap,
     raw: Result<extract::JsonBody, extract::ApiRejection>,
 ) -> Response {
-    let started = std::time::Instant::now();
     let clean_headers = gateway_logs::sanitize_headers(&headers);
     let raw = match raw {
         Ok(v) => v,
@@ -2502,10 +2503,10 @@ fn multipart_error(e: axum::extract::multipart::MultipartError) -> Response {
 /// device's speech recognition. Such requests are never forwarded to another device.
 async fn audio_transcriptions(
     State(s): State<AppState>,
+    extract::RequestStarted(started): extract::RequestStarted,
     headers: axum::http::HeaderMap,
     form: Result<axum::extract::Multipart, axum::extract::multipart::MultipartRejection>,
 ) -> Response {
-    let started = std::time::Instant::now();
     let clean_headers = gateway_logs::sanitize_headers(&headers);
     let record = |status: u16, model: Option<String>, err: Option<String>, resp_body: Option<String>| {
         s.gateway_logs.push(

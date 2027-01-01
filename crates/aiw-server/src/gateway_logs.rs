@@ -7,8 +7,9 @@
 //! - Request and response payload capture is disabled by default (`capture_payloads == false`)
 //!   until explicitly enabled for the active session, and previews are truncated at
 //!   [`MAX_PAYLOAD_BYTES`] (64 KiB). Turning it off deletes what was captured.
-//! - Only a request that started while capture was on, and ended before it was turned off, keeps its texts: turning it
-//!   off and on again does not bring back those of a request still running.
+//! - Only a request that came in while capture was on, and ended before it was turned off, keeps its texts. Turning it
+//!   on does not reach a body still on its way, and turning it off and on again does not bring back the texts of a
+//!   request still running.
 //! - While capture is off an error is logged as a fixed category: its text may quote the prompt.
 
 use axum::http::HeaderMap;
@@ -184,7 +185,9 @@ impl GatewayLogStore {
     }
 
     pub fn snapshot(&self) -> GatewayLogSnapshot {
-        let entries = self.inner.entries.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|s| s.entry.clone()).collect();
+        // One lock for both: the rows always match the capture state they come with.
+        let guard = self.inner.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = guard.iter().map(|s| s.entry.clone()).collect();
         GatewayLogSnapshot { capture_payloads: self.capture_payloads(), capacity: MAX_LOG_ENTRIES, entries }
     }
 

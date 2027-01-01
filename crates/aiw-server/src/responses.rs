@@ -6,7 +6,7 @@
 //! / [`ChatDelta`] pipeline, streams ordered `response.*` SSE events, and persists completed
 //! responses in local SQLite storage unless `store: false`.
 
-use crate::extract::{ApiRejection, Json, Path};
+use crate::extract::{ApiRejection, Json, Path, RequestStarted};
 use crate::gateway_logs::{
     capture_if_enabled, compute_tokens_per_sec, sanitize_headers, GatewayLogEntry, GatewayLogStore, GatewayProtocol, StreamTracker,
 };
@@ -978,10 +978,10 @@ enum Answer {
 pub(crate) async fn create(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthContext>,
+    RequestStarted(started): RequestStarted,
     headers: HeaderMap,
     body: Result<Json<Value>, ApiRejection>,
 ) -> Response {
-    let started = Instant::now();
     let mut entry = log_entry("POST", "/v1/responses", &headers);
     let body = match body {
         Ok(Json(body)) => body,
@@ -1136,11 +1136,12 @@ async fn answer(s: &AppState, ctx: &AuthContext, body: &Value, started: Instant,
 pub(crate) async fn get(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthContext>,
+    RequestStarted(started): RequestStarted,
     uri: Uri,
     headers: HeaderMap,
     id: Result<Path<String>, ApiRejection>,
 ) -> Response {
-    let (started, entry) = (Instant::now(), log_entry("GET", uri.path(), &headers));
+    let entry = log_entry("GET", uri.path(), &headers);
     let id = match id {
         Ok(Path(id)) => id,
         Err(e) => return log_and_refuse(&s.gateway_logs, entry, started, e),
@@ -1153,11 +1154,12 @@ pub(crate) async fn get(
 pub(crate) async fn delete(
     State(s): State<AppState>,
     Extension(ctx): Extension<AuthContext>,
+    RequestStarted(started): RequestStarted,
     uri: Uri,
     headers: HeaderMap,
     id: Result<Path<String>, ApiRejection>,
 ) -> Response {
-    let (started, entry) = (Instant::now(), log_entry("DELETE", uri.path(), &headers));
+    let entry = log_entry("DELETE", uri.path(), &headers);
     let id = match id {
         Ok(Path(id)) => id,
         Err(e) => return log_and_refuse(&s.gateway_logs, entry, started, e),

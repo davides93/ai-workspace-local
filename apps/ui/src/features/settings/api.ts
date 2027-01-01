@@ -65,6 +65,8 @@ export function useSetConfig() {
       // The voice settings (language, engine, model) change what the chat's microphone uses.
       if (v.key.startsWith("voice.")) void qc.invalidateQueries({ queryKey: qk.voice() });
       if (v.key.startsWith("proactive.")) void qc.invalidateQueries({ queryKey: qk.proactive() });
+      // Each runtime says the masking it applies, which follows the general setting.
+      if (v.key.startsWith("privacy.")) void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
       if (v.silent) return;
       const shadowed = shadowingLayer(view, v.layer, v.key, v.value);
       if (shadowed) {
@@ -105,16 +107,19 @@ export function useSetConfigBatch() {
       let lastView: ConfigView | undefined;
       let touchVoice = false;
       let touchProactive = false;
+      let touchPrivacy = false;
       try {
         for (const entry of v.entries) {
           lastView = await api.setConfig(entry.layer, entry.key, entry.value);
           qc.setQueryData(qk.config(), lastView);
           if (entry.key.startsWith("voice.")) touchVoice = true;
           if (entry.key.startsWith("proactive.")) touchProactive = true;
+          if (entry.key.startsWith("privacy.")) touchPrivacy = true;
         }
       } finally {
         if (touchVoice) void qc.invalidateQueries({ queryKey: qk.voice() });
         if (touchProactive) void qc.invalidateQueries({ queryKey: qk.proactive() });
+        if (touchPrivacy) void qc.invalidateQueries({ queryKey: qk.runtimes.all() });
       }
       return lastView;
     },

@@ -1,4 +1,5 @@
 import type { InferenceProfile, RuntimeInfo } from "../../../shared/api/types";
+import { isAutoProfile } from "../../models/model/adviser";
 import {
   cloudMaskingMode,
   configuredRemoteRuntimes,
@@ -18,7 +19,7 @@ interface Destinations {
   own?: RuntimeInfo;
   /** Runtimes the engine may turn to instead: the fallback of the profile and, in hybrid routing, any configured one. */
   others: RuntimeInfo[];
-  /** A profile or a runtime that is not in the lists: nothing can be promised about it. */
+  /** A profile, a runtime or a setting that is not known (also because it is still loading): nothing can be promised. */
   uncertain: boolean;
 }
 
@@ -58,12 +59,14 @@ export function resolveSecretWarningState(opts: {
   const findRuntime = (id: string) => runtimes?.find((r) => r.id === id);
 
   const destinationsOf = (profile: InferenceProfile, runtime: RuntimeInfo | undefined): Destinations => {
-    const auto = profile.runtime_id === "auto";
+    // The chat shows an automatic choice with the runtime it would pick now: the engine can still pick another.
+    const auto = profile.runtime_id === "auto" || isAutoProfile(profile.id);
     const own = runtime && isExternalRuntime(runtime) ? runtime : undefined;
-    const found: Destinations = { own, others: [], uncertain: !runtime && !auto };
+    const unresolved = !runtime && profile.runtime_id !== "auto";
+    const found: Destinations = { own, others: [], uncertain: !runtimes || !effectiveConfig || unresolved };
     if (!hybridRouting) return found;
     // Only a profile that names an external runtime stays there: the others can escalate to any configured one.
-    if (!own || own.id !== profile.runtime_id) found.others.push(...configuredRemoteRuntimes(runtimes));
+    if (auto || !own || own.id !== profile.runtime_id) found.others.push(...configuredRemoteRuntimes(runtimes));
     const explicit = profile.params.fallback_profile_id?.trim();
     const configured = effectiveConfig?.["routing.cloud_fallback_profile"];
     const fallbackId = explicit || (auto && typeof configured === "string" ? configured.trim() : "");

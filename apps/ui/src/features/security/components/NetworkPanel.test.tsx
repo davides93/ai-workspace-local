@@ -147,6 +147,22 @@ describe("NetworkPanel when the saved settings and the running listener differ",
     expect(screen.getByText(t("security.certificato_cambiato_riavvia"))).toBeInTheDocument();
   });
 
+  it("says that the saved certificate does not load instead of asking for a restart", async () => {
+    const error = "certificato non leggibile (/x/missing.pem)";
+    const saved = { lan: true, mode: "files" as const, fingerprint_of: "certificate" as const, error };
+    await renderWith(true, { ...saved, active: true, fingerprint: FINGERPRINT });
+    expect(screen.getByRole("alert")).toHaveTextContent(t("security.certificato_salvato_non_valido", { error }));
+    expect(screen.getByDisplayValue(FINGERPRINT)).toBeInTheDocument();
+    expect(screen.queryByText(t("security.certificato_cambiato_riavvia"))).not.toBeInTheDocument();
+  });
+
+  it("does not ask for a restart that would fail when the encryption is not active yet", async () => {
+    const error = "chiave PEM non valida";
+    await renderWith(true, { lan: true, mode: "files", active: false, error });
+    expect(screen.getByText(t("security.tls_non_disponibile", { error }))).toBeInTheDocument();
+    expect(screen.queryByText(t("security.scelta_ma_non_ancora_attiva"))).not.toBeInTheDocument();
+  });
+
   it("says nothing when the saved certificate is the one in use", async () => {
     await renderWith(true, {
       lan: true,
