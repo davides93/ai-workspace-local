@@ -1,5 +1,6 @@
 import {
   type ChatMessage,
+  CLOUD_BUDGET_NOTICE_MESSAGE,
   CLOUD_NOTICE_MESSAGE,
   PRIVACY_NOTICE_MESSAGE,
   RUN_ERROR_MESSAGE,
@@ -29,7 +30,7 @@ import {
   type ToolImage,
   type ToolItem,
 } from "./items";
-import { parseCloudNotice, parsePrivacyEvent } from "./reduce";
+import { parseCloudBudgetNotice, parseCloudNotice, parsePrivacyEvent } from "./reduce";
 import { runErrorCode } from "./runNotice";
 import { resultStatus } from "./tools";
 
@@ -110,6 +111,16 @@ export function historyToItems(msgs: ChatMessage[], opts: HistoryOptions = {}): 
         try {
           const notice = parsePrivacyEvent(JSON.parse(m.content));
           if (notice) items.push({ kind: "privacy", id: m.id, notice });
+        } catch {
+          /* skip malformed legacy or corrupted audit message */
+        }
+      } else if (m.name === CLOUD_BUDGET_NOTICE_MESSAGE) {
+        try {
+          const text = parseCloudBudgetNotice(JSON.parse(m.content));
+          const last = items[items.length - 1];
+          if (text && !(last?.kind === "note" && last.text === text)) {
+            items.push({ kind: "note", id: m.id, text });
+          }
         } catch {
           /* skip malformed legacy or corrupted audit message */
         }

@@ -221,6 +221,7 @@ impl Engine {
         ctx.session_id = session.id;
         self.0.store.put_doc("channel_context", &ctx.id, &ctx)?;
         self.audit_user("context.create", &format!("«{}» ({}): {}", ctx.name, ctx.id, self.context_label(&ctx.members)));
+        self.notify(crate::WorkspaceTopic::Contexts);
         Ok(self.context_info(&ctx))
     }
 
@@ -237,6 +238,7 @@ impl Engine {
         }
         self.0.store.put_doc("channel_context", &ctx.id, &ctx)?;
         self.audit_user("context.update", &format!("«{}» ({}): {} → {}", ctx.name, ctx.id, before, self.context_label(&ctx.members)));
+        self.notify(crate::WorkspaceTopic::Contexts);
         Ok(self.context_info(&ctx))
     }
 
@@ -247,6 +249,7 @@ impl Engine {
         let ctx = self.context_doc(id)?;
         self.0.store.delete_doc("channel_context", id)?;
         self.audit_user("context.delete", &format!("«{}» ({})", ctx.name, ctx.id));
+        self.notify(crate::WorkspaceTopic::Contexts);
         Ok(())
     }
 
@@ -272,6 +275,7 @@ impl Engine {
                 let _ = self.0.store.put_doc("channel_context", &ctx.id, &ctx);
                 self.audit_user("context.update", &format!("«{}» ({}): un account è uscito dal canale", ctx.name, ctx.id));
             }
+            self.notify(crate::WorkspaceTopic::Contexts);
         }
     }
 
@@ -334,6 +338,7 @@ impl Engine {
         let s = self.create_session(&want, Some(format!("Conversazione condivisa · {}", text::excerpt(&ctx.name, 40))))?;
         stored.session_id = s.id.clone();
         self.0.store.put_doc("channel_context", &stored.id, &stored)?;
+        self.notify(crate::WorkspaceTopic::Contexts);
         Ok(s.id)
     }
 }

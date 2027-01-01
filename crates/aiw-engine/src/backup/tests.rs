@@ -645,8 +645,14 @@ fn every_document_kind_in_the_sources_is_classified() {
         regex::Regex::new(r#"(?:put_doc|get_doc(?:::<[^>]*>)?|list_docs(?:::<[^>]*>)?|delete_doc)\(\s*"([a-z_]+)""#).unwrap(),
         regex::Regex::new(r#"(?:_KIND|COLLECTION): &str = "([a-z_]+)""#).unwrap(),
     );
-    let known: BTreeSet<&str> =
-        SECRET_KINDS.iter().chain(&SCRUB_KINDS).chain(&PLAIN_KINDS).chain(&rules::INTERNAL_KINDS).copied().collect();
+    let known: BTreeSet<&str> = SECRET_KINDS
+        .iter()
+        .chain(&SCRUB_KINDS)
+        .chain(&EPHEMERAL_KINDS)
+        .chain(&PLAIN_KINDS)
+        .chain(&rules::INTERNAL_KINDS)
+        .copied()
+        .collect();
     let mut found = BTreeSet::new();
     fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) {
         for e in std::fs::read_dir(dir).unwrap() {
@@ -670,7 +676,10 @@ fn every_document_kind_in_the_sources_is_classified() {
     });
     assert!(found.len() > 15, "the scan found only {found:?}");
     let unknown: Vec<&String> = found.iter().filter(|k| !known.contains(k.as_str())).collect();
-    assert!(unknown.is_empty(), "classify these document kinds in backup/mod.rs (SECRET_KINDS, SCRUB_KINDS or PLAIN_KINDS): {unknown:?}");
+    assert!(
+        unknown.is_empty(),
+        "classify these document kinds in backup/mod.rs (SECRET_KINDS, SCRUB_KINDS, EPHEMERAL_KINDS or PLAIN_KINDS): {unknown:?}"
+    );
     let stale: Vec<&&str> = known.iter().filter(|k| !found.contains(**k)).collect();
     assert!(stale.is_empty(), "kinds in the lists that nothing writes any more: {stale:?}");
 }
@@ -718,4 +727,42 @@ fn non_sensitive_backup_scrubs_workflow_webhook_secret() {
     let c = Connection::open(&copy_sens).unwrap();
     let raw_sens: String = c.query_row("SELECT json FROM documents WHERE kind='workflow' AND id='wf-canary'", [], |r| r.get(0)).unwrap();
     assert!(raw_sens.contains(canary), "sensitive backup should preserve webhook secret: {raw_sens}");
+}
+
+/// Stored `/v1/responses` conversations expire after 7 days: no backup, of any kind, may keep them longer.
+#[test]
+fn no_backup_keeps_the_stored_responses() {
+    #[derive(Debug)]
+    struct NoKey;
+    impl SecretCodec for NoKey {
+        fn is_sealing(&self) -> bool {
+            false
+        }
+        fn seal(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn open(&self, _: &str) -> SecretRead {
+            SecretRead::Unreadable
+        }
+    }
+    let (t, dirs) = dirs_with_data();
+    let canary = "inert-response-canary-123456";
+    let s = Store::open(&dirs.db_file()).unwrap();
+    s.put_doc("oai_response", "resp_1", &serde_json::json!({"id": "resp_1", "messages": [canary]})).unwrap();
+    s.put_doc("agent", "operator", &serde_json::json!({"id": "operator"})).unwrap();
+    drop(s);
+    let modes = [
+        BackupOptions::default(),
+        BackupOptions { include_secrets: true, codec: None },
+        BackupOptions { include_secrets: true, codec: Some(Arc::new(NoKey)) },
+    ];
+    for (i, opts) in modes.iter().enumerate() {
+        let archive = t.path().join(format!("{i}.tar.gz"));
+        let m = create(&dirs, opts, &archive).unwrap();
+        assert!(m.excluded.iter().any(|e| e.contains("/v1/responses")), "{:?}", m.excluded);
+        let db = contents(&archive).remove(DB_NAME).unwrap();
+        assert!(!db.windows(canary.len()).any(|w| w == canary.as_bytes()), "mode {i}: the text is still in the file");
+        assert!(db.windows(8).any(|w| w == b"operator"), "mode {i}: the rest is there");
+    }
+    assert!(Store::open(&dirs.db_file()).unwrap().get_doc::<Value>("oai_response", "resp_1").unwrap().is_some());
 }

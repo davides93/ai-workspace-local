@@ -691,3 +691,193 @@ describe("useConversation webSearch forwarding on re-runs", () => {
     expect(retrySpy).toHaveBeenCalledWith("ses_pdf", undefined, "off");
   });
 });
+
+describe("useConversation compare approvals and privacy events", () => {
+  it("forwards compare approval, privacy, cloud_notice, escalation, and cloud_budget events and settles pending approvals on run error", async () => {
+    const api = new MockTransport();
+    const listeners = new Map<string, (e: AgEvent) => void>();
+
+    api.messages = vi.fn(async () => []);
+    api.sessionImages = vi.fn(async () => []);
+    api.activeRun = vi.fn(async () => null);
+    api.sessionVersions = vi.fn(async () => ({}));
+    api.startCompare = vi.fn(async () => ({
+      id: "cg_1",
+      session_id: "ses_cmp",
+      anchor_message_id: "m_u1",
+      status: "running",
+      created_at: "2026-12-31T00:00:00Z",
+      candidates: [
+        {
+          id: "cand_0",
+          group_id: "cg_1",
+          slot_index: 0,
+          profile_id: "p_local",
+          profile_name: "Local",
+          model: "qwen",
+          runtime_id: "llama-embedded",
+          routing: "local",
+          run_id: "run_cmp_0",
+          status: "running",
+          content: "",
+          created_at: "2026-12-31T00:00:00Z",
+        },
+        {
+          id: "cand_1",
+          group_id: "cg_1",
+          slot_index: 1,
+          profile_id: "p_cloud",
+          profile_name: "OpenAI",
+          model: "gpt-4o",
+          runtime_id: "remote-openai",
+          routing: "cloud_masked",
+          run_id: "run_cmp_1",
+          status: "running",
+          content: "",
+          created_at: "2026-12-31T00:00:00Z",
+        },
+      ],
+    }));
+    api.subscribeRun = vi.fn((runId: string, onEvent: (e: AgEvent) => void) => {
+      listeners.set(runId, onEvent);
+      return () => {
+        if (listeners.get(runId) === onEvent) listeners.delete(runId);
+        return true;
+      };
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId="ses_cmp"
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+      client,
+    );
+    await waitFor(() => expect(latest.readySessionId).toBe("ses_cmp"));
+
+    await act(async () => {
+      await latest.sendCompare("Confronta i due modelli", ["p_local", "p_cloud"]);
+    });
+
+    const emitCloud = (e: AgEvent) => listeners.get("run_cmp_1")?.(e);
+    act(() => {
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.approval_request",
+        value: {
+          id: "ap_cmp_1",
+          run_id: "run_cmp_1",
+          tool: "cloud_escalation",
+          args: { runtime: "remote-openai", model: "gpt-4o" },
+          reason: "Confirm cloud escalation",
+          risk: "medium",
+        },
+      });
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.privacy",
+        value: {
+          mode: "mask",
+          image_policy: "ask",
+          redacted_secrets: 1,
+          masked_pii: 1,
+          stripped_images: 0,
+          sent_images: 0,
+          runtime: "remote-openai",
+          model: "gpt-4o",
+        },
+      });
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.cloud_notice",
+        value: { provider: "OpenAI", model: "gpt-4o", reason: "compare" },
+      });
+      emitCloud({
+        type: "CUSTOM",
+        name: "aiw.cloud_budget",
+        value: { message: "Cloud budget at 80%" },
+      });
+    });
+
+    expect(latest.items.some((i) => i.kind === "approval" && i.req.id === "ap_cmp_1" && i.resolved === undefined)).toBe(
+      true,
+    );
+    expect(latest.items.some((i) => i.kind === "privacy" && i.notice.redacted_secrets === 1)).toBe(true);
+    expect(latest.items.some((i) => i.kind === "cloud_notice" && i.provider === "OpenAI")).toBe(true);
+    expect(latest.items.some((i) => i.kind === "note" && i.text === "Cloud budget at 80%")).toBe(true);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["approvals"] });
+
+    // If the candidate run is cancelled/errors without an explicit approval_resolved event,
+    // its pending approval card settles so no orphan interactive card remains.
+    act(() => {
+      emitCloud({ type: "RUN_ERROR", message: "Run annullato", code: "cancelled" });
+    });
+    expect(latest.items.find((i) => i.kind === "approval" && i.req.id === "ap_cmp_1")).toMatchObject({
+      kind: "approval",
+      resolved: false,
+    });
+  });
+
+  it("invalidates approvals while mergeCompareResponses is in flight and when it settles", async () => {
+    const api = new MockTransport();
+    const mergeDef = deferred<{ message: ChatMessage; group: unknown }>();
+    api.messages = vi.fn(async () => []);
+    api.sessionImages = vi.fn(async () => []);
+    api.activeRun = vi.fn(async () => null);
+    api.sessionVersions = vi.fn(async () => ({}));
+    api.mergeCompareResponses = vi.fn(() => mergeDef.promise as ReturnType<MockTransport["mergeCompareResponses"]>);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    let latest!: ConvValue;
+    renderIn(
+      <Harness
+        sessionId="ses_merge"
+        onCommit={(v) => {
+          latest = v;
+        }}
+      />,
+      api,
+      client,
+    );
+    await waitFor(() => expect(latest.readySessionId).toBe("ses_merge"));
+    invalidateSpy.mockClear();
+
+    let mergePromise!: Promise<boolean>;
+    act(() => {
+      mergePromise = latest.mergeCompareResponses("cg_merge");
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["approvals"] });
+    const callsWhileInFlight = invalidateSpy.mock.calls.filter(
+      (c) => JSON.stringify(c[0]) === JSON.stringify({ queryKey: ["approvals"] }),
+    ).length;
+
+    await act(async () => {
+      mergeDef.resolve({
+        message: { id: "m_merged", role: "assistant", content: "Merged", created_at: "2026-12-31T00:00:01Z" },
+        group: {
+          id: "cg_merge",
+          session_id: "ses_merge",
+          anchor_message_id: "m_u1",
+          status: "resolved",
+          created_at: "2026-12-31T00:00:00Z",
+          candidates: [],
+        },
+      });
+      await mergePromise;
+    });
+
+    const callsAfterSettle = invalidateSpy.mock.calls.filter(
+      (c) => JSON.stringify(c[0]) === JSON.stringify({ queryKey: ["approvals"] }),
+    ).length;
+    expect(callsAfterSettle).toBeGreaterThan(callsWhileInFlight);
+  });
+});

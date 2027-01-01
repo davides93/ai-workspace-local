@@ -55,19 +55,24 @@ export function ElicitationDialog({ request }: { request: McpElicitation }) {
           const fieldError = error?.field === name ? error.message : undefined;
           if (p.type === "boolean") {
             return (
-              <div className="row row-between nowrap" key={name}>
-                <span className="field-label" id={`${id}-l`}>
-                  {fieldLabel}
-                  {isRequired && <span aria-hidden="true"> *</span>}
-                </span>
+              <Field
+                key={name}
+                layout="inline"
+                label={fieldLabel}
+                required={isRequired}
+                htmlFor={id}
+                hint={p.description}
+                error={fieldError}
+              >
                 <Toggle
                   id={id}
-                  label={fieldLabel}
-                  aria-labelledby={`${id}-l`}
                   checked={values[name] === true}
-                  onChange={(v) => setValues({ ...values, [name]: v })}
+                  onChange={(v) => {
+                    setValues({ ...values, [name]: v });
+                    if (error?.field === name) setError(null);
+                  }}
                 />
-              </div>
+              </Field>
             );
           }
           return (

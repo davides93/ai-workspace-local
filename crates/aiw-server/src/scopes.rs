@@ -48,6 +48,9 @@ const RULES: &[(&str, &str, Required)] = &[
     ("*", "/api/tls", FULL),
     ("*", "/api/tls/**", FULL),
     ("*", "/api/security/secrets", FULL),
+    // Live gateway request logs: may inspect other clients' traffic and payloads, so the owner only.
+    ("*", "/api/gateway/logs", FULL),
+    ("*", "/api/gateway/logs/**", FULL),
     // The surfaces of third-party apps and paired computers.
     ("*", "/v1/**", GATEWAY),
     ("*", "/a2a", A2A),
@@ -299,6 +302,9 @@ mod tests {
         assert_eq!(required_scope("POST", "/api/sessions/import"), Some(FULL));
         assert_eq!(required_scope("GET", "/api/sessions/s/export"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/v1/chat/completions"), Some(GATEWAY));
+        assert_eq!(required_scope("POST", "/v1/responses"), Some(GATEWAY));
+        assert_eq!(required_scope("GET", "/v1/responses/resp_1"), Some(GATEWAY));
+        assert_eq!(required_scope("DELETE", "/v1/responses/resp_1"), Some(GATEWAY));
         assert_eq!(required_scope("POST", "/mcp"), Some(MCP));
         assert_eq!(required_scope("POST", "/api/pair"), Some(Public));
         assert_eq!(required_scope("GET", "/api/tokens/"), Some(FULL), "a trailing slash does not change the decision");
@@ -349,5 +355,17 @@ mod tests {
         assert_eq!(required_scope("GET", "/api/eval-runs"), Some(DEVICE));
         assert_eq!(required_scope("GET", "/api/eval-runs/evr_1"), Some(DEVICE));
         assert_eq!(required_scope("POST", "/api/evals/canary/reward"), Some(DEVICE));
+    }
+
+    #[test]
+    fn gateway_logs_are_owner_only() {
+        for (method, path) in [
+            ("GET", "/api/gateway/logs"),
+            ("DELETE", "/api/gateway/logs"),
+            ("GET", "/api/gateway/logs/stream"),
+            ("PUT", "/api/gateway/logs/capture"),
+        ] {
+            assert_eq!(required_scope(method, path), Some(FULL), "{method} {path}");
+        }
     }
 }

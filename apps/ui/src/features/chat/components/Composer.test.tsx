@@ -632,7 +632,7 @@ describe("Composer knowledge picker accessibility", () => {
 });
 
 describe("Composer web search toggle", () => {
-  it("renders the globe toggle in Simple mode and toggles between auto and on", () => {
+  it("renders the globe toggle in Simple mode with mode-specific accessible names and toggles between auto, on, and off", () => {
     const onChange = vi.fn();
     const { rerender } = render(
       <Composer
@@ -648,10 +648,10 @@ describe("Composer web search toggle", () => {
         webSearch={{ value: "auto", onChange }}
       />,
     );
-    const btn = screen.getByRole("button", { name: "Ricerca web" });
-    expect(btn).toBeEnabled();
-    expect(btn).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(btn);
+    const autoBtn = screen.getByRole("button", { name: "Ricerca web: Auto" });
+    expect(autoBtn).toBeEnabled();
+    expect(autoBtn).not.toHaveAttribute("aria-pressed");
+    fireEvent.click(autoBtn);
     expect(onChange).toHaveBeenCalledWith("on");
 
     rerender(
@@ -668,9 +668,30 @@ describe("Composer web search toggle", () => {
         webSearch={{ value: "on", onChange }}
       />,
     );
-    expect(screen.getByRole("button", { name: "Ricerca web" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Ricerca web" }));
+    const onBtn = screen.getByRole("button", { name: "Ricerca web: Attiva" });
+    expect(onBtn).not.toHaveAttribute("aria-pressed");
+    fireEvent.click(onBtn);
     expect(onChange).toHaveBeenLastCalledWith("auto");
+
+    rerender(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled={false}
+        placeholder=""
+        focusKey={null}
+        simple
+        webSearch={{ value: "off", onChange }}
+      />,
+    );
+    const offBtn = screen.getByRole("button", { name: "Ricerca web: Spenta" });
+    expect(offBtn).toBeEnabled();
+    expect(offBtn).not.toHaveAttribute("aria-pressed");
+    fireEvent.click(offBtn);
+    expect(onChange).toHaveBeenLastCalledWith("on");
   });
 
   it("renders both the globe toggle and the Auto/On/Off selector in Developer mode", () => {
@@ -689,14 +710,16 @@ describe("Composer web search toggle", () => {
         webSearch={{ value: "auto", onChange }}
       />,
     );
-    expect(screen.getByRole("button", { name: "Ricerca web" })).toBeEnabled();
+    const btn = screen.getByRole("button", { name: "Ricerca web: Auto" });
+    expect(btn).toBeEnabled();
+    expect(btn).not.toHaveAttribute("aria-pressed");
     const select = screen.getByRole("combobox", { name: "Ricerca web" });
     expect(select).toHaveValue("auto");
     fireEvent.change(select, { target: { value: "off" } });
     expect(onChange).toHaveBeenCalledWith("off");
   });
 
-  it("disables the toggle with a tooltip when global search.provider is off (Local only)", () => {
+  it("disables the toggle with an off accessible name and tooltip when global search.provider is off (Local only)", () => {
     const onChange = vi.fn();
     render(
       <Composer
@@ -712,10 +735,30 @@ describe("Composer web search toggle", () => {
         webSearch={{ value: "on", onChange, disabled: true, disabledReason: "Ricerca web disattivata in Solo locale" }}
       />,
     );
-    const btn = screen.getByRole("button", { name: "Ricerca web" });
+    const btn = screen.getByRole("button", { name: "Ricerca web: Spenta" });
     expect(btn).toBeDisabled();
-    expect(btn).toHaveAttribute("aria-pressed", "false");
+    expect(btn).not.toHaveAttribute("aria-pressed");
     expect(btn).toHaveAttribute("title", "Ricerca web disattivata in Solo locale");
+  });
+
+  it("keeps the active web search mode in aria-label when only the composer is disabled", () => {
+    render(
+      <Composer
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        running={false}
+        disabled
+        placeholder=""
+        focusKey={null}
+        simple
+        webSearch={{ value: "on", onChange: vi.fn() }}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: "Ricerca web: Attiva" });
+    expect(btn).toBeDisabled();
+    expect(btn).not.toHaveAttribute("aria-pressed");
   });
 
   it("locks the developer mode web search selector to off with the privacy reason tooltip", () => {

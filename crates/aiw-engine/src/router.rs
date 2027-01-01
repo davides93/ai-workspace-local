@@ -1829,6 +1829,23 @@ impl crate::Engine {
                 if deny_approvals {
                     return Ok(std::collections::HashMap::new());
                 }
+                let cancel = engine.run_cancel_token(&rid);
+                let _gate_guard = if let Some(sid) = session_id.as_deref() {
+                    let gate = engine.session_approval_gate(sid, "cloud_image_consent");
+                    if let Some(ref c) = cancel {
+                        tokio::select! {
+                            _ = c.cancelled() => return Err(Error::Cancelled),
+                            guard = gate.lock_owned() => Some(guard),
+                        }
+                    } else {
+                        Some(gate.lock_owned().await)
+                    }
+                } else {
+                    None
+                };
+                if cancel.as_ref().is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+                    return Err(Error::Cancelled);
+                }
                 let cache_scope = session_id.clone().unwrap_or_else(|| rid.clone());
                 let cache = engine.session_image_consent(&cache_scope);
                 let mut decisions = std::collections::HashMap::with_capacity(consent_req.image_fingerprints.len());
@@ -1878,6 +1895,9 @@ impl crate::Engine {
                 let outcome = engine.wait_approval_outcome(req, session_id, approval_timeout.or_else(|| engine.approval_timeout())).await;
                 let allowed = outcome == ApprovalOutcome::Allowed;
                 engine.emit(&rid, aiw_core::events::AgEvent::approval_resolved(&req_id, allowed));
+                if !allowed && cancel.as_ref().is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+                    return Err(Error::Cancelled);
+                }
                 for fp in &undecided {
                     decisions.insert(fp.clone(), allowed);
                 }
@@ -1993,41 +2013,20 @@ impl crate::Engine {
                     if deny_approvals {
                         return Err(Error::Denied("conferma per l'escalation verso il cloud non disponibile in questo run".into()));
                     }
-                    if let Some(sid) = session_id.as_deref() {
-                        if engine.session_allow(sid).lock().unwrap().contains("cloud_escalation") {
-                            return Ok(());
-                        }
-                    }
                     let privacy = engine.0.runtimes.effective_privacy_config(&step.runtime_id);
-                    let req = ApprovalRequest {
-                        id: new_id("apr"),
-                        run_id: rid.clone(),
-                        tool: "cloud_escalation".into(),
-                        args: serde_json::json!({
-                            "runtime": step.runtime_id,
-                            "runtime_name": step.runtime_name,
-                            "model": step.model,
-                            "reason": reason,
-                            "privacy_mode": privacy.mode.as_str(),
-                            "image_policy": privacy.image_policy.as_str(),
-                        }),
-                        reason: format!("Invio della richiesta al modello remoto «{}» ({}): {}", step.model, step.runtime_name, reason),
-                        risk: "medium".into(),
-                    };
-                    let req_id = req.id.clone();
-                    engine.emit(&rid, aiw_core::events::AgEvent::approval_request(&req));
-                    let outcome =
-                        engine.wait_approval_outcome(req, session_id, approval_timeout.or_else(|| engine.approval_timeout())).await;
-                    let allowed = outcome == ApprovalOutcome::Allowed;
-                    engine.emit(&rid, aiw_core::events::AgEvent::approval_resolved(&req_id, allowed));
-                    match outcome {
-                        ApprovalOutcome::Allowed => Ok(()),
-                        ApprovalOutcome::Denied => Err(Error::Denied("escalation verso il modello remoto rifiutata dall'utente".into())),
-                        ApprovalOutcome::TimedOut => Err(Error::Denied(
-                            "nessuna risposta entro il tempo limite (approvals.timeout_s): escalation verso il modello remoto rifiutata"
-                                .into(),
-                        )),
-                    }
+                    let args = serde_json::json!({
+                        "runtime": step.runtime_id,
+                        "runtime_name": step.runtime_name,
+                        "model": step.model,
+                        "reason": reason,
+                        "privacy_mode": privacy.mode.as_str(),
+                        "image_policy": privacy.image_policy.as_str(),
+                    });
+                    let prompt_reason =
+                        format!("Invio della richiesta al modello remoto «{}» ({}): {}", step.model, step.runtime_name, reason);
+                    engine
+                        .confirm_cloud_escalation(&rid, session_id, args, prompt_reason, approval_timeout, |id, ev| engine.emit(id, ev))
+                        .await
                 })
             }))
         } else {

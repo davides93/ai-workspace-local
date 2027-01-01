@@ -235,7 +235,16 @@ pub(crate) async fn cors(State(st): State<AppState>, req: Request, next: Next) -
     let preflight = req.method() == Method::OPTIONS && req.headers().contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
     if preflight {
         if !allowed {
-            return forbidden("origine non consentita");
+            let reason = "origine non consentita";
+            st.gateway_logs.record_rejection(
+                req.method().as_str(),
+                req.uri().path(),
+                req.headers(),
+                StatusCode::FORBIDDEN.as_u16(),
+                reason,
+                0,
+            );
+            return forbidden(reason);
         }
         let mut res = StatusCode::NO_CONTENT.into_response();
         let wanted = req.headers().get(header::ACCESS_CONTROL_REQUEST_HEADERS).cloned();
