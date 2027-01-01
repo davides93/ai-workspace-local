@@ -3,6 +3,7 @@ import { useApi } from "../../../shared/api/context";
 import { ApiError } from "../../../shared/api/http";
 import type { GatewayLogEntry, GatewayProtocol } from "../../../shared/api/types";
 import { t } from "../../../shared/i18n";
+import { errorMessage } from "../../../shared/lib/errors";
 import { toast } from "../../../shared/lib/toast";
 import {
   Button,
@@ -77,11 +78,23 @@ function prettyBody(raw: string): string {
   }
 }
 
+/** An entry without what exists only because capture was on: the bodies and the text of an error, which may quote them. */
+function withoutCapture(entry: GatewayLogEntry): GatewayLogEntry {
+  return { ...entry, request_body: undefined, response_body: undefined, error: undefined, truncated: false };
+}
+
 export function LiveTrafficPanel() {
   const api = useApi();
   const [entries, setEntries] = useState<GatewayLogEntry[]>([]);
   const [capacity, setCapacity] = useState<number>(MAX_BUFFER);
-  const [capturePayloads, setCapturePayloads] = useState(false);
+  // `null`: the server has not said it, or a change may have reached it or not. Never shown as off.
+  const [capture, setCapture] = useState<boolean | null>(null);
+  const captureRef = useRef(capture);
+  captureRef.current = capture;
+  // The server has said it, and nothing may have been missed since.
+  const confirmedRef = useRef(false);
+  // A change is on its way: a snapshot read meanwhile may say either state, and one is always read after it.
+  const changingRef = useRef(false);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -91,64 +104,178 @@ export function LiveTrafficPanel() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const loadSeq = useRef(0);
+  // One snapshot at a time: traffic that keeps asking for a new one must not keep throwing away the answers.
+  const readingRef = useRef(false);
+  // Asked for while one was on its way: read again after it.
+  const againRef = useRef(false);
+  // A text arrived since the snapshot on its way was asked for: capture was on.
+  const textsRef = useRef(false);
+  // The live stream in use. Turning capture off and emptying the log open a new one: what the old one still has on its
+  // way was written before, texts included.
+  const streamRef = useRef(0);
+  const [stream, setStream] = useState(0);
+  // Entries that arrive while a snapshot is on its way: it may not have them.
+  const arrivedRef = useRef<GatewayLogEntry[]>([]);
 
-  const mergeEntry = useCallback((incoming: GatewayLogEntry) => {
+  const mergeEntry = useCallback((incoming: GatewayLogEntry, hideTexts: boolean) => {
+    arrivedRef.current = [incoming, ...arrivedRef.current].slice(0, MAX_BUFFER);
     setEntries((prev) => {
       if (prev.some((e) => e.id === incoming.id)) return prev;
-      return [incoming, ...prev].slice(0, MAX_BUFFER);
+      return [hideTexts ? withoutCapture(incoming) : incoming, ...prev].slice(0, MAX_BUFFER);
     });
   }, []);
 
+  /**
+   * Nobody knows whether capture is on. The rows lose their texts here, so that details, search and copy all lack them:
+   * the server may have deleted them. Only a log read with capture on brings them back.
+   */
+  const markUnknown = useCallback(() => {
+    confirmedRef.current = false;
+    captureRef.current = null;
+    setCapture(null);
+    setEntries((prev) => prev.map(withoutCapture));
+  }, []);
+
+  /** The answer of the snapshot on its way, if any, no longer counts. */
+  const dropSnapshot = useCallback(() => {
+    loadSeq.current++;
+    readingRef.current = false;
+    againRef.current = false;
+    arrivedRef.current = [];
+  }, []);
+
+  const loadSnapshot = useCallback(async () => {
+    if (changingRef.current) return;
+    if (readingRef.current) {
+      againRef.current = true;
+      return;
+    }
+    const seq = ++loadSeq.current;
+    readingRef.current = true;
+    textsRef.current = false;
+    arrivedRef.current = [];
+    try {
+      const snap = await api.gatewayLogs();
+      if (seq !== loadSeq.current) return;
+      const byId = new Map(snap.entries.map((e) => [e.id, e]));
+      // Read here, not in the update below: the next snapshot empties it.
+      const arrived = arrivedRef.current.filter((e) => !byId.has(e.id));
+      setForbidden(false);
+      setEntries((prev) => {
+        // Paused: the same rows, without what the server has deleted.
+        if (pausedRef.current && prev.length > 0) return prev.flatMap((e) => byId.get(e.id) ?? []);
+        // The snapshot is oldest first, the table newest first.
+        const newer = snap.capture_payloads ? arrived : arrived.map(withoutCapture);
+        return [...newer, ...[...snap.entries].reverse()].slice(0, MAX_BUFFER);
+      });
+      // Off, but a text arrived meanwhile: one of the two is old.
+      const unsure = !snap.capture_payloads && textsRef.current;
+      if (unsure) againRef.current = true;
+      confirmedRef.current = !againRef.current;
+      captureRef.current = unsure ? null : snap.capture_payloads;
+      setCapture(captureRef.current);
+      // Their errors were left out above: the log has the ones that can be shown.
+      if (!snap.capture_payloads && arrived.some((e) => e.error)) againRef.current = true;
+      setCapacity(snap.capacity || MAX_BUFFER);
+    } catch (err) {
+      if (seq !== loadSeq.current) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setForbidden(true);
+      }
+      if (!confirmedRef.current) markUnknown();
+    }
+    readingRef.current = false;
+    if (againRef.current) {
+      againRef.current = false;
+      void loadSnapshot();
+    }
+  }, [api, markUnknown]);
+
+  /** Drops what is still on its way and reads the log again on a new stream. */
+  const restart = useCallback(() => {
+    dropSnapshot();
+    setStream(++streamRef.current);
+  }, [dropSnapshot]);
+
   useEffect(() => {
     let active = true;
-    void api
-      .gatewayLogs()
-      .then((snap) => {
-        if (!active) return;
-        setForbidden(false);
-        setEntries(snap.entries);
-        setCapturePayloads(snap.capture_payloads);
-        setCapacity(snap.capacity || MAX_BUFFER);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          setForbidden(true);
-        }
-      });
+    const current = () => active && stream === streamRef.current;
+    void loadSnapshot();
 
     const unsub = api.subscribeGatewayLogs?.(
       (entry) => {
-        if (!active || pausedRef.current) return;
-        mergeEntry(entry);
+        if (!current()) return;
+        const texts = Boolean(entry.request_body || entry.response_body);
+        if (texts) textsRef.current = true;
+        // No texts until the switch says on: the log read again has them. Nor errors, even without bodies: if capture was
+        // turned on from elsewhere, they may quote the prompt.
+        if (!pausedRef.current) mergeEntry(entry, captureRef.current !== true);
+        if (captureRef.current !== false) return;
+        // Turned on from elsewhere, or on its way when it was turned off. Not off any more, until the server says so.
+        if (texts) markUnknown();
+        if ((texts || (entry.error && !pausedRef.current)) && !readingRef.current) void loadSnapshot();
       },
       (isConnected) => {
-        if (active) setConnected(isConnected);
+        if (current()) setConnected(isConnected);
+      },
+      () => {
+        if (!current()) return;
+        // Something may have been missed, a change of the switch too.
+        confirmedRef.current = false;
+        void loadSnapshot();
       },
     );
 
     return () => {
       active = false;
+      dropSnapshot();
       unsub?.();
     };
-  }, [api, mergeEntry]);
+  }, [api, stream, mergeEntry, markUnknown, dropSnapshot, loadSnapshot]);
 
   const handleToggleCapture = async (next: boolean) => {
     setCaptureBusy(true);
+    changingRef.current = true;
+    // A snapshot asked for before this change has the old switch and the old texts.
+    dropSnapshot();
+    // The server applies it before its answer arrives: on until it says off.
+    setCapture(true);
+    let confirmed: boolean | null = null;
     try {
-      const res = await api.setGatewayLogCapture(next);
-      setCapturePayloads(res.capture_payloads);
-      toast(res.capture_payloads ? t("integrations.live_capture_on") : t("integrations.live_capture_off"));
-    } finally {
-      setCaptureBusy(false);
+      confirmed = (await api.setGatewayLogCapture(next)).capture_payloads;
+      toast(confirmed ? t("integrations.live_capture_on") : t("integrations.live_capture_off"));
+    } catch (err) {
+      toast(errorMessage(err), "crit");
     }
+    changingRef.current = false;
+    setCaptureBusy(false);
+    setCapture(confirmed);
+    confirmedRef.current = confirmed !== null;
+    if (confirmed) {
+      void loadSnapshot();
+      return;
+    }
+    // The server has deleted what it captured, or may have. Drop it here at once, even if the reload fails; the new
+    // stream reloads the log, which brings back what it can still show.
+    if (confirmed === null) markUnknown();
+    else setEntries((prev) => prev.map(withoutCapture));
+    restart();
   };
 
   const handleClear = async () => {
-    await api.clearGatewayLogs();
-    setEntries([]);
-    setExpandedId(null);
-    toast(t("integrations.live_cleared"));
+    try {
+      await api.clearGatewayLogs();
+      setEntries([]);
+      setExpandedId(null);
+      toast(t("integrations.live_cleared"));
+    } catch (err) {
+      toast(errorMessage(err), "crit");
+      // The texts may be gone: they do not stay if the log cannot be read either.
+      confirmedRef.current = false;
+    }
+    // Also after an error: the log may be empty all the same.
+    restart();
   };
 
   const filtered = useMemo(() => {
@@ -203,13 +330,24 @@ export function LiveTrafficPanel() {
           </div>
           <div className="live-actions">
             <div className="live-capture-control">
-              <Toggle
-                checked={capturePayloads}
-                onChange={(v) => void handleToggleCapture(v)}
-                disabled={captureBusy}
-                label={t("integrations.live_capture_payloads")}
-              />
-              <span className="live-capture-label">{t("integrations.live_capture_payloads")}</span>
+              {capture === null ? (
+                <>
+                  <span className="live-capture-label">{t("integrations.live_capture_unknown")}</span>
+                  <Button size="sm" variant="ghost" onClick={() => void loadSnapshot()}>
+                    {t("ui.riprova")}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Toggle
+                    checked={capture}
+                    onChange={(v) => void handleToggleCapture(v)}
+                    disabled={captureBusy}
+                    label={t("integrations.live_capture_payloads")}
+                  />
+                  <span className="live-capture-label">{t("integrations.live_capture_payloads")}</span>
+                </>
+              )}
             </div>
             <Button size="sm" variant="ghost" icon={paused ? "play" : "pause"} onClick={() => setPaused((p) => !p)}>
               {paused ? t("integrations.live_resume") : t("integrations.live_pause")}
@@ -278,6 +416,7 @@ export function LiveTrafficPanel() {
             <tbody>
               {filtered.map((entry) => {
                 const expanded = expandedId === entry.id;
+                const headers = Object.entries(entry.headers ?? {});
                 const modelLabel = entry.requested_model ?? entry.resolved_model ?? "—";
                 return (
                   <Fragment key={entry.id}>
@@ -342,11 +481,11 @@ export function LiveTrafficPanel() {
                             <div className="live-inspector-grid">
                               <div className="live-card">
                                 <h4>{t("integrations.live_sanitized_headers")}</h4>
-                                {Object.keys(entry.headers).length === 0 ? (
+                                {headers.length === 0 ? (
                                   <p className="muted">{t("integrations.live_no_headers")}</p>
                                 ) : (
                                   <dl className="live-kv">
-                                    {Object.entries(entry.headers).map(([k, v]) => (
+                                    {headers.map(([k, v]) => (
                                       <div key={k} className="live-kv-row">
                                         <dt className="mono">{k}</dt>
                                         <dd className="mono">{v}</dd>
@@ -374,6 +513,10 @@ export function LiveTrafficPanel() {
                                     <dd className="mono">
                                       {entry.tokens_per_sec != null ? `${entry.tokens_per_sec.toFixed(1)} tok/s` : "—"}
                                     </dd>
+                                  </div>
+                                  <div className="live-kv-row">
+                                    <dt>{t("integrations.live_col_tokens")}</dt>
+                                    <dd className="mono">{formatTokens(entry)}</dd>
                                   </div>
                                   <div className="live-kv-row">
                                     <dt>{t("integrations.live_stream_mode")}</dt>
@@ -410,7 +553,7 @@ export function LiveTrafficPanel() {
                                 )}
                               </div>
                             ) : (
-                              !capturePayloads && (
+                              capture === false && (
                                 <p className="muted live-payload-hint">{t("integrations.live_payload_off_hint")}</p>
                               )
                             )}

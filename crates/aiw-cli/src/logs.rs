@@ -4,6 +4,7 @@ use aiw_server::gateway_logs::GatewayLogEntry;
 use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use futures::StreamExt;
+use std::borrow::Cow;
 use std::io::Write;
 
 #[derive(Subcommand, Debug, Clone)]
@@ -128,6 +129,14 @@ fn short_time(ts: &str) -> &str {
     ts
 }
 
+/// Clients choose these texts: their control characters are shown, never sent to the terminal (nor can they fake a line).
+fn printable(text: &str) -> Cow<'_, str> {
+    if !text.contains(char::is_control) {
+        return Cow::Borrowed(text);
+    }
+    text.chars().map(|c| if c.is_control() { c.escape_default().to_string() } else { c.to_string() }).collect()
+}
+
 pub fn format_entry_human(entry: &GatewayLogEntry, stats: bool, payload_filter: PayloadFilter) -> String {
     let time = short_time(&entry.timestamp);
     let proto = format!("{:?}", entry.protocol).to_ascii_lowercase();
@@ -141,8 +150,9 @@ pub fn format_entry_human(entry: &GatewayLogEntry, stats: bool, payload_filter: 
     let mut line = format!(
         "{time} [{proto}] {status} {method} {path} model={model} {latency}ms{stream_tag}",
         status = entry.status,
-        method = entry.method,
-        path = entry.path,
+        method = printable(&entry.method),
+        path = printable(&entry.path),
+        model = printable(&model),
         latency = entry.latency_ms,
     );
 
@@ -166,47 +176,68 @@ pub fn format_entry_human(entry: &GatewayLogEntry, stats: bool, payload_filter: 
     }
 
     if let Some(err) = &entry.error {
-        line.push_str(&format!("\n  error: {err}"));
+        line.push_str(&format!("\n  error: {}", printable(err)));
     }
 
     if payload_filter.input {
         if let Some(body) = &entry.request_body {
-            line.push_str(&format!("\n  input: {body}"));
+            line.push_str(&format!("\n  input: {}", printable(body)));
         }
     }
     if payload_filter.output {
         if let Some(body) = &entry.response_body {
-            line.push_str(&format!("\n  output: {body}"));
+            line.push_str(&format!("\n  output: {}", printable(body)));
         }
     }
 
     line
 }
 
-/// Incremental SSE frame parser that extracts `data:` payloads across arbitrary byte chunks.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SseEvent {
+    pub name: String,
+    pub data: String,
+}
+
+impl SseEvent {
+    /// The daemon skipped entries because this reader was too slow.
+    fn lagged_notice(&self) -> Option<String> {
+        if self.name != "lagged" {
+            return None;
+        }
+        let skipped = serde_json::from_str::<serde_json::Value>(&self.data).ok().and_then(|v| v["skipped"].as_u64());
+        Some(format!("warning: this terminal fell behind, {} requests are not shown", skipped.map_or("some".into(), |n| n.to_string())))
+    }
+}
+
+/// Incremental SSE parser that extracts events across arbitrary byte chunks (a chunk may end inside a character).
 #[derive(Default)]
 pub struct SseParser {
-    buf: String,
+    buf: Vec<u8>,
+    name: String,
     data_lines: Vec<String>,
 }
 
 impl SseParser {
-    pub fn push(&mut self, chunk: &str) -> Vec<String> {
-        self.buf.push_str(chunk);
+    pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
+        self.buf.extend_from_slice(chunk);
         let mut events = Vec::new();
-        while let Some(pos) = self.buf.find('\n') {
-            let mut line = self.buf[..pos].to_string();
+        while let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
+            let mut line = String::from_utf8_lossy(&self.buf[..pos]).into_owned();
             self.buf.drain(..=pos);
             if line.ends_with('\r') {
                 line.pop();
             }
             if line.is_empty() {
+                let name = std::mem::take(&mut self.name);
                 if !self.data_lines.is_empty() {
-                    events.push(self.data_lines.join("\n"));
+                    events.push(SseEvent { name, data: self.data_lines.join("\n") });
                     self.data_lines.clear();
                 }
             } else if let Some(rest) = line.strip_prefix("data:") {
                 self.data_lines.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+            } else if let Some(rest) = line.strip_prefix("event:") {
+                self.name = rest.trim().to_string();
             }
         }
         events
@@ -239,7 +270,7 @@ async fn stream(args: StreamArgs) -> Result<()> {
     let status = res.status();
     if !status.is_success() {
         let body = res.text().await.unwrap_or_default();
-        bail!("daemon rejected {endpoint} with HTTP {status}: {}", body.trim());
+        bail!("daemon rejected {endpoint} with HTTP {status}: {}", printable(body.trim()));
     }
 
     let mut byte_stream = res.bytes_stream();
@@ -256,9 +287,12 @@ async fn stream(args: StreamArgs) -> Result<()> {
                     break;
                 };
                 let bytes = chunk.context("error reading SSE stream")?;
-                let text = String::from_utf8_lossy(&bytes);
-                for payload in parser.push(&text) {
-                    let Ok(entry) = serde_json::from_str::<GatewayLogEntry>(&payload) else {
+                for event in parser.push(&bytes) {
+                    if let Some(notice) = event.lagged_notice() {
+                        eprintln!("{notice}");
+                        continue;
+                    }
+                    let Ok(entry) = serde_json::from_str::<GatewayLogEntry>(&event.data) else {
                         continue;
                     };
                     if !matches_filters(&entry, args.model.as_deref(), status_filter.as_ref()) {
@@ -359,10 +393,42 @@ mod tests {
     }
 
     #[test]
+    fn client_text_cannot_drive_the_terminal() {
+        let mut e = sample_entry(400, "m\u{1b}[2J");
+        e.path = "/v1/\u{9b}31m".into();
+        e.error = Some("bad\r\n14:23:05 [openai] 200 POST /fake".into());
+        e.request_body = Some("\u{1b}]0;title\u{7} perché".into());
+        e.response_body = Some("a\nb\u{8}".into());
+        let out = format_entry_human(&e, true, PayloadFilter { input: true, output: true });
+        assert!(out.lines().all(|l| !l.contains(char::is_control)), "{out:?}");
+        assert_eq!(out.lines().count(), 4, "one line per field: {out}");
+        assert!(out.contains("m\\u{1b}[2J -> mlx:") && out.contains("perché"), "{out}");
+    }
+
+    #[test]
     fn sse_parser_handles_split_chunks_and_keepalives() {
         let mut p = SseParser::default();
-        assert!(p.push(": keep-alive\n\nevent: gateway_log\ndata: {\"id\":").is_empty());
-        let evs = p.push("1}\n\ndata: {\"id\":2}\r\n\r\n");
-        assert_eq!(evs, vec!["{\"id\":1}", "{\"id\":2}"]);
+        assert!(p.push(b": keep-alive\n\nevent: gateway_log\ndata: {\"id\":").is_empty());
+        let evs = p.push(b"1}\n\ndata: {\"id\":2}\r\n\r\n");
+        let event = |name: &str, data: &str| SseEvent { name: name.into(), data: data.into() };
+        assert_eq!(evs, vec![event("gateway_log", "{\"id\":1}"), event("", "{\"id\":2}")]);
+    }
+
+    #[test]
+    fn sse_parser_keeps_characters_split_across_chunks() {
+        let frame = "data: perché 日本 🙂\n\n".as_bytes();
+        for cut in 1..frame.len() {
+            let mut p = SseParser::default();
+            let mut evs = p.push(&frame[..cut]);
+            evs.extend(p.push(&frame[cut..]));
+            assert_eq!(evs.iter().map(|e| e.data.as_str()).collect::<Vec<_>>(), ["perché 日本 🙂"], "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn a_lagged_event_becomes_a_notice() {
+        let evs = SseParser::default().push(b"event: lagged\ndata: {\"skipped\":12}\n\nevent: gateway_log\ndata: {}\n\n");
+        assert!(evs[0].lagged_notice().unwrap().contains("12 requests"));
+        assert_eq!(evs[1].lagged_notice(), None);
     }
 }

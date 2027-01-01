@@ -3,10 +3,8 @@
 //! the workspace's local runtimes. Requests are translated to the OpenAI-style [`ChatRequest`]
 //! used by every adapter; streamed deltas are re-encoded as Anthropic SSE events.
 
-use crate::extract::Json;
-use crate::gateway_logs::{
-    capture_if_enabled, compute_tokens_per_sec, push_stream_preview, sanitize_headers, GatewayLogEntry, GatewayLogStore, GatewayProtocol,
-};
+use crate::extract::{Json, RequestStarted};
+use crate::gateway_logs::{capture_if_enabled, compute_tokens_per_sec, sanitize_headers, GatewayLogEntry, GatewayProtocol, StreamTracker};
 use crate::{ApiError, AppState};
 use aiw_core::Error;
 use aiw_runtimes::{ChatDelta, ChatRequest, ContentPart, ImageUrl, Msg, MsgContent, OaiFunctionCall, OaiToolCall, ToolSpec};
@@ -16,8 +14,6 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 fn text_of(v: &Value) -> String {
@@ -242,98 +238,40 @@ pub fn estimate_tokens(body: &Value) -> u64 {
     (body.to_string().len() as u64 / 4).max(1)
 }
 
-struct AnthropicStreamTracker {
-    store: GatewayLogStore,
-    started: Instant,
-    headers: BTreeMap<String, String>,
-    requested_model: Option<String>,
-    resolved_model: Option<String>,
-    ttft_ms: Option<u64>,
-    prompt_tokens: Option<u64>,
-    completion_tokens: Option<u64>,
-    error: Option<String>,
-    request_body: Option<String>,
-    response_preview: Option<(String, bool)>,
-    recorded: bool,
-}
-
-impl AnthropicStreamTracker {
-    fn mark_first_token(&mut self) {
-        if self.ttft_ms.is_none() {
-            self.ttft_ms = Some(self.started.elapsed().as_millis() as u64);
-        }
-    }
-
-    fn finish(&mut self, input_tokens: u64, output_tokens: u64) {
-        if self.recorded {
-            return;
-        }
-        self.recorded = true;
-        let latency_ms = self.started.elapsed().as_millis() as u64;
-        let prompt_tokens = self.prompt_tokens.or(Some(input_tokens));
-        let completion_tokens = self.completion_tokens.or((output_tokens > 0).then_some(output_tokens));
-        let (response_body, truncated) = match self.response_preview.take() {
-            Some((s, t)) => (Some(s), t),
-            None => (None, false),
-        };
-        let status = if self.error.is_some() { StatusCode::BAD_GATEWAY.as_u16() } else { StatusCode::OK.as_u16() };
-        self.store.push(GatewayLogEntry {
-            id: aiw_core::ids::new_id("gwlog"),
-            timestamp: jiff::Timestamp::now().to_string(),
-            protocol: GatewayProtocol::Anthropic,
-            method: "POST".into(),
-            path: "/v1/messages".into(),
-            status,
-            requested_model: self.requested_model.clone(),
-            resolved_model: self.resolved_model.clone(),
-            latency_ms,
-            ttft_ms: self.ttft_ms,
-            prompt_tokens,
-            completion_tokens,
-            tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
-            stream: true,
-            error: self.error.clone(),
-            headers: self.headers.clone(),
-            request_body: self.request_body.take(),
-            response_body,
-            truncated,
-        });
-    }
-}
-
-impl Drop for AnthropicStreamTracker {
-    fn drop(&mut self) {
-        self.finish(0, 0);
-    }
-}
-
-pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result<Json<Value>, crate::extract::ApiRejection>) -> Response {
-    let started = Instant::now();
+pub async fn messages(
+    State(s): State<AppState>,
+    RequestStarted(started): RequestStarted,
+    headers: HeaderMap,
+    raw: Result<Json<Value>, crate::extract::ApiRejection>,
+) -> Response {
     let clean_headers = sanitize_headers(&headers);
     let body = match raw {
         Ok(Json(v)) => v,
         Err(e) => {
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Anthropic,
-                method: "POST".into(),
-                path: "/v1/messages".into(),
-                status: e.status().as_u16(),
-                requested_model: None,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: None,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Anthropic,
+                    method: "POST".into(),
+                    path: "/v1/messages".into(),
+                    status: e.status().as_u16(),
+                    requested_model: None,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: None,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
@@ -345,27 +283,30 @@ pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result
         Ok(v) => v,
         Err(e) => {
             let err = ApiError::from(e);
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Anthropic,
-                method: "POST".into(),
-                path: "/v1/messages".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: is_stream,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Anthropic,
+                    method: "POST".into(),
+                    path: "/v1/messages".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: is_stream,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     };
@@ -374,27 +315,30 @@ pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result
         Ok(r) => r,
         Err(e) => {
             let err = ApiError::from(e);
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Anthropic,
-                method: "POST".into(),
-                path: "/v1/messages".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: is_stream,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Anthropic,
+                    method: "POST".into(),
+                    path: "/v1/messages".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: is_stream,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     };
@@ -402,27 +346,30 @@ pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result
         Ok(st) => st,
         Err(e) => {
             let err = ApiError::from(e);
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Anthropic,
-                method: "POST".into(),
-                path: "/v1/messages".into(),
-                status: err.error.status(),
-                requested_model,
-                resolved_model,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: is_stream,
-                error: Some(err.error.to_string()),
-                headers: clean_headers,
-                request_body: req_preview,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Anthropic,
+                    method: "POST".into(),
+                    path: "/v1/messages".into(),
+                    status: err.error.status(),
+                    requested_model,
+                    resolved_model,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: is_stream,
+                    error: Some(err.error.to_string()),
+                    headers: clean_headers,
+                    request_body: req_preview,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return err.into_response();
         }
     };
@@ -431,20 +378,8 @@ pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result
     if is_stream {
         let mut enc = StreamEncoder { input_tokens: estimate_tokens(&body["messages"]), ..Default::default() };
         let first = enc.start(&id, &shown);
-        let tracker = AnthropicStreamTracker {
-            store: s.gateway_logs.clone(),
-            started,
-            headers: clean_headers,
-            requested_model,
-            resolved_model,
-            ttft_ms: None,
-            prompt_tokens: None,
-            completion_tokens: None,
-            error: None,
-            request_body: req_preview,
-            response_preview: s.gateway_logs.capture_payloads().then(|| (String::new(), false)),
-            recorded: false,
-        };
+        let tracker =
+            StreamTracker::new(&s.gateway_logs, "/v1/messages", started, clean_headers, requested_model, resolved_model, req_preview);
         let events = async_stream_events(first, stream, enc, tracker);
         return Sse::new(events).keep_alive(KeepAlive::default()).into_response();
     }
@@ -489,27 +424,30 @@ pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result
             Err(e) => {
                 let err = ApiError::from(e);
                 let latency_ms = started.elapsed().as_millis() as u64;
-                s.gateway_logs.push(GatewayLogEntry {
-                    id: aiw_core::ids::new_id("gwlog"),
-                    timestamp: jiff::Timestamp::now().to_string(),
-                    protocol: GatewayProtocol::Anthropic,
-                    method: "POST".into(),
-                    path: "/v1/messages".into(),
-                    status: err.error.status(),
-                    requested_model,
-                    resolved_model,
-                    latency_ms,
-                    ttft_ms,
-                    prompt_tokens: Some(usage_in),
-                    completion_tokens: (usage_out > 0).then_some(usage_out),
-                    tokens_per_sec: compute_tokens_per_sec((usage_out > 0).then_some(usage_out), latency_ms),
-                    stream: false,
-                    error: Some(err.error.to_string()),
-                    headers: clean_headers,
-                    request_body: req_preview,
-                    response_body: None,
-                    truncated: false,
-                });
+                s.gateway_logs.push(
+                    started,
+                    GatewayLogEntry {
+                        id: aiw_core::ids::new_id("gwlog"),
+                        timestamp: jiff::Timestamp::now().to_string(),
+                        protocol: GatewayProtocol::Anthropic,
+                        method: "POST".into(),
+                        path: "/v1/messages".into(),
+                        status: err.error.status(),
+                        requested_model,
+                        resolved_model,
+                        latency_ms,
+                        ttft_ms,
+                        prompt_tokens: Some(usage_in),
+                        completion_tokens: (usage_out > 0).then_some(usage_out),
+                        tokens_per_sec: compute_tokens_per_sec((usage_out > 0).then_some(usage_out), latency_ms),
+                        stream: false,
+                        error: Some(err.error.to_string()),
+                        headers: clean_headers,
+                        request_body: req_preview,
+                        response_body: None,
+                        truncated: false,
+                    },
+                );
                 return err.into_response();
             }
         }
@@ -533,35 +471,45 @@ pub async fn messages(State(s): State<AppState>, headers: HeaderMap, raw: Result
     });
     let latency_ms = started.elapsed().as_millis() as u64;
     let completion_tokens = Some(usage_out);
-    s.gateway_logs.push(GatewayLogEntry {
-        id: aiw_core::ids::new_id("gwlog"),
-        timestamp: jiff::Timestamp::now().to_string(),
-        protocol: GatewayProtocol::Anthropic,
-        method: "POST".into(),
-        path: "/v1/messages".into(),
-        status: StatusCode::OK.as_u16(),
-        requested_model,
-        resolved_model,
-        latency_ms,
-        ttft_ms,
-        prompt_tokens: Some(usage_in),
-        completion_tokens,
-        tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
-        stream: false,
-        error: None,
-        headers: clean_headers,
-        request_body: req_preview,
-        response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
-        truncated: false,
-    });
+    s.gateway_logs.push(
+        started,
+        GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: GatewayProtocol::Anthropic,
+            method: "POST".into(),
+            path: "/v1/messages".into(),
+            status: StatusCode::OK.as_u16(),
+            requested_model,
+            resolved_model,
+            latency_ms,
+            ttft_ms,
+            prompt_tokens: Some(usage_in),
+            completion_tokens,
+            tokens_per_sec: compute_tokens_per_sec(completion_tokens, latency_ms),
+            stream: false,
+            error: None,
+            headers: clean_headers,
+            request_body: req_preview,
+            response_body: capture_if_enabled(&s.gateway_logs, &resp_body),
+            truncated: false,
+        },
+    );
     Json(resp_body).into_response()
+}
+
+/// The counts sent to the client stand in for the ones the runtime did not report.
+fn finish_tracker(tracker: &mut StreamTracker, enc: &StreamEncoder) {
+    tracker.prompt_tokens = tracker.prompt_tokens.or(Some(enc.input_tokens));
+    tracker.completion_tokens = tracker.completion_tokens.or((enc.output_tokens > 0).then_some(enc.output_tokens));
+    tracker.finish();
 }
 
 fn async_stream_events(
     first: Vec<(String, Value)>,
     stream: aiw_runtimes::DeltaStream,
     enc: StreamEncoder,
-    tracker: AnthropicStreamTracker,
+    tracker: StreamTracker,
 ) -> impl futures::Stream<Item = Result<Event, std::convert::Infallible>> + Send {
     let to_ev = |(name, data): (String, Value)| Ok(Event::default().event(name).data(data.to_string()));
     let head = futures::stream::iter(first.into_iter().map(to_ev));
@@ -572,20 +520,14 @@ fn async_stream_events(
         match stream.next().await {
             Some(Ok(d)) => {
                 match &d {
-                    ChatDelta::Text(t) => {
-                        tracker.mark_first_token();
-                        push_stream_preview(&mut tracker.response_preview, t);
-                    }
-                    ChatDelta::Reasoning(r) => {
-                        tracker.mark_first_token();
-                        push_stream_preview(&mut tracker.response_preview, r);
-                    }
+                    ChatDelta::Text(t) => tracker.text(t),
+                    ChatDelta::Reasoning(r) => tracker.text(r),
                     ChatDelta::ToolCall { .. } => tracker.mark_first_token(),
                     ChatDelta::Usage(u) => {
                         tracker.prompt_tokens = Some(u.prompt_tokens);
                         tracker.completion_tokens = Some(u.completion_tokens);
                     }
-                    ChatDelta::Done { .. } => {}
+                    ChatDelta::Done { .. } => tracker.complete = true,
                 }
                 Some((enc.push(d), (stream, enc, tracker, false)))
             }
@@ -593,12 +535,12 @@ fn async_stream_events(
                 tracker.error = Some(e.to_string());
                 let mut v = vec![("error".to_string(), json!({"type": "error", "error": {"type": "api_error", "message": e.to_string()}}))];
                 v.extend(enc.finish());
-                tracker.finish(enc.input_tokens, enc.output_tokens);
+                finish_tracker(&mut tracker, &enc);
                 Some((v, (stream, enc, tracker, true)))
             }
             None => {
                 let v = enc.finish();
-                tracker.finish(enc.input_tokens, enc.output_tokens);
+                finish_tracker(&mut tracker, &enc);
                 Some((v, (stream, enc, tracker, true)))
             }
         }
@@ -609,35 +551,38 @@ fn async_stream_events(
 
 pub async fn count_tokens(
     State(s): State<AppState>,
+    RequestStarted(started): RequestStarted,
     headers: HeaderMap,
     raw: Result<Json<Value>, crate::extract::ApiRejection>,
 ) -> Response {
-    let started = Instant::now();
     let clean_headers = sanitize_headers(&headers);
     let body = match raw {
         Ok(Json(v)) => v,
         Err(e) => {
-            s.gateway_logs.push(GatewayLogEntry {
-                id: aiw_core::ids::new_id("gwlog"),
-                timestamp: jiff::Timestamp::now().to_string(),
-                protocol: GatewayProtocol::Anthropic,
-                method: "POST".into(),
-                path: "/v1/messages/count_tokens".into(),
-                status: e.status().as_u16(),
-                requested_model: None,
-                resolved_model: None,
-                latency_ms: started.elapsed().as_millis() as u64,
-                ttft_ms: None,
-                prompt_tokens: None,
-                completion_tokens: None,
-                tokens_per_sec: None,
-                stream: false,
-                error: Some(e.message().to_string()),
-                headers: clean_headers,
-                request_body: None,
-                response_body: None,
-                truncated: false,
-            });
+            s.gateway_logs.push(
+                started,
+                GatewayLogEntry {
+                    id: aiw_core::ids::new_id("gwlog"),
+                    timestamp: jiff::Timestamp::now().to_string(),
+                    protocol: GatewayProtocol::Anthropic,
+                    method: "POST".into(),
+                    path: "/v1/messages/count_tokens".into(),
+                    status: e.status().as_u16(),
+                    requested_model: None,
+                    resolved_model: None,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    ttft_ms: None,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    tokens_per_sec: None,
+                    stream: false,
+                    error: Some(e.message().to_string()),
+                    headers: clean_headers,
+                    request_body: None,
+                    response_body: None,
+                    truncated: false,
+                },
+            );
             return e.into_response();
         }
     };
@@ -645,27 +590,30 @@ pub async fn count_tokens(
     let requested_model = body["model"].as_str().filter(|m| !m.is_empty()).map(String::from);
     let count = estimate_tokens(&json!([body["system"], body["messages"], body["tools"]]));
     let resp = json!({"input_tokens": count});
-    s.gateway_logs.push(GatewayLogEntry {
-        id: aiw_core::ids::new_id("gwlog"),
-        timestamp: jiff::Timestamp::now().to_string(),
-        protocol: GatewayProtocol::Anthropic,
-        method: "POST".into(),
-        path: "/v1/messages/count_tokens".into(),
-        status: StatusCode::OK.as_u16(),
-        requested_model,
-        resolved_model: None,
-        latency_ms: started.elapsed().as_millis() as u64,
-        ttft_ms: None,
-        prompt_tokens: Some(count),
-        completion_tokens: None,
-        tokens_per_sec: None,
-        stream: false,
-        error: None,
-        headers: clean_headers,
-        request_body: req_preview,
-        response_body: capture_if_enabled(&s.gateway_logs, &resp),
-        truncated: false,
-    });
+    s.gateway_logs.push(
+        started,
+        GatewayLogEntry {
+            id: aiw_core::ids::new_id("gwlog"),
+            timestamp: jiff::Timestamp::now().to_string(),
+            protocol: GatewayProtocol::Anthropic,
+            method: "POST".into(),
+            path: "/v1/messages/count_tokens".into(),
+            status: StatusCode::OK.as_u16(),
+            requested_model,
+            resolved_model: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            ttft_ms: None,
+            prompt_tokens: Some(count),
+            completion_tokens: None,
+            tokens_per_sec: None,
+            stream: false,
+            error: None,
+            headers: clean_headers,
+            request_body: req_preview,
+            response_body: capture_if_enabled(&s.gateway_logs, &resp),
+            truncated: false,
+        },
+    );
     Json(resp).into_response()
 }
 
