@@ -19,6 +19,7 @@ import {
   Button,
   Drawer,
   Field,
+  FieldGroup,
   Icon,
   Input,
   RangeInput,
@@ -120,7 +121,13 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
     { id: "on", label: t("models.load_flash_attn_on") },
     { id: "off", label: t("models.load_flash_attn_off") },
   ];
-  const gpuValueText = sliderValue === -1 ? t("models.load_gpu_auto") : String(sliderValue);
+  // An empty field leaves the choice to the runtime: it is not the same as -1 (all layers on the GPU).
+  const gpuValueText =
+    gpuVal === undefined
+      ? t("models.load_gpu_placeholder")
+      : sliderValue === -1
+        ? t("models.load_gpu_auto")
+        : String(sliderValue);
 
   return (
     <Drawer
@@ -221,7 +228,7 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
           </div>
         </Field>
 
-        <Field label={t("models.load_flash_attn_label")} hint={t("models.load_flash_attn_hint")}>
+        <FieldGroup legend={t("models.load_flash_attn_label")} hint={t("models.load_flash_attn_hint")}>
           <Segmented
             className="mh-load-segmented"
             label={t("models.load_flash_attn_label")}
@@ -229,7 +236,7 @@ export function ModelLoadDrawer({ model, onClose }: { model: LocalModel; onClose
             value={flashAttnValue}
             onChange={(next) => setFlashAttn(next === "default" ? undefined : next === "on")}
           />
-        </Field>
+        </FieldGroup>
 
         <Field
           label={t("models.load_cache_type_label")}
