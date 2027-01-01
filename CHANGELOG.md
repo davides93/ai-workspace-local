@@ -3,6 +3,7 @@
 ## Non rilasciato
 
 - **Modalità Semplice: output strutturato nei parametri tecnici con linguaggio semplice e pillola interattiva.** In `SessionOverridesFields` (`mode="simple"`) il controllo dell'output strutturato è ora racchiuso dentro la sezione collassabile «Parametri tecnici (campionamento e formato risposta)» con badge «Attivo» quando abilitato e testo di aiuto privo di gergo su grammatiche o fallback (che restano nell'Inspector in modalità Sviluppatore). Nell'intestazione della chat la pillola «Risposta strutturata» è ora un pulsante interattivo che apre «Opzioni della conversazione» con «Parametri avanzati» e «Parametri tecnici» già espansi.
+- **Dipendenze: chiusi gli avvisi di sicurezza di `zbus` e `zvariant`** (RUSTSEC-2026-0724, -0740, -0741 e -0752), usate su Linux per il portachiavi e l'integrazione con il desktop; `field-offset` 0.3.6, ritirata dal registro, passa alla 0.3.8.
 
 ## 0.5.0-beta.18 - pre-release
 
