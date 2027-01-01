@@ -11,6 +11,7 @@ import type {
 } from "../../../shared/api/types";
 import { setLanguageSetting, t } from "../../../shared/i18n";
 import { renderIn } from "../../../test-utils/render";
+import { MAX_SYSTEM_PROMPT_CHARS } from "../model/sessionOverrides";
 import { SessionOverridesFields } from "./SessionOverridesFields";
 
 const BASE_SESSION: Session = {
@@ -481,5 +482,82 @@ describe("SessionOverridesFields structured output with per-chat drafts", () => 
     unmount();
 
     expect(onPatch).not.toHaveBeenCalled();
+  });
+
+  it("links inline errors, helper hints, and slider aria-valuetext via Field primitives across all six controls", () => {
+    setLanguageSetting("en");
+    const { rerender } = render(
+      <SessionOverridesFields
+        session={BASE_SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        runtime={GRAMMAR_RUNTIME}
+        running={false}
+        mode="simple"
+        idPrefix="a11y"
+        onPatch={vi.fn()}
+      />,
+    );
+
+    // Simple mode renders helper hints linked to temperature slider, temperature input, and system prompt
+    const tempSlider = screen.getByRole("slider", { name: t("chat.creativita") });
+    const tempNumber = screen.getByRole("spinbutton", { name: t("chat.creativita") });
+    const tempHint = screen.getByText(t("chat.creativita_hint"));
+    expect(tempSlider).toHaveAttribute("aria-valuetext", "0.7");
+    expect(tempSlider).toHaveAttribute("aria-describedby", tempHint.id);
+    expect(tempNumber).toHaveAttribute("aria-describedby", tempHint.id);
+
+    const promptInput = screen.getByRole("textbox", { name: t("chat.istruzioni_personalizzate") });
+    const promptHint = screen.getByText(t("chat.istruzioni_personalizzate_hint"));
+    expect(promptInput).toHaveAttribute("aria-describedby", promptHint.id);
+
+    // Trigger invalid temperature and verify error precedes hint in aria-describedby and sets aria-invalid on both slider and input
+    fireEvent.change(tempNumber, { target: { value: "9" } });
+    const tempError = screen.getByRole("alert");
+    expect(tempNumber).toHaveAttribute("aria-invalid", "true");
+    expect(tempSlider).toHaveAttribute("aria-invalid", "true");
+    expect(tempNumber).toHaveAttribute("aria-describedby", `${tempError.id} ${tempHint.id}`);
+    expect(tempSlider).toHaveAttribute("aria-describedby", `${tempError.id} ${tempHint.id}`);
+
+    // Switch to developer mode and trigger invalid values on top-p, max-tokens, context, system-prompt, and response-schema
+    rerender(
+      <SessionOverridesFields
+        session={BASE_SESSION}
+        profile={PROFILE}
+        agent={AGENT}
+        runtime={GRAMMAR_RUNTIME}
+        running={false}
+        mode="developer"
+        idPrefix="a11y"
+        onPatch={vi.fn()}
+      />,
+    );
+
+    const topP = screen.getByLabelText(t("chat.top_p"));
+    fireEvent.change(topP, { target: { value: "2" } });
+    expect(topP).toHaveAttribute("aria-invalid", "true");
+    expect(topP.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(topP.getAttribute("aria-describedby")!)).toHaveAttribute("role", "alert");
+
+    const maxTokens = screen.getByLabelText(t("chat.max_token"));
+    fireEvent.change(maxTokens, { target: { value: "0" } });
+    expect(maxTokens).toHaveAttribute("aria-invalid", "true");
+    expect(document.getElementById(maxTokens.getAttribute("aria-describedby")!)).toHaveAttribute("role", "alert");
+
+    const context = screen.getByLabelText(t("chat.lunghezza_contesto"));
+    fireEvent.change(context, { target: { value: "-5" } });
+    expect(context).toHaveAttribute("aria-invalid", "true");
+    expect(document.getElementById(context.getAttribute("aria-describedby")!)).toHaveAttribute("role", "alert");
+
+    const devPrompt = screen.getByLabelText(t("chat.prompt_di_sistema"));
+    fireEvent.change(devPrompt, { target: { value: "x".repeat(MAX_SYSTEM_PROMPT_CHARS + 1) } });
+    expect(devPrompt).toHaveAttribute("aria-invalid", "true");
+    expect(document.getElementById(devPrompt.getAttribute("aria-describedby")!)).toHaveAttribute("role", "alert");
+
+    fireEvent.click(screen.getByRole("button", { name: t("chat.output_strutturato_json_schema") }));
+    const schemaArea = screen.getByLabelText(t("chat.output_strutturato_schema_label"));
+    fireEvent.change(schemaArea, { target: { value: "{bad" } });
+    expect(schemaArea).toHaveAttribute("aria-invalid", "true");
+    expect(document.getElementById(schemaArea.getAttribute("aria-describedby")!)).toHaveAttribute("role", "alert");
   });
 });

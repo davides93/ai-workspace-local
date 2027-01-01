@@ -48,7 +48,12 @@ export const devicesEn: Record<keyof typeof devicesIt, string> = {
   "devices.spenta": "off",
   "devices.aiw_serve_lan": "aiw serve --lan",
   "devices.attiva_accesso_dalla_lan_nelle":
-    "Turn on “LAN access” in Settings (or start {span}): requests from the LAN always require the pairing token.",
+    "Turn on “LAN access” in {link} (or start {span}): requests from the LAN always require the pairing token.",
+  "devices.sicurezza_accessi_e_rete": "Security → Access & network",
+  "devices.accessi_e_sicurezza": "Access, encryption & secrets",
+  "devices.accessi_e_sicurezza_nota":
+    "Manage LAN access, TLS encryption, paired-device tokens, app tokens, and secrets status in Security.",
+  "devices.apri_accessi_e_rete": "Open Access & network",
   "devices.dispositivi_accoppiati": "Paired devices",
   "devices.runtime_condivisi_da": "Runtimes shared by {name}",
   "devices.rimuovi": "Remove {name}",
@@ -86,7 +91,7 @@ export const devicesEn: Record<keyof typeof devicesIt, string> = {
   "devices.indica_l_indirizzo_del_dispositivo": "Enter the device address (host:port)",
   "devices.il_codice_e_di_6": "The code is 6 digits",
   "devices.serve_l_impronta_del_certificato":
-    "The certificate fingerprint is required (64 hex digits); you can find it under Security → Network on the other device",
+    "The certificate fingerprint is required (64 hex digits); you can find it under Security → Access & network on the other device",
   "devices.vuoi_rimuovere_il_dispositivo":
     "Remove {name}? Its models and agents will no longer be available here; you can pair it again with the code.",
   "devices.densi_da_70b_moe_da": "Dense from 70B, MoE over 100B with offload",

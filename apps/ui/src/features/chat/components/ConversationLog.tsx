@@ -15,7 +15,7 @@ import { isUnauthorized } from "../../../shared/lib/errors";
 import { useConnection } from "../../../shared/query/system";
 import { ErrorState, Icon, OfflineState, SkeletonLines } from "../../../shared/ui";
 import type { A2uiAction } from "../a2ui";
-import { type Item, itemKey, type KbCitation } from "../model/items";
+import { type Item, itemKeys, type KbCitation } from "../model/items";
 import type { RunNoticeInfo } from "../model/runNotice";
 import { coldBefore, tailSignature } from "../model/scroll";
 import type { FeedbackController } from "../useFeedback";
@@ -59,7 +59,7 @@ interface Props {
   /** Turn version metadata keyed by message ID. */
   versions?: Record<string, TurnVersionsResponse>;
   /** Switch a turn to a saved version snapshot. */
-  onSwitchVersion?: (messageId: string, versionId: string) => void;
+  onSwitchVersion?: (messageId: string, versionId: string) => Promise<boolean>;
   /** Unresolved multi-model compare groups for this conversation. */
   compares?: CompareGroup[];
   /** Currently resolving compare group (promoting a candidate or merging). */
@@ -109,6 +109,7 @@ export const ConversationLog = memo(function ConversationLog({
   const contentRef = useRef<HTMLDivElement>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const jumpedRef = useRef<string | null>(null);
+  const keys = useMemo(() => itemKeys(items, versions), [items, versions]);
   const unresolvedCompares = useMemo(
     () => (compares ?? []).filter((g) => g.status !== "selected" && g.status !== "merged"),
     [compares],
@@ -214,7 +215,7 @@ export const ConversationLog = memo(function ConversationLog({
               const isTarget = !!targetMessageId && rowId === targetMessageId;
               const isHighlighted = !!highlightedId && rowId === highlightedId;
               return (
-                <Fragment key={itemKey(it, i)}>
+                <Fragment key={keys[i]}>
                   <ItemView
                     it={it}
                     cold={i < cold && !isTarget}

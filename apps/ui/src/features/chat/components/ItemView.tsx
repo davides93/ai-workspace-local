@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalRequest, Feedback, TurnVersionsResponse } from "../../../shared/api/types";
 import { t, useLocale } from "../../../shared/i18n";
 import { cx } from "../../../shared/lib/cx";
@@ -39,7 +39,7 @@ interface Props {
   onEdit?: (messageId: string, content: string) => Promise<boolean> | void;
   onRegenerate?: (messageId: string) => void;
   versions?: TurnVersionsResponse;
-  onSwitchVersion?: (messageId: string, versionId: string) => void;
+  onSwitchVersion?: (messageId: string, versionId: string) => Promise<boolean>;
   /** Far from the end when the conversation opened: its text is not laid out until it comes near the screen (chat.css). */
   cold?: boolean;
   /** Temporary highlight applied when deep-linking to this message from search. */
@@ -260,6 +260,10 @@ function UserMessageRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(it.text);
   const [saving, setSaving] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const branchButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreEditFocusRef = useRef(false);
   const persisted = !!it.id && !it.id.startsWith("u-");
   const canBranchUser = !!onBranch && persisted;
   const canEditUser = !!onEdit && persisted;
@@ -271,6 +275,7 @@ function UserMessageRow({
     setEditing(true);
   };
   const cancelEdit = () => {
+    restoreEditFocusRef.current = true;
     setEditing(false);
     setDraft(it.text);
   };
@@ -279,14 +284,38 @@ function UserMessageRow({
     setSaving(true);
     try {
       const ok = await onEdit(it.id, draft);
-      if (ok !== false) setEditing(false);
+      if (ok !== false) {
+        restoreEditFocusRef.current = true;
+        setEditing(false);
+      }
     } finally {
       setSaving(false);
     }
   };
 
+  useLayoutEffect(() => {
+    if (editing || !restoreEditFocusRef.current) return;
+    restoreEditFocusRef.current = false;
+    const editBtn = editButtonRef.current;
+    if (editBtn && !editBtn.disabled) {
+      editBtn.focus();
+      return;
+    }
+    const branchBtn = branchButtonRef.current;
+    if (branchBtn && !branchBtn.disabled) {
+      branchBtn.focus();
+      return;
+    }
+    rowRef.current?.focus();
+  }, [editing, busy]);
+
   return (
-    <div className={cx("ws-msg ws-user", highlighted && "is-jump-highlight")} data-message-id={it.id || undefined}>
+    <div
+      ref={rowRef}
+      tabIndex={-1}
+      className={cx("ws-msg ws-user", highlighted && "is-jump-highlight")}
+      data-message-id={it.id || undefined}
+    >
       {hasAttachments && <MessageAttachments items={it.attachments!} sessionId={sessionId} />}
       {editing ? (
         <form
@@ -330,6 +359,7 @@ function UserMessageRow({
             <div className="ws-msg-tools ws-msg-tools-user">
               {canEditUser && (
                 <IconButton
+                  ref={editButtonRef}
                   icon="edit"
                   size={14}
                   disabled={busy}
@@ -340,6 +370,7 @@ function UserMessageRow({
               )}
               {canBranchUser && (
                 <IconButton
+                  ref={branchButtonRef}
                   icon="branch"
                   size={14}
                   aria-label={t("chat.branch_da_qui")}
@@ -380,7 +411,7 @@ function AssistantTextRow({
   busy?: boolean;
   onRegenerate?: (messageId: string) => void;
   versions?: TurnVersionsResponse;
-  onSwitchVersion?: (messageId: string, versionId: string) => void;
+  onSwitchVersion?: (messageId: string, versionId: string) => Promise<boolean>;
   rateable?: boolean;
   rating?: Feedback;
   ratePending?: boolean;
